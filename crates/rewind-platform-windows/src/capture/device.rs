@@ -1,6 +1,6 @@
 use std::thread::JoinHandle;
 
-use windows::Win32::Foundation::{CloseHandle, E_FAIL, HANDLE, HMODULE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{E_FAIL, HANDLE, HMODULE, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0,
     D3D_FEATURE_LEVEL_11_1,
@@ -11,9 +11,10 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1};
 use windows::Win32::Graphics::Gdi::HMONITOR;
-use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
+use windows::Win32::System::Threading::{INFINITE, WaitForMultipleObjects};
 use windows::core::{Interface, Result};
 
+use crate::event::OwnedEvent;
 use crate::gpu::encoder_adapter;
 
 pub(super) fn create_for_monitor(monitor: HMONITOR) -> Result<ID3D11Device> {
@@ -61,29 +62,11 @@ fn create(adapter: Option<&IDXGIAdapter>, extra: D3D11_CREATE_DEVICE_FLAG) -> Re
     device.ok_or_else(windows::core::Error::empty)
 }
 
-struct OwnedEvent(HANDLE);
-
-// Event handles can be waited on and signalled from any thread.
-unsafe impl Send for OwnedEvent {}
-
-impl OwnedEvent {
-    fn new(manual_reset: bool) -> Result<Self> {
-        unsafe { CreateEventW(None, manual_reset, false, None) }.map(Self)
-    }
-}
-
-impl Drop for OwnedEvent {
-    fn drop(&mut self) {
-        let _ = unsafe { CloseHandle(self.0) };
-    }
-}
-
 pub(super) struct RemovalWatch {
     device: ID3D11Device4,
     cookie: u32,
-    stop: HANDLE,
+    stop: OwnedEvent,
     thread: Option<JoinHandle<OwnedEvent>>,
-    _stop_owner: OwnedEvent,
 }
 
 impl RemovalWatch {
@@ -94,8 +77,8 @@ impl RemovalWatch {
         let device: ID3D11Device4 = device.cast()?;
         let removed = OwnedEvent::new(false)?;
         let stop = OwnedEvent::new(true)?;
-        let removed_handle = removed.0;
-        let handles = [removed.0.0 as usize, stop.0.0 as usize];
+        let removed_handle = removed.handle();
+        let handles = [removed.handle().0 as usize, stop.handle().0 as usize];
         let thread = std::thread::Builder::new()
             .name("capture-device-watch".to_owned())
             .spawn(move || {
@@ -110,7 +93,7 @@ impl RemovalWatch {
         let cookie = match unsafe { device.RegisterDeviceRemovedEvent(removed_handle) } {
             Ok(cookie) => cookie,
             Err(e) => {
-                let _ = unsafe { SetEvent(stop.0) };
+                stop.set();
                 let _ = thread.join();
                 return Err(e);
             }
@@ -119,9 +102,8 @@ impl RemovalWatch {
         Ok(Self {
             device,
             cookie,
-            stop: stop.0,
+            stop,
             thread: Some(thread),
-            _stop_owner: stop,
         })
     }
 }
@@ -129,7 +111,7 @@ impl RemovalWatch {
 impl Drop for RemovalWatch {
     fn drop(&mut self) {
         unsafe { self.device.UnregisterDeviceRemoved(self.cookie) };
-        let _ = unsafe { SetEvent(self.stop) };
+        self.stop.set();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
