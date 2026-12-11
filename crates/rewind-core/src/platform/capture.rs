@@ -19,6 +19,21 @@ pub enum CaptureTarget {
     Monitor(MonitorId),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureOptions {
+    pub max_fps: Option<u32>,
+    pub cursor: bool,
+}
+
+impl Default for CaptureOptions {
+    fn default() -> Self {
+        Self {
+            max_fps: None,
+            cursor: true,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum CaptureEvent<F> {
     Frame { frame: F, timestamp: Timestamp },
@@ -27,6 +42,7 @@ pub enum CaptureEvent<F> {
     Lost(String),
 }
 
+/// Called on a capture thread: return quickly, never block and never stop the capture from here.
 pub trait CaptureSink<F>: Send {
     fn on_event(&mut self, event: CaptureEvent<F>);
 }
@@ -40,6 +56,7 @@ pub trait Capture {
     fn start(
         &mut self,
         target: &CaptureTarget,
+        options: CaptureOptions,
         sink: Box<dyn CaptureSink<Self::Frame>>,
     ) -> Result<(), Self::Error>;
 
