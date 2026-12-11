@@ -1,5 +1,6 @@
 mod audio;
 mod capture;
+mod gpu;
 mod hotkeys;
 
 pub use audio::{
@@ -8,4 +9,5 @@ pub use audio::{
 pub use capture::{
     Capture, CaptureEvent, CaptureOptions, CaptureSink, CaptureTarget, MonitorId, MonitorInfo,
 };
+pub use gpu::{GpuInfo, GpuSurface, GpuVendor};
 pub use hotkeys::{HotkeyRegisterError, Hotkeys};
