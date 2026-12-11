@@ -24,12 +24,16 @@ impl Timestamp {
     }
 
     pub fn saturating_add(self, duration: Duration) -> Self {
-        let ticks = duration.as_nanos() / 100;
-        Self(
-            self.0
-                .saturating_add(u64::try_from(ticks).unwrap_or(u64::MAX)),
-        )
+        Self(self.0.saturating_add(duration_ticks(duration)))
     }
+
+    pub fn saturating_sub(self, duration: Duration) -> Self {
+        Self(self.0.saturating_sub(duration_ticks(duration)))
+    }
+}
+
+fn duration_ticks(duration: Duration) -> u64 {
+    u64::try_from(duration.as_nanos() / 100).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]
@@ -50,5 +54,13 @@ mod tests {
         assert_eq!(t.saturating_add(Duration::from_millis(1)).ticks(), 10_005);
         assert_eq!(t.saturating_add(Duration::from_nanos(99)).ticks(), 5);
         assert_eq!(t.saturating_add(Duration::MAX).ticks(), u64::MAX);
+    }
+
+    #[test]
+    fn subtracting_durations() {
+        let t = Timestamp::from_ticks(10_005);
+        assert_eq!(t.saturating_sub(Duration::from_millis(1)).ticks(), 5);
+        assert_eq!(t.saturating_sub(Duration::from_secs(1)).ticks(), 0);
+        assert_eq!(t.saturating_sub(Duration::MAX).ticks(), 0);
     }
 }
