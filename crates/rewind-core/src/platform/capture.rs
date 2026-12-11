@@ -1,0 +1,47 @@
+use crate::time::Timestamp;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MonitorId(pub String);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonitorInfo {
+    pub id: MonitorId,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub refresh_rate: u32,
+    pub primary: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaptureTarget {
+    Primary,
+    Monitor(MonitorId),
+}
+
+#[derive(Debug)]
+pub enum CaptureEvent<F> {
+    Frame { frame: F, timestamp: Timestamp },
+    Resized { width: u32, height: u32 },
+    Closed,
+    Lost(String),
+}
+
+pub trait CaptureSink<F>: Send {
+    fn on_event(&mut self, event: CaptureEvent<F>);
+}
+
+pub trait Capture {
+    type Frame: Send;
+    type Error: std::error::Error + Send + Sync + 'static;
+
+    fn monitors(&self) -> Result<Vec<MonitorInfo>, Self::Error>;
+
+    fn start(
+        &mut self,
+        target: &CaptureTarget,
+        sink: Box<dyn CaptureSink<Self::Frame>>,
+    ) -> Result<(), Self::Error>;
+
+    fn stop(&mut self);
+}
