@@ -47,6 +47,12 @@ pub trait CaptureSink<F>: Send {
     fn on_event(&mut self, event: CaptureEvent<F>);
 }
 
+impl<F, T: FnMut(CaptureEvent<F>) + Send> CaptureSink<F> for T {
+    fn on_event(&mut self, event: CaptureEvent<F>) {
+        self(event);
+    }
+}
+
 pub trait Capture {
     type Frame: Send;
     type Error: std::error::Error + Send + Sync + 'static;

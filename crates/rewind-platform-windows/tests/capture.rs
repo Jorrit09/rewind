@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use rewind_core::platform::{
-    Capture, CaptureEvent, CaptureOptions, CaptureSink, CaptureTarget, MonitorId,
+    Capture, CaptureEvent, CaptureOptions, CaptureSink, CaptureTarget, GpuSurface, MonitorId,
 };
 use rewind_core::time::Timestamp;
 use rewind_platform_windows::{CaptureError, GpuFrame, WgcCapture};

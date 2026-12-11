@@ -1,13 +1,16 @@
+use std::ffi::c_void;
 use std::sync::Arc;
+
+use rewind_core::platform::GpuSurface;
 
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
-use windows::core::Result;
+use windows::core::{Interface, Result};
 
-const POOL_SIZE: usize = 6;
+const POOL_SIZE: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct GpuFrame {
@@ -20,13 +23,23 @@ impl GpuFrame {
     pub fn texture(&self) -> &ID3D11Texture2D {
         &self.texture
     }
+}
 
-    pub fn width(&self) -> u32 {
+unsafe impl GpuSurface for GpuFrame {
+    fn width(&self) -> u32 {
         self.width
     }
 
-    pub fn height(&self) -> u32 {
+    fn height(&self) -> u32 {
         self.height
+    }
+
+    fn texture_handle(&self) -> *mut c_void {
+        self.texture.as_raw()
+    }
+
+    fn device_handle(&self) -> *mut c_void {
+        unsafe { self.texture.GetDevice() }.map_or(std::ptr::null_mut(), Interface::into_raw)
     }
 }
 

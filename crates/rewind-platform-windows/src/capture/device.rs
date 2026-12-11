@@ -9,35 +9,22 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
     D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11Device4, ID3D11Multithread,
 };
-use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIAdapter1, IDXGIFactory1,
-};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1};
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 use windows::core::{Interface, Result};
 
-const ENCODER_VENDORS: [u32; 2] = [0x10DE, 0x1002];
+use crate::gpu::encoder_adapter;
 
 pub(super) fn create_for_monitor(monitor: HMONITOR) -> Result<ID3D11Device> {
-    let adapter = encoder_adapter().or_else(|| adapter_for(monitor));
+    let adapter = encoder_adapter()
+        .map(|(adapter, _)| adapter)
+        .or_else(|| adapter_for(monitor));
     let device = create(adapter.as_ref(), D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
         .or_else(|_| create(adapter.as_ref(), D3D11_CREATE_DEVICE_FLAG(0)))?;
     let multithread: ID3D11Multithread = device.cast()?;
     let _ = unsafe { multithread.SetMultithreadProtected(true) };
     Ok(device)
-}
-
-fn encoder_adapter() -> Option<IDXGIAdapter> {
-    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
-    (0..)
-        .map_while(|i| unsafe { factory.EnumAdapters1(i) }.ok())
-        .find(|adapter: &IDXGIAdapter1| {
-            unsafe { adapter.GetDesc1() }.is_ok_and(|desc| {
-                ENCODER_VENDORS.contains(&desc.VendorId)
-                    && desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0
-            })
-        })
-        .and_then(|adapter| adapter.cast().ok())
 }
 
 fn adapter_for(monitor: HMONITOR) -> Option<IDXGIAdapter> {

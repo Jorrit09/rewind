@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 rewind-core = { path = "crates/rewind-core" }
+rewind-platform-windows = { path = "crates/rewind-platform-windows" }
 
 dirs = "7"
 serde = { version = "1", features = ["derive"] }
