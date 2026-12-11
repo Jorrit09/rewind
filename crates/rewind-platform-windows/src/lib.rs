@@ -2,9 +2,15 @@
 
 mod audio;
 mod capture;
+mod clock;
 mod event;
 mod gpu;
+mod hotkeys;
+mod shutdown;
 
 pub use audio::{AudioError, WasapiAudio};
 pub use capture::{CaptureError, GpuFrame, WgcCapture};
+pub use clock::local_time;
 pub use gpu::encoder_gpu;
+pub use hotkeys::WinHotkeys;
+pub use shutdown::{console_stop_finished, on_console_stop};

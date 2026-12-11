@@ -455,6 +455,7 @@ dependencies = [
  "rewind-core",
  "rewind-platform-windows",
  "rsmpeg",
+ "tempfile",
  "thiserror",
  "tracing",
 ]
@@ -475,6 +476,8 @@ name = "rewind-recorder"
 version = "0.1.0"
 dependencies = [
  "rewind-core",
+ "rewind-media",
+ "rewind-platform-windows",
  "tracing",
 ]
 
