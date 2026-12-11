@@ -29,6 +29,8 @@ pub struct AudioChunk<'a> {
     pub discontinuity: bool,
 }
 
+/// `DeviceLost` means audio stopped. It ends a stream on a chosen device; a stream that follows
+/// the default device keeps running and reports `DefaultDeviceChanged` once audio flows again.
 #[derive(Debug, Clone, Copy)]
 pub enum AudioEvent<'a> {
     Chunk(AudioChunk<'a>),
@@ -36,8 +38,15 @@ pub enum AudioEvent<'a> {
     DeviceLost,
 }
 
+/// Called on the audio thread: copy what you need and return quickly.
 pub trait AudioSink: Send {
     fn on_event(&mut self, event: AudioEvent<'_>);
+}
+
+impl<T: FnMut(AudioEvent<'_>) + Send> AudioSink for T {
+    fn on_event(&mut self, event: AudioEvent<'_>) {
+        self(event);
+    }
 }
 
 pub trait AudioSource {
