@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 rewind-core.workspace = true
+rewind-media.workspace = true
+rewind-platform-windows.workspace = true
 tracing.workspace = true
 
 [lints]

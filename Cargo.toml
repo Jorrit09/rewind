@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 rewind-core = { path = "crates/rewind-core" }
+rewind-media = { path = "crates/rewind-media" }
 rewind-platform-windows = { path = "crates/rewind-platform-windows" }
 
 dirs = "7"
