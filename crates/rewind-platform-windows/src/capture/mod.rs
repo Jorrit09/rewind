@@ -4,7 +4,10 @@ mod monitors;
 mod session;
 mod texture;
 
-use rewind_core::platform::{Capture, CaptureOptions, CaptureSink, CaptureTarget, MonitorInfo};
+use rewind_core::platform::{
+    Capture, CaptureOptions, CaptureSink, CaptureTarget, MonitorId, MonitorInfo,
+};
+use windows::Win32::Graphics::Gdi::HMONITOR;
 
 pub use texture::GpuFrame;
 
@@ -20,6 +23,13 @@ pub enum CaptureError {
     AlreadyRunning,
     #[error("screen capture failed: {0}")]
     Platform(#[from] windows::core::Error),
+}
+
+pub(crate) fn monitor_id(handle: HMONITOR) -> Option<MonitorId> {
+    monitors::list()
+        .into_iter()
+        .find(|d| d.handle == handle)
+        .map(|d| d.info.id)
 }
 
 #[derive(Default)]

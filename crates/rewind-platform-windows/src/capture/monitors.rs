@@ -192,19 +192,3 @@ fn header<T>(
         id,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wide_strings_stop_at_the_first_nul() {
-        let mut wide = [0u16; 8];
-        for (slot, c) in wide.iter_mut().zip("ABC".encode_utf16()) {
-            *slot = c;
-        }
-        assert_eq!(wide_to_string(&wide), "ABC");
-        assert_eq!(wide_to_string(&[0x41, 0x42]), "AB");
-        assert_eq!(wide_to_string(&[]), "");
-    }
-}

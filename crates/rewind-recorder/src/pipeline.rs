@@ -1,27 +1,30 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use rewind_core::audio::AudioFormat;
 use rewind_core::buffer::{AudioPacket, ReplayBuffer, VideoPacket};
-use rewind_core::games::{FocusHistory, Game};
+use rewind_core::games::{FocusHistory, FocusedGame};
 use rewind_core::naming::clip_place;
-use rewind_core::platform::{GpuSurface, GpuVendor};
+use rewind_core::platform::{GpuSurface, GpuVendor, MonitorId};
 use rewind_core::time::Timestamp;
 use rewind_media::{EncoderSettings, SaveRequest, Saver, VideoEncoder, VideoFormat, open_encoder};
 use rewind_platform_windows::{GpuFrame, local_time, now};
 
+use crate::screen::Screen;
 use crate::stats::Stats;
 
 const RETRY_AFTER: Duration = Duration::from_secs(3);
+const CHECK_SCREEN_EVERY: Duration = Duration::from_secs(2);
 
 pub enum Input {
-    Frame(GpuFrame, Timestamp),
-    Resized,
+    Frame(GpuFrame, Timestamp, u64),
+    Resized(u64),
+    CaptureEnded(u64, String),
     Audio(AudioPacket),
     Save,
-    Focus(Option<Game>, Timestamp),
+    Focus(Option<FocusedGame>, Timestamp),
     Stop(Option<String>),
 }
 
@@ -32,9 +35,15 @@ pub struct Settings {
     pub output_dir: PathBuf,
 }
 
-pub fn run(inputs: &Receiver<Input>, settings: &Settings, saver: &Saver) -> Option<String> {
+pub fn run(
+    inputs: &Receiver<Input>,
+    settings: &Settings,
+    screen: &mut Screen,
+    saver: &Saver,
+) -> Option<String> {
     let mut pipeline = Pipeline {
         settings,
+        encoder_settings: settings.encoder,
         buffer: ReplayBuffer::new(settings.window, 1),
         encoder: None,
         retry_at: None,
@@ -42,22 +51,50 @@ pub fn run(inputs: &Receiver<Input>, settings: &Settings, saver: &Saver) -> Opti
         stats: Stats::new(),
         focus: FocusHistory::new(settings.window),
     };
-    for input in inputs {
+    let mut game_monitor = None;
+    let mut next_check = Instant::now() + CHECK_SCREEN_EVERY;
+    loop {
+        let wait = next_check.saturating_duration_since(Instant::now());
+        let input = match inputs.recv_timeout(wait) {
+            Ok(input) => Some(input),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return None,
+        };
+        if Instant::now() >= next_check {
+            next_check = Instant::now() + CHECK_SCREEN_EVERY;
+            if screen.needs_check() {
+                pipeline.follow(screen, game_monitor.as_ref());
+            }
+        }
+        let Some(input) = input else {
+            continue;
+        };
         match input {
-            Input::Frame(frame, time) => pipeline.encode(frame, time),
-            Input::Resized => pipeline.close_encoder(),
+            Input::Frame(frame, time, session) if session == screen.session() => {
+                pipeline.encode(frame, time);
+            }
+            Input::Resized(session) if session == screen.session() => pipeline.close_encoder(),
+            Input::Frame(..) | Input::Resized(_) => {}
+            Input::CaptureEnded(session, reason) => screen.ended(session, &reason),
             Input::Audio(packet) => pipeline.push_audio(packet),
             Input::Save => pipeline.save(saver),
-            Input::Focus(game, at) => pipeline.focus.focus(game, at),
+            Input::Focus(focused, at) => {
+                let (game, monitor) = focused.map_or((None, None), |f| (Some(f.game), f.monitor));
+                pipeline.focus.focus(game, at);
+                game_monitor = monitor;
+                if game_monitor.is_some() {
+                    pipeline.follow(screen, game_monitor.as_ref());
+                }
+            }
             Input::Stop(reason) => return reason,
         }
         pipeline.stats.report_if_due(pipeline.buffer.memory_bytes());
     }
-    None
 }
 
 struct Pipeline<'a> {
     settings: &'a Settings,
+    encoder_settings: EncoderSettings,
     buffer: ReplayBuffer<Arc<VideoFormat>>,
     encoder: Option<Box<dyn VideoEncoder>>,
     retry_at: Option<Timestamp>,
@@ -67,6 +104,17 @@ struct Pipeline<'a> {
 }
 
 impl Pipeline<'_> {
+    fn follow(&mut self, screen: &mut Screen, game: Option<&MonitorId>) {
+        match screen.follow(game) {
+            Ok(Some(fps)) => {
+                self.close_encoder();
+                self.encoder_settings.fps = fps;
+            }
+            Ok(None) => {}
+            Err(error) => tracing::warn!("cannot capture the monitor: {error}"),
+        }
+    }
+
     fn encode(&mut self, frame: GpuFrame, time: Timestamp) {
         let size = (frame.width(), frame.height());
         if self
@@ -94,7 +142,7 @@ impl Pipeline<'_> {
         if self.encoder.is_some() || self.retry_at.is_some_and(|at| time < at) {
             return;
         }
-        match open_encoder(self.settings.vendor, frame, self.settings.encoder) {
+        match open_encoder(self.settings.vendor, frame, self.encoder_settings) {
             Ok(encoder) => {
                 self.buffer.start_segment(encoder.format().clone());
                 self.encoder = Some(encoder);

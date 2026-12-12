@@ -4,6 +4,7 @@ pub mod config;
 pub mod games;
 pub mod hotkey;
 pub mod log;
+pub mod monitor;
 pub mod naming;
 pub mod paths;
 pub mod platform;

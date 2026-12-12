@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::games::GameRules;
 use crate::hotkey::Hotkey;
+use crate::monitor::MonitorChoice;
 use crate::paths;
 
 pub use file::{load, save};
@@ -23,6 +24,7 @@ pub struct Config {
     pub buffer_seconds: u32,
     pub fps: Fps,
     pub output_dir: PathBuf,
+    pub monitor: MonitorChoice,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ignored_apps: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -36,6 +38,7 @@ impl Default for Config {
             buffer_seconds: 45,
             fps: Fps::Monitor,
             output_dir: paths::default_output_dir(),
+            monitor: MonitorChoice::Automatic,
             ignored_apps: Vec::new(),
             games: BTreeMap::new(),
         }
@@ -61,6 +64,12 @@ impl Config {
             return invalid(
                 "output-dir",
                 "must be a full path, like D:\\Clips".to_owned(),
+            );
+        }
+        if self.monitor == MonitorChoice::Fixed(String::new()) {
+            return invalid(
+                "monitor",
+                "must be \"automatic\" or the name of a monitor".to_owned(),
             );
         }
         if self.ignored_apps.iter().any(|exe| exe.trim().is_empty()) {
@@ -206,6 +215,17 @@ mod tests {
             let config = with(|c| c.output_dir = PathBuf::from(dir));
             assert_eq!(config.validate().is_ok(), ok, "{dir}");
         }
+    }
+
+    #[test]
+    fn a_fixed_monitor_needs_a_name() {
+        assert!(
+            with(|c| c.monitor = MonitorChoice::Fixed(String::new()))
+                .validate()
+                .is_err()
+        );
+        let monitor = MonitorChoice::Fixed("DELL S2721DGF".to_owned());
+        assert!(with(|c| c.monitor = monitor).validate().is_ok());
     }
 
     #[test]

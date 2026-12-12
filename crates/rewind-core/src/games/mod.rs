@@ -6,6 +6,8 @@ mod vdf;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::platform::MonitorId;
+
 pub use focus::FocusHistory;
 pub use launchers::{InstalledGame, Launchers};
 pub use paths::PathKey;
@@ -15,6 +17,12 @@ pub struct Game {
     pub name: String,
     pub exe: PathBuf,
     pub source: GameSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FocusedGame {
+    pub game: Game,
+    pub monitor: Option<MonitorId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
