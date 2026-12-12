@@ -1,0 +1,55 @@
+mod client;
+mod com;
+mod devices;
+mod stream;
+mod watch;
+
+use rewind_core::platform::{
+    AudioDevice, AudioDeviceInfo, AudioSink, AudioSource, AudioSourceKind,
+};
+
+use stream::Stream;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AudioError {
+    #[error("audio device {0} was not found")]
+    DeviceNotFound(String),
+    #[error("no default audio device")]
+    NoDefaultDevice,
+    #[error("audio capture is already running")]
+    AlreadyRunning,
+    #[error("audio capture failed: {0}")]
+    Platform(#[from] windows::core::Error),
+}
+
+#[derive(Default)]
+pub struct WasapiAudio {
+    stream: Option<Stream>,
+}
+
+impl AudioSource for WasapiAudio {
+    type Error = AudioError;
+
+    fn devices(&self, kind: AudioSourceKind) -> Result<Vec<AudioDeviceInfo>, Self::Error> {
+        let _com = com::Apartment::enter()?;
+        devices::list(&devices::enumerator()?, kind)
+    }
+
+    fn start(
+        &mut self,
+        kind: AudioSourceKind,
+        device: &AudioDevice,
+        sink: Box<dyn AudioSink>,
+    ) -> Result<(), Self::Error> {
+        if self.stream.as_ref().is_some_and(Stream::is_running) {
+            return Err(AudioError::AlreadyRunning);
+        }
+        self.stream = None;
+        self.stream = Some(Stream::start(kind, device.clone(), sink)?);
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        self.stream = None;
+    }
+}

@@ -1,0 +1,252 @@
+use std::fs::{self, File};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use super::{Config, ConfigError};
+
+pub fn load(path: &Path) -> Result<Config, ConfigError> {
+    let parse_err = |message: String| ConfigError::Parse {
+        path: path.to_owned(),
+        message,
+    };
+
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Config::default()),
+        Err(e) if e.kind() == ErrorKind::InvalidData => {
+            return Err(parse_err("the file must be saved as UTF-8".to_owned()));
+        }
+        Err(source) => {
+            return Err(ConfigError::Io {
+                path: path.to_owned(),
+                source,
+            });
+        }
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+
+    let config: Config = toml::from_str(text).map_err(|e| {
+        let line = e
+            .span()
+            .map(|span| text[..span.start].matches('\n').count() + 1);
+        parse_err(match line {
+            Some(line) => format!("line {line}: {}", e.message()),
+            None => e.message().to_owned(),
+        })
+    })?;
+    config.validate()?;
+    Ok(config)
+}
+
+pub fn save(path: &Path, config: &Config) -> Result<(), ConfigError> {
+    config.validate()?;
+    let io_err = |source| ConfigError::Io {
+        path: path.to_owned(),
+        source,
+    };
+
+    let text = toml::to_string_pretty(config).map_err(|e| ConfigError::Parse {
+        path: path.to_owned(),
+        message: e.to_string(),
+    })?;
+
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(io_err)?;
+    }
+    let tmp = temp_path(path);
+    let result = write_synced(&tmp, text.as_bytes()).and_then(|()| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result.map_err(io_err)
+}
+
+fn temp_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.tmp", std::process::id()));
+    path.with_file_name(name)
+}
+
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Fps;
+    use crate::hotkey::Hotkey;
+
+    fn write(dir: &tempfile::TempDir, text: &str) -> PathBuf {
+        let path = dir.path().join("config.toml");
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn parse_message(dir: &tempfile::TempDir, text: &str) -> String {
+        match load(&write(dir, text)) {
+            Err(ConfigError::Parse { message, .. }) => message,
+            other => panic!("expected a parse error for {text:?}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn missing_file_gives_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            load(&dir.path().join("nope.toml")).unwrap(),
+            Config::default()
+        );
+    }
+
+    #[test]
+    fn empty_and_whitespace_files_give_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        for text in ["", "   \n\n", "\u{feff}", "\r\n"] {
+            assert_eq!(load(&write(&dir, text)).unwrap(), Config::default());
+        }
+    }
+
+    #[test]
+    fn partial_file_keeps_other_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = load(&write(&dir, "\u{feff}buffer-seconds = 90\r\n")).unwrap();
+        assert_eq!(config.buffer_seconds, 90);
+        assert_eq!(config.fps, Fps::Monitor);
+        assert_eq!(config.hotkey, None);
+    }
+
+    #[test]
+    fn reads_all_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let text =
+            "hotkey = \"alt+f10\"\nbuffer-seconds = 30\nfps = 144\noutput-dir = 'D:\\Clips'\n";
+        let config = load(&write(&dir, text)).unwrap();
+        assert_eq!(config.hotkey, Some("Alt+F10".parse::<Hotkey>().unwrap()));
+        assert_eq!(config.buffer_seconds, 30);
+        assert_eq!(config.fps, Fps::Fixed(144));
+        assert_eq!(config.output_dir, PathBuf::from("D:\\Clips"));
+    }
+
+    #[test]
+    fn fps_monitor_is_case_insensitive() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            load(&write(&dir, "fps = \" Monitor \"")).unwrap().fps,
+            Fps::Monitor
+        );
+    }
+
+    #[test]
+    fn unknown_keys_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(load(&write(&dir, "from-a-newer-version = true\n")).is_ok());
+    }
+
+    #[test]
+    fn broken_files_are_errors_not_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        for text in [
+            "buffer-seconds = ",
+            "buffer-seconds = \"lots\"",
+            "buffer-seconds = -5",
+            "fps = \"fast\"",
+            "fps = -5",
+            "fps = 60.5",
+            "hotkey = \"Ctrl+Banana\"",
+            "hotkey = \"S\"",
+        ] {
+            parse_message(&dir, text);
+        }
+    }
+
+    #[test]
+    fn parse_errors_name_the_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let message = parse_message(&dir, "buffer-seconds = 45\n\nfps = \"fast\"\n");
+        assert!(message.starts_with("line 3:"), "{message}");
+        assert!(message.contains("monitor"), "{message}");
+        assert!(!message.contains("FpsValue"), "{message}");
+    }
+
+    #[test]
+    fn out_of_range_values_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        for text in [
+            "buffer-seconds = 5",
+            "fps = 1000",
+            "output-dir = ''",
+            "output-dir = 'clips'",
+        ] {
+            assert!(
+                matches!(load(&write(&dir, text)), Err(ConfigError::Invalid { .. })),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn utf16_file_asks_for_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, [0xff, 0xfe, b'f', 0x00]).unwrap();
+        assert!(
+            matches!(load(&path), Err(ConfigError::Parse { message, .. }) if message.contains("UTF-8"))
+        );
+    }
+
+    #[test]
+    fn save_then_load_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("config.toml");
+        let config = Config {
+            hotkey: Some("Ctrl+Shift+F9".parse().unwrap()),
+            buffer_seconds: 60,
+            fps: Fps::Fixed(120),
+            output_dir: PathBuf::from("E:\\Rewind clips"),
+        };
+        save(&path, &config).unwrap();
+        assert_eq!(load(&path).unwrap(), config);
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn save_overwrites_and_skips_missing_hotkey() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(&dir, "buffer-seconds = 90\n");
+        save(&path, &Config::default()).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("hotkey"));
+        assert_eq!(load(&path).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn save_refuses_invalid_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for config in [
+            Config {
+                buffer_seconds: 1,
+                ..Config::default()
+            },
+            Config {
+                output_dir: PathBuf::from("clips"),
+                ..Config::default()
+            },
+        ] {
+            assert!(save(&path, &config).is_err());
+            assert!(!path.exists());
+        }
+    }
+
+    #[test]
+    fn failed_save_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::create_dir(&path).unwrap();
+        assert!(save(&path, &Config::default()).is_err());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}

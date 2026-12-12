@@ -1,0 +1,12 @@
+mod audio;
+mod encoder;
+mod mux;
+mod save;
+
+pub use audio::fill_gaps;
+
+pub use encoder::{
+    EncodeError, EncoderSettings, VideoCodec, VideoEncoder, VideoFormat, open_encoder,
+};
+pub use mux::{MuxError, write_mp4};
+pub use save::{SaveDone, SaveError, SaveRequest, Saver, save_now};
