@@ -9,15 +9,16 @@ use std::time::Duration;
 
 use rewind_core::audio::{AudioFormat, AudioStamper};
 use rewind_core::config::{Config, Fps};
+use rewind_core::games::Game;
 use rewind_core::platform::{
     AudioDevice, AudioEvent, AudioSource, AudioSourceKind, Capture, CaptureEvent, CaptureOptions,
-    CaptureTarget, Hotkeys,
+    CaptureTarget, GameDetector, Hotkeys,
 };
 use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
 use rewind_platform_windows::{
-    GpuFrame, WasapiAudio, WgcCapture, WinHotkeys, console_stop_finished, encoder_gpu,
-    enter_background_mode, on_console_stop,
+    GpuFrame, WasapiAudio, WgcCapture, WinGameDetector, WinHotkeys, console_stop_finished,
+    encoder_gpu, enter_background_mode, on_console_stop,
 };
 
 use pipeline::{Input, Settings};
@@ -101,16 +102,34 @@ fn run() -> Result<(), String> {
     }
     drop(inputs);
 
+    let mut games = WinGameDetector::new(config.game_rules());
+    if let Err(error) = games.start(Box::new(log_focus)) {
+        tracing::warn!("{error}");
+    }
+
     let saver = Saver::start(enter_background_mode)
         .map_err(|e| format!("cannot start the clip saver: {e}"))?;
     tracing::info!("recording");
     let stopped = pipeline::run(&queue, &settings, &saver);
 
     hotkeys.unregister(hotkey);
+    games.stop();
     capture.stop();
     audio.stop();
     drop(saver);
     stopped.map_or(Ok(()), Err)
+}
+
+fn log_focus(game: Option<Game>) {
+    match game {
+        Some(game) => tracing::info!(
+            name = %game.name,
+            source = ?game.source,
+            exe = %game.exe.display(),
+            "game in focus"
+        ),
+        None => tracing::info!("no game in focus"),
+    }
 }
 
 fn frame_rate(config: &Config, capture: &WgcCapture) -> u32 {

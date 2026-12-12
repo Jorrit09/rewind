@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod buffer;
 pub mod config;
+pub mod games;
 pub mod hotkey;
 pub mod log;
 pub mod naming;
