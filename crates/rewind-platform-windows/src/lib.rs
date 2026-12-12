@@ -14,7 +14,7 @@ mod win;
 
 pub use audio::{AudioError, WasapiAudio};
 pub use capture::{CaptureError, GpuFrame, WgcCapture};
-pub use clock::local_time;
+pub use clock::{local_time, now};
 pub use games::{GameDetectorError, WinGameDetector};
 pub use gpu::encoder_gpu;
 pub use hotkeys::WinHotkeys;

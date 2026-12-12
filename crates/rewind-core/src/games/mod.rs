@@ -1,3 +1,4 @@
+mod focus;
 mod launchers;
 mod paths;
 mod vdf;
@@ -5,6 +6,7 @@ mod vdf;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use focus::FocusHistory;
 pub use launchers::{InstalledGame, Launchers};
 pub use paths::PathKey;
 
