@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod pipeline;
+mod stats;
 
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Sender};
@@ -16,7 +17,7 @@ use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
 use rewind_platform_windows::{
     GpuFrame, WasapiAudio, WgcCapture, WinHotkeys, console_stop_finished, encoder_gpu,
-    on_console_stop,
+    enter_background_mode, on_console_stop,
 };
 
 use pipeline::{Input, Settings};
@@ -100,7 +101,8 @@ fn run() -> Result<(), String> {
     }
     drop(inputs);
 
-    let saver = Saver::start().map_err(|e| format!("cannot start the clip saver: {e}"))?;
+    let saver = Saver::start(enter_background_mode)
+        .map_err(|e| format!("cannot start the clip saver: {e}"))?;
     tracing::info!("recording");
     let stopped = pipeline::run(&queue, &settings, &saver);
 

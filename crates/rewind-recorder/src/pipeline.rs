@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rewind_core::audio::AudioFormat;
 use rewind_core::buffer::{AudioPacket, ReplayBuffer, VideoPacket};
@@ -10,6 +10,8 @@ use rewind_core::platform::{GpuSurface, GpuVendor};
 use rewind_core::time::Timestamp;
 use rewind_media::{EncoderSettings, SaveRequest, Saver, VideoEncoder, VideoFormat, open_encoder};
 use rewind_platform_windows::{GpuFrame, local_time};
+
+use crate::stats::Stats;
 
 const CLIP_PREFIX: &str = "Rewind";
 const RETRY_AFTER: Duration = Duration::from_secs(3);
@@ -36,6 +38,7 @@ pub fn run(inputs: &Receiver<Input>, settings: &Settings, saver: &Saver) -> Opti
         encoder: None,
         retry_at: None,
         packets: Vec::new(),
+        stats: Stats::new(),
     };
     for input in inputs {
         match input {
@@ -45,6 +48,7 @@ pub fn run(inputs: &Receiver<Input>, settings: &Settings, saver: &Saver) -> Opti
             Input::Save => pipeline.save(saver),
             Input::Stop(reason) => return reason,
         }
+        pipeline.stats.report_if_due(pipeline.buffer.memory_bytes());
     }
     None
 }
@@ -55,6 +59,7 @@ struct Pipeline<'a> {
     encoder: Option<Box<dyn VideoEncoder>>,
     retry_at: Option<Timestamp>,
     packets: Vec<VideoPacket>,
+    stats: Stats,
 }
 
 impl Pipeline<'_> {
@@ -71,7 +76,10 @@ impl Pipeline<'_> {
         let Some(encoder) = self.encoder.as_mut() else {
             return;
         };
-        if let Err(error) = encoder.encode(Box::new(frame), time, &mut self.packets) {
+        let started = Instant::now();
+        let encoded = encoder.encode(Box::new(frame), time, &mut self.packets);
+        self.stats.frame(started.elapsed());
+        if let Err(error) = encoded {
             tracing::error!("encoding failed, restarting the encoder: {error}");
             self.fail(time);
         }

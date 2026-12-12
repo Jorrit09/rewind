@@ -1,3 +1,4 @@
+mod hook;
 mod keys;
 
 use std::collections::HashMap;
@@ -25,7 +26,9 @@ enum Command {
     Unregister(Hotkey, SyncSender<()>),
 }
 
-/// Global hotkeys via `RegisterHotKey`, handled on a thread of their own. Callbacks run on that thread.
+/// Global hotkeys, handled on a thread of their own; callbacks run on that thread. Hotkeys with a
+/// modifier use `RegisterHotKey` and take the key; a key alone is watched with a keyboard hook and
+/// keeps working in other apps.
 pub struct WinHotkeys {
     thread_id: u32,
     commands: Sender<Command>,
@@ -107,16 +110,14 @@ impl Registry {
         }
         let id = self.next_id;
         let vk = keys::virtual_key(hotkey.key());
-        unsafe { RegisterHotKey(None, id, keys::modifiers(hotkey), vk) }.map_err(|error| {
-            if error.code() == ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult() {
-                HotkeyRegisterError::InUse(hotkey)
-            } else {
-                HotkeyRegisterError::Platform {
-                    hotkey,
-                    message: error.message(),
-                }
-            }
-        })?;
+        let registered = if hotkey.modifiers().is_empty() {
+            hook::watch(vk, id, unsafe { GetCurrentThreadId() })
+                .map_err(|message| HotkeyRegisterError::Platform { hotkey, message })
+        } else {
+            unsafe { RegisterHotKey(None, id, keys::modifiers(hotkey), vk) }
+                .map_err(|error| registration_error(hotkey, &error))
+        };
+        registered?;
         self.next_id += 1;
         self.ids.insert(hotkey, id);
         self.callbacks.insert(id, callback);
@@ -126,7 +127,11 @@ impl Registry {
     fn unregister(&mut self, hotkey: Hotkey) {
         if let Some(id) = self.ids.remove(&hotkey) {
             self.callbacks.remove(&id);
-            let _ = unsafe { UnregisterHotKey(None, id) };
+            if hotkey.modifiers().is_empty() {
+                hook::unwatch(id);
+            } else {
+                let _ = unsafe { UnregisterHotKey(None, id) };
+            }
         }
     }
 
@@ -137,10 +142,25 @@ impl Registry {
     }
 }
 
+fn registration_error(hotkey: Hotkey, error: &windows::core::Error) -> HotkeyRegisterError {
+    if error.code() == ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult() {
+        HotkeyRegisterError::InUse(hotkey)
+    } else {
+        HotkeyRegisterError::Platform {
+            hotkey,
+            message: error.message(),
+        }
+    }
+}
+
 impl Drop for Registry {
     fn drop(&mut self) {
-        for id in self.ids.values() {
-            let _ = unsafe { UnregisterHotKey(None, *id) };
+        for (hotkey, id) in &self.ids {
+            if hotkey.modifiers().is_empty() {
+                hook::unwatch(*id);
+            } else {
+                let _ = unsafe { UnregisterHotKey(None, *id) };
+            }
         }
     }
 }
@@ -154,7 +174,9 @@ fn run(commands: &Receiver<Command>, ready: &SyncSender<u32>) {
     let mut registry = Registry::new();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
         match message.message {
-            WM_HOTKEY => registry.press(i32::try_from(message.wParam.0).unwrap_or(-1)),
+            WM_HOTKEY | hook::WM_LONE_KEY => {
+                registry.press(i32::try_from(message.wParam.0).unwrap_or(-1));
+            }
             WM_APP => {
                 for command in commands.try_iter() {
                     match command {
@@ -175,7 +197,18 @@ fn run(commands: &Receiver<Command>, ready: &SyncSender<u32>) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_F24,
+        VK_PRIOR, keybd_event,
+    };
+
     use super::*;
+
+    fn key(vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) {
+        unsafe { keybd_event(u8::try_from(vk.0).unwrap(), 0, flags, 0) };
+    }
 
     fn hotkey(text: &str) -> Hotkey {
         text.parse().unwrap()
@@ -205,5 +238,56 @@ mod tests {
         );
         drop(first);
         second.register(key, Box::new(|| {})).unwrap();
+    }
+
+    #[test]
+    #[ignore = "sends real key presses"]
+    fn a_key_alone_fires_once_per_press_and_not_with_modifiers() {
+        let mut hotkeys = WinHotkeys::start().unwrap();
+        let (sender, presses) = mpsc::channel();
+        let sender_for_pgup = sender.clone();
+        hotkeys
+            .register(hotkey("F24"), Box::new(move || sender.send(()).unwrap()))
+            .unwrap();
+        let count = || {
+            std::thread::sleep(Duration::from_millis(300));
+            presses.try_iter().count()
+        };
+
+        key(VK_F24, KEYBD_EVENT_FLAGS(0));
+        key(VK_F24, KEYBD_EVENT_FLAGS(0));
+        key(VK_F24, KEYEVENTF_KEYUP);
+        assert_eq!(count(), 1, "held key repeats");
+
+        key(VK_CONTROL, KEYBD_EVENT_FLAGS(0));
+        key(VK_F24, KEYBD_EVENT_FLAGS(0));
+        key(VK_F24, KEYEVENTF_KEYUP);
+        key(VK_CONTROL, KEYEVENTF_KEYUP);
+        assert_eq!(count(), 0, "fired with Ctrl held");
+
+        key(VK_F24, KEYBD_EVENT_FLAGS(0));
+        key(VK_F24, KEYEVENTF_KEYUP);
+        assert_eq!(count(), 1);
+
+        hotkeys
+            .register(
+                hotkey("PgUp"),
+                Box::new({
+                    let sender = sender_for_pgup.clone();
+                    move || sender.send(()).unwrap()
+                }),
+            )
+            .unwrap();
+        key(VK_PRIOR, KEYBD_EVENT_FLAGS(0));
+        key(VK_PRIOR, KEYEVENTF_KEYUP);
+        assert_eq!(count(), 0, "numpad 9 counted as PgUp");
+        key(VK_PRIOR, KEYEVENTF_EXTENDEDKEY);
+        key(VK_PRIOR, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP);
+        assert_eq!(count(), 1);
+
+        hotkeys.unregister(hotkey("F24"));
+        key(VK_F24, KEYBD_EVENT_FLAGS(0));
+        key(VK_F24, KEYEVENTF_KEYUP);
+        assert_eq!(count(), 0, "fired after unregister");
     }
 }

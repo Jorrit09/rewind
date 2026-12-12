@@ -124,5 +124,30 @@ fn saves_the_last_seconds_as_mp4() {
     assert!((video_seconds - span.as_secs_f64()).abs() < 0.2);
     assert!((audio_seconds - video_seconds).abs() < 0.1);
     drop(input);
+    let boxes = top_level_boxes(&path);
+    assert!(
+        boxes.starts_with(&["ftyp".to_owned(), "moov".to_owned()]),
+        "{boxes:?}"
+    );
     std::fs::remove_file(&path).unwrap();
+}
+
+fn top_level_boxes(path: &std::path::Path) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).unwrap();
+    let length = file.metadata().unwrap().len();
+    let mut names = Vec::new();
+    let mut offset = 0;
+    while offset + 8 <= length {
+        let mut header = [0u8; 8];
+        file.seek(SeekFrom::Start(offset)).unwrap();
+        file.read_exact(&mut header).unwrap();
+        let size = u64::from(u32::from_be_bytes(header[..4].try_into().unwrap()));
+        names.push(String::from_utf8_lossy(&header[4..]).into_owned());
+        if size < 8 {
+            break;
+        }
+        offset += size;
+    }
+    names
 }
