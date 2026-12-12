@@ -24,6 +24,7 @@ pub enum Input {
     CaptureEnded(u64, String),
     Audio(AudioPacket),
     Save,
+    Resumed,
     Focus(Option<FocusedGame>, Timestamp),
     Stop(Option<String>),
 }
@@ -78,6 +79,10 @@ pub fn run(
             Input::CaptureEnded(session, reason) => screen.ended(session, &reason),
             Input::Audio(packet) => pipeline.push_audio(packet),
             Input::Save => pipeline.save(saver),
+            Input::Resumed => {
+                screen.ended(screen.session(), "resumed from sleep");
+                pipeline.follow(screen, game_monitor.as_ref());
+            }
             Input::Focus(focused, at) => {
                 let (game, monitor) = focused.map_or((None, None), |f| (Some(f.game), f.monitor));
                 pipeline.focus.focus(game, at);

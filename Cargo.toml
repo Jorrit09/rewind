@@ -41,4 +41,6 @@ unwrap_used = "warn"
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = true
+debug = "line-tables-only"
+split-debuginfo = "packed"
+strip = "none"

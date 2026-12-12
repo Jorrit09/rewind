@@ -1,9 +1,11 @@
+use std::sync::mpsc::sync_channel;
 use std::thread::JoinHandle;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_QUIT, WM_USER,
+    DispatchMessageW, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_QUIT,
+    WM_USER,
 };
 
 pub(crate) struct OwnedHandle(pub HANDLE);
@@ -34,6 +36,63 @@ pub(crate) fn quit_message_thread(thread_id: u32, thread: JoinHandle<()>) {
     }
 }
 
+pub(crate) struct MessageThread(Option<(JoinHandle<()>, u32)>);
+
+impl MessageThread {
+    pub fn start<T>(
+        name: &str,
+        setup: impl FnOnce() -> Result<T, String> + Send + 'static,
+        ready_to_run: impl FnOnce(&mut T) + Send + 'static,
+        teardown: impl FnOnce(T) + Send + 'static,
+    ) -> Result<Self, String> {
+        let (ready, started) = sync_channel(1);
+        let thread = std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || {
+                let thread_id = own_message_queue();
+                let mut state = match setup() {
+                    Ok(state) => state,
+                    Err(error) => {
+                        let _ = ready.send(Err(error));
+                        return;
+                    }
+                };
+                if ready.send(Ok(thread_id)).is_ok() {
+                    ready_to_run(&mut state);
+                    let mut message = MSG::default();
+                    while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
+                        unsafe { DispatchMessageW(&message) };
+                    }
+                }
+                teardown(state);
+            })
+            .map_err(|e| e.to_string())?;
+        match started.recv() {
+            Ok(Ok(thread_id)) => Ok(Self(Some((thread, thread_id)))),
+            Ok(Err(error)) => {
+                let _ = thread.join();
+                Err(error)
+            }
+            Err(_) => {
+                let _ = thread.join();
+                Err(format!("the {name} thread stopped"))
+            }
+        }
+    }
+
+    pub fn stop(&mut self) {
+        if let Some((thread, thread_id)) = self.0.take() {
+            quit_message_thread(thread_id, thread);
+        }
+    }
+}
+
+impl Drop for MessageThread {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -47,17 +106,18 @@ mod tests {
     }
 
     #[test]
-    fn a_message_thread_quits() {
-        let (ready, id) = std::sync::mpsc::channel();
-        let thread = std::thread::spawn(move || {
-            let _ = ready.send(own_message_queue());
-            let mut message = MSG::default();
-            while unsafe {
-                windows::Win32::UI::WindowsAndMessaging::GetMessageW(&mut message, None, 0, 0)
-            }
-            .0 > 0
-            {}
-        });
-        quit_message_thread(id.recv().unwrap(), thread);
+    fn a_message_thread_runs_and_quits() {
+        let (done, finished) = std::sync::mpsc::channel();
+        let mut thread = MessageThread::start(
+            "test",
+            || Ok(1),
+            |state| *state += 1,
+            move |state| done.send(state).unwrap(),
+        )
+        .unwrap();
+        thread.stop();
+        assert_eq!(finished.recv().unwrap(), 2);
+        let failed = MessageThread::start("test", || Err::<(), _>("no".to_owned()), |_| {}, |_| {});
+        assert_eq!(failed.err().as_deref(), Some("no"));
     }
 }
