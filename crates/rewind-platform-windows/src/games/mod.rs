@@ -2,9 +2,7 @@ mod catalog;
 mod process;
 
 use std::cell::RefCell;
-use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
 
 use rewind_core::games::{FocusedGame, Game, GameRules, GameSource, PathKey, Signals, identify};
 use rewind_core::platform::GameDetector;
@@ -15,12 +13,11 @@ use windows::Win32::UI::Shell::{
     QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetMessageW, MSG,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
 use crate::capture::monitor_id;
-use crate::win::{own_message_queue, quit_message_thread};
+use crate::win::MessageThread;
 use catalog::Catalog;
 
 #[derive(Debug, thiserror::Error)]
@@ -29,7 +26,7 @@ pub struct GameDetectorError(String);
 
 pub struct WinGameDetector {
     shared: Arc<Shared>,
-    thread: Option<(JoinHandle<()>, u32)>,
+    thread: Option<MessageThread>,
 }
 
 struct Shared {
@@ -58,11 +55,17 @@ impl GameDetector for WinGameDetector {
     ) -> Result<(), Self::Error> {
         self.stop();
         let shared = self.shared.clone();
-        let (ready, started) = sync_channel(1);
-        let thread = std::thread::Builder::new()
-            .name("game-detector".to_owned())
-            .spawn(move || {
-                let thread_id = own_message_queue();
+        let mut last: Option<Option<FocusedGame>> = None;
+        let check = move || {
+            let game = shared.focused();
+            if last.as_ref() != Some(&game) {
+                last = Some(game.clone());
+                on_change(game);
+            }
+        };
+        let thread = MessageThread::start(
+            "game-detector",
+            move || {
                 let hook = unsafe {
                     SetWinEventHook(
                         EVENT_SYSTEM_FOREGROUND,
@@ -75,45 +78,20 @@ impl GameDetector for WinGameDetector {
                     )
                 };
                 if hook.is_invalid() {
-                    let _ = ready.send(Err(windows::core::Error::from_thread().message()));
-                    return;
+                    return Err("cannot watch the foreground window".to_owned());
                 }
-                if ready.send(Ok(thread_id)).is_err() {
-                    let _ = unsafe { UnhookWinEvent(hook) };
-                    return;
-                }
-                let mut last: Option<Option<FocusedGame>> = None;
-                let mut check = move || {
-                    let game = shared.focused();
-                    if last.as_ref() != Some(&game) {
-                        last = Some(game.clone());
-                        on_change(game);
-                    }
-                };
-                check();
                 HANDLER.set(Some(Box::new(check)));
-                let mut message = MSG::default();
-                while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
-                    unsafe { DispatchMessageW(&message) };
-                }
+                Ok(hook)
+            },
+            |_| on_foreground_changed(),
+            |hook| {
                 let _ = unsafe { UnhookWinEvent(hook) };
                 HANDLER.set(None);
-            })
-            .map_err(|e| GameDetectorError(e.to_string()))?;
-        match started.recv() {
-            Ok(Ok(thread_id)) => {
-                self.thread = Some((thread, thread_id));
-                Ok(())
-            }
-            Ok(Err(message)) => {
-                let _ = thread.join();
-                Err(GameDetectorError(message))
-            }
-            Err(_) => {
-                let _ = thread.join();
-                Err(GameDetectorError("the detector thread stopped".to_owned()))
-            }
-        }
+            },
+        )
+        .map_err(GameDetectorError)?;
+        self.thread = Some(thread);
+        Ok(())
     }
 
     fn current(&self) -> Option<FocusedGame> {
@@ -121,15 +99,7 @@ impl GameDetector for WinGameDetector {
     }
 
     fn stop(&mut self) {
-        if let Some((thread, thread_id)) = self.thread.take() {
-            quit_message_thread(thread_id, thread);
-        }
-    }
-}
-
-impl Drop for WinGameDetector {
-    fn drop(&mut self) {
-        self.stop();
+        self.thread = None;
     }
 }
 
@@ -155,6 +125,10 @@ unsafe extern "system" fn on_foreground(
     _: u32,
     _: u32,
 ) {
+    on_foreground_changed();
+}
+
+fn on_foreground_changed() {
     HANDLER.with(|handler| {
         if let Ok(mut handler) = handler.try_borrow_mut()
             && let Some(check) = handler.as_mut()

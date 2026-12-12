@@ -37,6 +37,8 @@ pub enum SaveError {
 pub type SaveDone = Box<dyn FnOnce(Result<PathBuf, SaveError>) + Send>;
 
 /// Saves clips one at a time on its own thread. Dropping it finishes the queued saves first.
+pub const SAVER_THREAD: &str = "clip-saver";
+
 pub struct Saver {
     jobs: Option<Sender<(SaveRequest, SaveDone)>>,
     worker: Option<JoinHandle<()>>,
@@ -46,7 +48,7 @@ impl Saver {
     pub fn start(on_thread_start: impl FnOnce() + Send + 'static) -> io::Result<Self> {
         let (jobs, queue) = channel::<(SaveRequest, SaveDone)>();
         let worker = std::thread::Builder::new()
-            .name("clip-saver".to_owned())
+            .name(SAVER_THREAD.to_owned())
             .spawn(move || {
                 on_thread_start();
                 for (request, done) in queue {

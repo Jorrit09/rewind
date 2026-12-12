@@ -9,4 +9,4 @@ pub use encoder::{
     EncodeError, EncoderSettings, VideoCodec, VideoEncoder, VideoFormat, open_encoder,
 };
 pub use mux::{MuxError, write_mp4};
-pub use save::{SaveDone, SaveError, SaveRequest, Saver, save_now};
+pub use save::{SAVER_THREAD, SaveDone, SaveError, SaveRequest, Saver, save_now};
