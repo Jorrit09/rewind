@@ -5,15 +5,15 @@ use std::time::{Duration, Instant};
 
 use rewind_core::audio::AudioFormat;
 use rewind_core::buffer::{AudioPacket, ReplayBuffer, VideoPacket};
-use rewind_core::naming::clip_stem;
+use rewind_core::games::{FocusHistory, Game};
+use rewind_core::naming::clip_place;
 use rewind_core::platform::{GpuSurface, GpuVendor};
 use rewind_core::time::Timestamp;
 use rewind_media::{EncoderSettings, SaveRequest, Saver, VideoEncoder, VideoFormat, open_encoder};
-use rewind_platform_windows::{GpuFrame, local_time};
+use rewind_platform_windows::{GpuFrame, local_time, now};
 
 use crate::stats::Stats;
 
-const CLIP_PREFIX: &str = "Rewind";
 const RETRY_AFTER: Duration = Duration::from_secs(3);
 
 pub enum Input {
@@ -21,6 +21,7 @@ pub enum Input {
     Resized,
     Audio(AudioPacket),
     Save,
+    Focus(Option<Game>, Timestamp),
     Stop(Option<String>),
 }
 
@@ -39,6 +40,7 @@ pub fn run(inputs: &Receiver<Input>, settings: &Settings, saver: &Saver) -> Opti
         retry_at: None,
         packets: Vec::new(),
         stats: Stats::new(),
+        focus: FocusHistory::new(settings.window),
     };
     for input in inputs {
         match input {
@@ -46,6 +48,7 @@ pub fn run(inputs: &Receiver<Input>, settings: &Settings, saver: &Saver) -> Opti
             Input::Resized => pipeline.close_encoder(),
             Input::Audio(packet) => pipeline.push_audio(packet),
             Input::Save => pipeline.save(saver),
+            Input::Focus(game, at) => pipeline.focus.focus(game, at),
             Input::Stop(reason) => return reason,
         }
         pipeline.stats.report_if_due(pipeline.buffer.memory_bytes());
@@ -60,6 +63,7 @@ struct Pipeline<'a> {
     retry_at: Option<Timestamp>,
     packets: Vec<VideoPacket>,
     stats: Stats,
+    focus: FocusHistory,
 }
 
 impl Pipeline<'_> {
@@ -138,13 +142,22 @@ impl Pipeline<'_> {
             tracing::warn!("nothing recorded yet, no clip saved");
             return;
         };
-        tracing::info!(seconds = clip.duration().as_secs_f32(), "saving clip");
+        let game = clip
+            .start()
+            .and_then(|start| self.focus.main_game(start, now()))
+            .map(|g| g.name.as_str());
+        let (folder, stem) = clip_place(game, local_time());
+        tracing::info!(
+            seconds = clip.duration().as_secs_f32(),
+            game = game.unwrap_or_default(),
+            "saving clip"
+        );
         saver.save(
             SaveRequest {
                 clip,
                 audio_format: AudioFormat::STANDARD,
-                dir: self.settings.output_dir.clone(),
-                stem: clip_stem(CLIP_PREFIX, local_time()),
+                dir: self.settings.output_dir.join(folder),
+                stem,
             },
             Box::new(|result| match result {
                 Ok(path) => tracing::info!(path = %path.display(), "clip saved"),

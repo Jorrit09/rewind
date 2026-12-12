@@ -18,7 +18,7 @@ use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
 use rewind_platform_windows::{
     GpuFrame, WasapiAudio, WgcCapture, WinGameDetector, WinHotkeys, console_stop_finished,
-    encoder_gpu, enter_background_mode, on_console_stop,
+    encoder_gpu, enter_background_mode, now, on_console_stop,
 };
 
 use pipeline::{Input, Settings};
@@ -100,12 +100,17 @@ fn run() -> Result<(), String> {
     ) {
         tracing::warn!("recording without sound: {error}");
     }
-    drop(inputs);
 
     let mut games = WinGameDetector::new(config.game_rules());
-    if let Err(error) = games.start(Box::new(log_focus)) {
+    let focus = inputs.clone();
+    if let Err(error) = games.start(Box::new(move |game| {
+        log_focus(game.as_ref());
+        let _ = focus.send(Input::Focus(game, now()));
+    })) {
         tracing::warn!("{error}");
     }
+
+    drop(inputs);
 
     let saver = Saver::start(enter_background_mode)
         .map_err(|e| format!("cannot start the clip saver: {e}"))?;
@@ -120,7 +125,7 @@ fn run() -> Result<(), String> {
     stopped.map_or(Ok(()), Err)
 }
 
-fn log_focus(game: Option<Game>) {
+fn log_focus(game: Option<&Game>) {
     match game {
         Some(game) => tracing::info!(
             name = %game.name,
