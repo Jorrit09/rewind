@@ -1,10 +1,12 @@
 mod file;
 
+use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::games::GameRules;
 use crate::hotkey::Hotkey;
 use crate::paths;
 
@@ -21,6 +23,10 @@ pub struct Config {
     pub buffer_seconds: u32,
     pub fps: Fps,
     pub output_dir: PathBuf,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignored_apps: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub games: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -30,6 +36,8 @@ impl Default for Config {
             buffer_seconds: 45,
             fps: Fps::Monitor,
             output_dir: paths::default_output_dir(),
+            ignored_apps: Vec::new(),
+            games: BTreeMap::new(),
         }
     }
 }
@@ -55,7 +63,31 @@ impl Config {
                 "must be a full path, like D:\\Clips".to_owned(),
             );
         }
+        if self.ignored_apps.iter().any(|exe| exe.trim().is_empty()) {
+            return invalid("ignored-apps", "must not contain empty names".to_owned());
+        }
+        let mut programs: Vec<String> =
+            self.games.keys().map(|e| e.trim().to_lowercase()).collect();
+        programs.sort();
+        programs.dedup();
+        if programs.len() != self.games.len() {
+            return invalid("games", "lists the same program twice".to_owned());
+        }
+        if self
+            .games
+            .iter()
+            .any(|(exe, name)| exe.trim().is_empty() || name.trim().is_empty())
+        {
+            return invalid(
+                "games",
+                "needs a program and a name, like \"Game.exe\" = \"My Game\"".to_owned(),
+            );
+        }
         Ok(())
+    }
+
+    pub fn game_rules(&self) -> GameRules {
+        GameRules::new(&self.games, &self.ignored_apps)
     }
 }
 
@@ -174,6 +206,35 @@ mod tests {
             let config = with(|c| c.output_dir = PathBuf::from(dir));
             assert_eq!(config.validate().is_ok(), ok, "{dir}");
         }
+    }
+
+    #[test]
+    fn game_lists_need_names() {
+        assert!(
+            with(|c| c.ignored_apps = vec!["chrome.exe".to_owned()])
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            with(|c| c.ignored_apps = vec![" ".to_owned()])
+                .validate()
+                .is_err()
+        );
+        for (exe, name, ok) in [
+            ("Game.exe", "My Game", true),
+            ("", "x", false),
+            ("a.exe", " ", false),
+        ] {
+            let config = with(|c| {
+                c.games.insert(exe.to_owned(), name.to_owned());
+            });
+            assert_eq!(config.validate().is_ok(), ok, "{exe:?} = {name:?}");
+        }
+        let twice = with(|c| {
+            c.games.insert("Game.exe".to_owned(), "A".to_owned());
+            c.games.insert("GAME.EXE ".to_owned(), "B".to_owned());
+        });
+        assert!(twice.validate().is_err());
     }
 
     #[cfg(windows)]

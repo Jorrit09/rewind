@@ -206,6 +206,8 @@ mod tests {
             buffer_seconds: 60,
             fps: Fps::Fixed(120),
             output_dir: PathBuf::from("E:\\Rewind clips"),
+            ignored_apps: vec!["chrome.exe".to_owned()],
+            games: [("HLL.exe".to_owned(), "Hell Let Loose".to_owned())].into(),
         };
         save(&path, &config).unwrap();
         assert_eq!(load(&path).unwrap(), config);
