@@ -78,6 +78,7 @@ mod tests {
     use super::*;
     use crate::config::Fps;
     use crate::hotkey::Hotkey;
+    use crate::monitor::MonitorChoice;
 
     fn write(dir: &tempfile::TempDir, text: &str) -> PathBuf {
         let path = dir.path().join("config.toml");
@@ -206,6 +207,7 @@ mod tests {
             buffer_seconds: 60,
             fps: Fps::Fixed(120),
             output_dir: PathBuf::from("E:\\Rewind clips"),
+            monitor: MonitorChoice::Fixed("DELL S2721DGF".to_owned()),
             ignored_apps: vec!["chrome.exe".to_owned()],
             games: [("HLL.exe".to_owned(), "Hell Let Loose".to_owned())].into(),
         };

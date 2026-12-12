@@ -6,9 +6,10 @@ use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
-use rewind_core::games::{Game, GameRules, GameSource, PathKey, Signals, identify};
+use rewind_core::games::{FocusedGame, Game, GameRules, GameSource, PathKey, Signals, identify};
 use rewind_core::platform::GameDetector;
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Shell::{
     QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
@@ -18,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
+use crate::capture::monitor_id;
 use crate::win::{own_message_queue, quit_message_thread};
 use catalog::Catalog;
 
@@ -52,7 +54,7 @@ impl GameDetector for WinGameDetector {
 
     fn start(
         &mut self,
-        mut on_change: Box<dyn FnMut(Option<Game>) + Send>,
+        mut on_change: Box<dyn FnMut(Option<FocusedGame>) + Send>,
     ) -> Result<(), Self::Error> {
         self.stop();
         let shared = self.shared.clone();
@@ -80,9 +82,9 @@ impl GameDetector for WinGameDetector {
                     let _ = unsafe { UnhookWinEvent(hook) };
                     return;
                 }
-                let mut last: Option<Option<Game>> = None;
+                let mut last: Option<Option<FocusedGame>> = None;
                 let mut check = move || {
-                    let game = shared.foreground_game();
+                    let game = shared.focused();
                     if last.as_ref() != Some(&game) {
                         last = Some(game.clone());
                         on_change(game);
@@ -114,8 +116,8 @@ impl GameDetector for WinGameDetector {
         }
     }
 
-    fn current(&self) -> Option<Game> {
-        self.shared.foreground_game()
+    fn current(&self) -> Option<FocusedGame> {
+        self.shared.focused()
     }
 
     fn stop(&mut self) {
@@ -163,11 +165,20 @@ unsafe extern "system" fn on_foreground(
 }
 
 impl Shared {
-    fn foreground_game(&self) -> Option<Game> {
+    fn focused(&self) -> Option<FocusedGame> {
         let window = unsafe { GetForegroundWindow() };
         if window.is_invalid() {
             return None;
         }
+        let game = self.game_of(window)?;
+        let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+        Some(FocusedGame {
+            game,
+            monitor: monitor_id(monitor),
+        })
+    }
+
+    fn game_of(&self, window: HWND) -> Option<Game> {
         let pid = process::window_process(window)?;
         if pid == std::process::id() {
             return None;

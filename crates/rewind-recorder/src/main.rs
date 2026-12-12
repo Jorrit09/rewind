@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod pipeline;
+mod screen;
 mod stats;
 
 use std::process::ExitCode;
@@ -8,22 +9,19 @@ use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
 use rewind_core::audio::{AudioFormat, AudioStamper};
-use rewind_core::config::{Config, Fps};
 use rewind_core::games::Game;
 use rewind_core::platform::{
-    AudioDevice, AudioEvent, AudioSource, AudioSourceKind, Capture, CaptureEvent, CaptureOptions,
-    CaptureTarget, GameDetector, Hotkeys,
+    AudioDevice, AudioEvent, AudioSource, AudioSourceKind, GameDetector, Hotkeys,
 };
 use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
 use rewind_platform_windows::{
-    GpuFrame, WasapiAudio, WgcCapture, WinGameDetector, WinHotkeys, console_stop_finished,
-    encoder_gpu, enter_background_mode, now, on_console_stop,
+    WasapiAudio, WinGameDetector, WinHotkeys, console_stop_finished, encoder_gpu,
+    enter_background_mode, now, on_console_stop,
 };
 
 use pipeline::{Input, Settings};
-
-const FALLBACK_FPS: u32 = 60;
+use screen::Screen;
 
 fn main() -> ExitCode {
     let _log_guard = log::init(&paths::logs_dir(), "recorder").ok();
@@ -50,8 +48,11 @@ fn run() -> Result<(), String> {
     let gpu = encoder_gpu().ok_or("no NVIDIA or AMD GPU found")?;
     tracing::info!(gpu = %gpu.name, %hotkey, output_dir = %config.output_dir.display(), "config loaded");
 
-    let mut capture = WgcCapture::default();
-    let fps = frame_rate(&config, &capture);
+    let (inputs, queue) = mpsc::channel();
+    let mut screen = Screen::new(config.monitor.clone(), config.fps, inputs.clone());
+    let fps = screen
+        .start()
+        .map_err(|e| format!("cannot capture the screen: {e}"))?;
     let settings = Settings {
         vendor: gpu.vendor,
         encoder: EncoderSettings {
@@ -61,8 +62,6 @@ fn run() -> Result<(), String> {
         window: Duration::from_secs(u64::from(config.buffer_seconds)),
         output_dir: config.output_dir.clone(),
     };
-
-    let (inputs, queue) = mpsc::channel();
     let stop = inputs.clone();
     if let Err(error) = on_console_stop(move || {
         let _ = stop.send(Input::Stop(None));
@@ -81,17 +80,6 @@ fn run() -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
 
-    capture
-        .start(
-            &CaptureTarget::Primary,
-            CaptureOptions {
-                max_fps: Some(fps),
-                cursor: true,
-            },
-            Box::new(capture_sink(inputs.clone())),
-        )
-        .map_err(|e| format!("cannot capture the screen: {e}"))?;
-
     let mut audio = WasapiAudio::default();
     if let Err(error) = audio.start(
         AudioSourceKind::SystemOutput,
@@ -103,9 +91,9 @@ fn run() -> Result<(), String> {
 
     let mut games = WinGameDetector::new(config.game_rules());
     let focus = inputs.clone();
-    if let Err(error) = games.start(Box::new(move |game| {
-        log_focus(game.as_ref());
-        let _ = focus.send(Input::Focus(game, now()));
+    if let Err(error) = games.start(Box::new(move |focused| {
+        log_focus(focused.as_ref().map(|f| &f.game));
+        let _ = focus.send(Input::Focus(focused, now()));
     })) {
         tracing::warn!("{error}");
     }
@@ -115,11 +103,11 @@ fn run() -> Result<(), String> {
     let saver = Saver::start(enter_background_mode)
         .map_err(|e| format!("cannot start the clip saver: {e}"))?;
     tracing::info!("recording");
-    let stopped = pipeline::run(&queue, &settings, &saver);
+    let stopped = pipeline::run(&queue, &settings, &mut screen, &saver);
 
     hotkeys.unregister(hotkey);
     games.stop();
-    capture.stop();
+    screen.stop();
     audio.stop();
     drop(saver);
     stopped.map_or(Ok(()), Err)
@@ -134,33 +122,6 @@ fn log_focus(game: Option<&Game>) {
             "game in focus"
         ),
         None => tracing::info!("no game in focus"),
-    }
-}
-
-fn frame_rate(config: &Config, capture: &WgcCapture) -> u32 {
-    match config.fps {
-        Fps::Fixed(fps) => fps,
-        Fps::Monitor => capture
-            .monitors()
-            .ok()
-            .and_then(|monitors| monitors.into_iter().find(|m| m.primary))
-            .map(|m| m.refresh_rate)
-            .filter(|&rate| rate > 0)
-            .unwrap_or(FALLBACK_FPS),
-    }
-}
-
-fn capture_sink(inputs: Sender<Input>) -> impl FnMut(CaptureEvent<GpuFrame>) + Send {
-    move |event| {
-        let input = match event {
-            CaptureEvent::Frame { frame, timestamp } => Input::Frame(frame, timestamp),
-            CaptureEvent::Resized { .. } => Input::Resized,
-            CaptureEvent::Closed => Input::Stop(Some("the screen capture closed".to_owned())),
-            CaptureEvent::Lost(reason) => {
-                Input::Stop(Some(format!("screen capture lost: {reason}")))
-            }
-        };
-        let _ = inputs.send(input);
     }
 }
 
