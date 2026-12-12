@@ -65,6 +65,21 @@ const NAMED: &[(&str, Key)] = &[
 ];
 
 impl Key {
+    pub fn usable_alone(self) -> bool {
+        matches!(
+            self,
+            Key::Function(_)
+                | Key::Insert
+                | Key::Delete
+                | Key::Home
+                | Key::End
+                | Key::PageUp
+                | Key::PageDown
+                | Key::PrintScreen
+                | Key::Pause
+        )
+    }
+
     pub fn is_valid(self) -> bool {
         match self {
             Key::Letter(c) => c.is_ascii_uppercase(),
@@ -145,7 +160,9 @@ pub enum HotkeyError {
     NoKey,
     #[error("modifier `{0}` is used twice")]
     DuplicateModifier(String),
-    #[error("`{0}` needs at least one modifier; only F1-F11 and F13-F24 can be used alone")]
+    #[error(
+        "`{0}` needs at least one modifier; only F1-F24, Insert, Delete, Home, End, PageUp, PageDown, PrintScreen and Pause can be used alone"
+    )]
     NeedsModifier(String),
 }
 
@@ -154,8 +171,7 @@ impl Hotkey {
         if !key.is_valid() {
             return Err(HotkeyError::UnknownKey(format!("{key:?}")));
         }
-        let usable_alone = matches!(key, Key::Function(n) if n != 12);
-        if modifiers.is_empty() && !usable_alone {
+        if modifiers.is_empty() && !key.usable_alone() {
             return Err(HotkeyError::NeedsModifier(key.to_string()));
         }
         Ok(Self { modifiers, key })
@@ -316,16 +332,19 @@ mod tests {
     }
 
     #[test]
-    fn function_keys_alone_except_f12() {
+    fn keys_that_do_not_type_work_alone() {
         assert_eq!(parse("F9").unwrap().key(), Key::Function(9));
         assert_eq!(parse("f24").unwrap().key(), Key::Function(24));
-        assert!(matches!(parse("F12"), Err(HotkeyError::NeedsModifier(_))));
-        assert!(parse("Ctrl+F12").is_ok());
+        assert_eq!(parse("F12").unwrap().key(), Key::Function(12));
+        assert_eq!(parse("PgUp").unwrap().key(), Key::PageUp);
+        for text in ["Ins", "Del", "Home", "End", "PgDn", "PrtSc", "Pause"] {
+            assert!(parse(text).unwrap().modifiers().is_empty(), "{text}");
+        }
     }
 
     #[test]
-    fn plain_keys_need_a_modifier() {
-        for text in ["S", "5", "Home", "Space", "Num1", "-"] {
+    fn typing_keys_need_a_modifier() {
+        for text in ["S", "5", "Space", "Tab", "Up", "Num1", "-"] {
             assert!(
                 matches!(parse(text), Err(HotkeyError::NeedsModifier(_))),
                 "{text}"

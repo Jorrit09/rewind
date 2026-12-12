@@ -43,11 +43,12 @@ pub struct Saver {
 }
 
 impl Saver {
-    pub fn start() -> io::Result<Self> {
+    pub fn start(on_thread_start: impl FnOnce() + Send + 'static) -> io::Result<Self> {
         let (jobs, queue) = channel::<(SaveRequest, SaveDone)>();
         let worker = std::thread::Builder::new()
             .name("clip-saver".to_owned())
             .spawn(move || {
+                on_thread_start();
                 for (request, done) in queue {
                     let result = panic::catch_unwind(AssertUnwindSafe(|| save_now(&request)))
                         .unwrap_or(Err(SaveError::Crashed));
@@ -199,7 +200,7 @@ mod tests {
     fn queued_saves_all_finish_before_drop_returns() {
         let dir = tempfile::tempdir().unwrap();
         let (sender, results) = channel();
-        let saver = Saver::start().unwrap();
+        let saver = Saver::start(|| {}).unwrap();
         for _ in 0..3 {
             let sender = sender.clone();
             saver.save(

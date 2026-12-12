@@ -3,6 +3,7 @@ mod aac;
 use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use rewind_core::audio::AudioFormat;
 use rewind_core::buffer::{Clip, VideoPacket};
@@ -20,6 +21,9 @@ const TICKS: AVRational = AVRational {
     num: 1,
     den: 10_000_000,
 };
+const WRITE_BYTES_PER_SECOND: f64 = 150_000_000.0;
+const PACE_SLACK: Duration = Duration::from_millis(20);
+const PACE_BURST: Duration = Duration::from_millis(250);
 const VIDEO_TIME_BASE: AVRational = AVRational {
     num: 1,
     den: 90_000,
@@ -33,6 +37,8 @@ pub enum MuxError {
     Path,
     #[error("FFmpeg has no AAC encoder")]
     NoAacEncoder,
+    #[error("the reserved index is too small")]
+    IndexTooSmall,
     #[error(transparent)]
     Ffmpeg(#[from] RsmpegError),
 }
@@ -47,23 +53,62 @@ pub fn write_mp4(
         return Err(MuxError::Empty);
     };
     let path = CString::new(path.to_str().ok_or(MuxError::Path)?).map_err(|_| MuxError::Path)?;
+    let path = path.as_c_str();
 
+    let started = Instant::now();
     let audio = clip
         .audio
         .iter()
         .map(|packets| aac::encode(&fill_gaps(packets, audio_format, start, end), audio_format))
         .collect::<Result<Vec<_>, _>>()?;
 
+    let audio_done = Instant::now();
+    let reserve = reserved_index_size(clip.video.len(), &audio);
+    let mut rewritten = false;
+    match write_file(path, clip, &audio, start, Layout::Reserved(reserve)) {
+        Err(MuxError::IndexTooSmall) => {
+            rewritten = true;
+            write_file(path, clip, &audio, start, Layout::Rewrite)?;
+        }
+        result => result?,
+    }
+    tracing::info!(
+        audio_ms = audio_done.duration_since(started).as_millis(),
+        write_ms = audio_done.elapsed().as_millis(),
+        rewritten,
+        "clip written"
+    );
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Layout {
+    Reserved(usize),
+    Rewrite,
+}
+
+fn reserved_index_size(video_packets: usize, audio: &[aac::EncodedAudio]) -> usize {
+    let audio_packets: usize = audio.iter().map(|track| track.packets.len()).sum();
+    16_384 + video_packets * 48 + audio_packets * 24
+}
+
+fn write_file(
+    path: &CStr,
+    clip: &Clip<Arc<VideoFormat>>,
+    audio: &[aac::EncodedAudio],
+    start: Timestamp,
+    layout: Layout,
+) -> Result<(), MuxError> {
     let mut output = AVFormatContextOutput::builder()
         .format_name(c"mp4")
         .build()?;
-    let file = OutputFile::open(&path)?;
+    let file = OutputFile::open(path)?;
     unsafe {
         let context = output.as_mut_ptr();
         (*context).url = ffi::av_strdup(path.as_ptr());
         (*context).pb = file.0;
     }
-    let written = write_streams(&mut output, clip, audio, start);
+    let written = write_streams(&mut output, clip, audio, start, layout);
     unsafe { (*output.as_mut_ptr()).pb = std::ptr::null_mut() };
     let closed = file.close();
     written?;
@@ -73,16 +118,23 @@ pub fn write_mp4(
 fn write_streams(
     output: &mut AVFormatContextOutput,
     clip: &Clip<Arc<VideoFormat>>,
-    audio: Vec<aac::EncodedAudio>,
+    audio: &[aac::EncodedAudio],
     start: Timestamp,
+    layout: Layout,
 ) -> Result<(), MuxError> {
     add_video_stream(output, &clip.config)?;
-    for track in &audio {
+    for track in audio {
         let mut stream = output.new_stream();
         stream.codecpar_mut().from_context(&track.context);
         stream.set_time_base(track.context.time_base);
     }
-    let mut options = Some(AVDictionary::new(c"movflags", c"+faststart", 0));
+    let mut options = Some(match layout {
+        Layout::Reserved(size) => {
+            let size = CString::new(size.to_string()).map_err(|_| MuxError::Path)?;
+            AVDictionary::new(c"moov_size", &size, 0)
+        }
+        Layout::Rewrite => AVDictionary::new(c"movflags", c"+faststart", 0),
+    });
     output.write_header(&mut options)?;
 
     let video_base = output.streams()[0].time_base;
@@ -91,14 +143,15 @@ fn write_streams(
         .collect();
 
     let mut video = clip.video.iter().peekable();
+    let mut pacer = Pacer::new();
     let mut tracks: Vec<_> = audio
-        .into_iter()
+        .iter()
         .zip(audio_bases)
         .map(|(track, base)| {
             (
                 track.context.time_base,
                 base,
-                track.packets.into_iter().peekable(),
+                track.packets.iter().peekable(),
             )
         })
         .collect();
@@ -115,12 +168,13 @@ fn write_streams(
             .min_by(|a, b| a.1.total_cmp(&b.1));
         match (next_video, next_audio) {
             (Some(v), Some((_, a))) if v <= a => {
-                write_video(output, video.next(), start, video_base)?
+                write_video(output, video.next(), start, video_base, &mut pacer)?
             }
-            (Some(_), None) => write_video(output, video.next(), start, video_base)?,
+            (Some(_), None) => write_video(output, video.next(), start, video_base, &mut pacer)?,
             (_, Some((index, _))) => {
                 let (from, to, packets) = &mut tracks[index];
-                if let Some(mut packet) = packets.next() {
+                if let Some(source) = packets.next() {
+                    let mut packet = reference(source)?;
                     packet.rescale_ts(*from, *to);
                     packet.set_stream_index(
                         i32::try_from(index + 1).map_err(RsmpegError::TryFromIntError)?,
@@ -131,8 +185,14 @@ fn write_streams(
             (None, None) => break,
         }
     }
-    output.write_trailer()?;
-    Ok(())
+    match output.write_trailer() {
+        Err(RsmpegError::AVError(code))
+            if code == ffi::AVERROR(ffi::EINVAL) && matches!(layout, Layout::Reserved(_)) =>
+        {
+            Err(MuxError::IndexTooSmall)
+        }
+        result => Ok(result?),
+    }
 }
 
 struct OutputFile(*mut ffi::AVIOContext);
@@ -206,8 +266,10 @@ fn write_video(
     packet: Option<&VideoPacket>,
     start: Timestamp,
     base: AVRational,
+    pacer: &mut Pacer,
 ) -> Result<(), MuxError> {
     let Some(source) = packet else { return Ok(()) };
+    pacer.wrote(source.data.len());
     let mut packet = AVPacket::new();
     let size = i32::try_from(source.data.len()).map_err(RsmpegError::TryFromIntError)?;
     unsafe {
@@ -227,6 +289,43 @@ fn write_video(
     packet.set_stream_index(0);
     output.interleaved_write_frame(&mut packet)?;
     Ok(())
+}
+
+struct Pacer {
+    started: Instant,
+    bytes: f64,
+}
+
+impl Pacer {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            bytes: 0.0,
+        }
+    }
+
+    fn wrote(&mut self, bytes: usize) {
+        self.bytes += bytes as f64;
+        let due = Duration::from_secs_f64(self.bytes / WRITE_BYTES_PER_SECOND);
+        let elapsed = self.started.elapsed();
+        if let Some(behind) = elapsed.checked_sub(due + PACE_BURST) {
+            self.started += behind;
+        }
+        if let Some(ahead) = due.checked_sub(self.started.elapsed())
+            && ahead > PACE_SLACK
+        {
+            std::thread::sleep(ahead);
+        }
+    }
+}
+
+fn reference(source: &AVPacket) -> Result<AVPacket, MuxError> {
+    let mut packet = AVPacket::new();
+    let code = unsafe { ffi::av_packet_ref(packet.as_mut_ptr(), source.as_ptr()) };
+    if code < 0 {
+        return Err(RsmpegError::AVError(code).into());
+    }
+    Ok(packet)
 }
 
 fn ticks_since(time: Timestamp, start: Timestamp) -> i64 {
