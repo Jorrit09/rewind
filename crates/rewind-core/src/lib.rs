@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod banner;
 pub mod buffer;
 pub mod config;
 pub mod crash;

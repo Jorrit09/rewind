@@ -4,13 +4,14 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use rewind_core::audio::AudioFormat;
+use rewind_core::banner::BannerMessage;
 use rewind_core::buffer::{AudioPacket, ReplayBuffer, VideoPacket};
 use rewind_core::games::{FocusHistory, FocusedGame};
 use rewind_core::naming::clip_place;
 use rewind_core::platform::{GpuSurface, GpuVendor, MonitorId};
 use rewind_core::time::Timestamp;
 use rewind_media::{EncoderSettings, SaveRequest, Saver, VideoEncoder, VideoFormat, open_encoder};
-use rewind_platform_windows::{GpuFrame, local_time, now};
+use rewind_platform_windows::{BannerPoster, GpuFrame, local_time, now};
 
 use crate::screen::Screen;
 use crate::stats::Stats;
@@ -41,9 +42,11 @@ pub fn run(
     settings: &Settings,
     screen: &mut Screen,
     saver: &Saver,
+    banner: Option<BannerPoster>,
 ) -> Option<String> {
     let mut pipeline = Pipeline {
         settings,
+        banner,
         encoder_settings: settings.encoder,
         buffer: ReplayBuffer::new(settings.window, 1),
         encoder: None,
@@ -99,6 +102,7 @@ pub fn run(
 
 struct Pipeline<'a> {
     settings: &'a Settings,
+    banner: Option<BannerPoster>,
     encoder_settings: EncoderSettings,
     buffer: ReplayBuffer<Arc<VideoFormat>>,
     encoder: Option<Box<dyn VideoEncoder>>,
@@ -193,18 +197,21 @@ impl Pipeline<'_> {
     fn save(&self, saver: &Saver) {
         let Some(clip) = self.buffer.snapshot() else {
             tracing::warn!("nothing recorded yet, no clip saved");
+            self.notify(BannerMessage::nothing_recorded());
             return;
         };
         let game = clip
             .start()
             .and_then(|start| self.focus.main_game(start, now()))
-            .map(|g| g.name.as_str());
-        let (folder, stem) = clip_place(game, local_time());
+            .map(|g| g.name.clone());
+        let length = clip.duration();
+        let (folder, stem) = clip_place(game.as_deref(), local_time());
         tracing::info!(
-            seconds = clip.duration().as_secs_f32(),
-            game = game.unwrap_or_default(),
+            seconds = length.as_secs_f32(),
+            game = game.as_deref().unwrap_or_default(),
             "saving clip"
         );
+        let banner = self.banner.clone();
         saver.save(
             SaveRequest {
                 clip,
@@ -212,10 +219,27 @@ impl Pipeline<'_> {
                 dir: self.settings.output_dir.join(folder),
                 stem,
             },
-            Box::new(|result| match result {
-                Ok(path) => tracing::info!(path = %path.display(), "clip saved"),
-                Err(error) => tracing::error!("{error}"),
+            Box::new(move |result| {
+                let message = match result {
+                    Ok(path) => {
+                        tracing::info!(path = %path.display(), "clip saved");
+                        BannerMessage::saved(game.as_deref(), length)
+                    }
+                    Err(error) => {
+                        tracing::error!("{error}");
+                        BannerMessage::failed(error.failure())
+                    }
+                };
+                if let Some(banner) = banner {
+                    banner.show(message);
+                }
             }),
         );
+    }
+
+    fn notify(&self, message: BannerMessage) {
+        if let Some(banner) = &self.banner {
+            banner.show(message);
+        }
     }
 }

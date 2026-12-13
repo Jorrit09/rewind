@@ -17,8 +17,8 @@ use rewind_core::platform::{
 use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
 use rewind_platform_windows::{
-    SystemEvents, WasapiAudio, WinGameDetector, WinHotkeys, encoder_gpu, enter_background_mode,
-    now, on_console_stop, single_instance, stop_finished,
+    Banner, SystemEvents, WasapiAudio, WinGameDetector, WinHotkeys, encoder_gpu,
+    enter_background_mode, now, on_console_stop, single_instance, stop_finished,
 };
 
 use pipeline::{Input, Settings};
@@ -146,16 +146,28 @@ fn run() -> Result<(), String> {
 
     drop(inputs);
 
+    let mut banner = Banner::start()
+        .inspect_err(|error| tracing::warn!("saving without a banner: {error}"))
+        .ok();
     let saver = Saver::start(enter_background_mode)
         .map_err(|e| format!("cannot start the clip saver: {e}"))?;
     tracing::info!("recording");
-    let stopped = pipeline::run(&queue, &settings, &mut screen, &saver);
+    let stopped = pipeline::run(
+        &queue,
+        &settings,
+        &mut screen,
+        &saver,
+        banner.as_ref().map(Banner::poster),
+    );
 
     hotkeys.unregister(hotkey);
     games.stop();
     screen.stop();
     audio.stop();
     drop(saver);
+    if let Some(banner) = banner.as_mut() {
+        banner.stop();
+    }
     stop_finished();
     if let Some(system) = system.as_mut() {
         system.stop();

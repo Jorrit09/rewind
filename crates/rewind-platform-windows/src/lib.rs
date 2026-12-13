@@ -1,6 +1,7 @@
 #![cfg(windows)]
 
 mod audio;
+mod banner;
 mod capture;
 mod clock;
 mod event;
@@ -16,6 +17,7 @@ mod usage;
 mod win;
 
 pub use audio::{AudioError, WasapiAudio};
+pub use banner::{Banner, BannerPoster};
 pub use capture::{CaptureError, GpuFrame, WgcCapture};
 pub use clock::{local_time, now};
 pub use fatal::on_fatal_exception;
