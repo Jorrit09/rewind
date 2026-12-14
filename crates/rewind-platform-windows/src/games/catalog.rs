@@ -3,13 +3,10 @@ use std::time::{Duration, Instant};
 
 use rewind_core::games::{Launchers, PathKey};
 use windows::Win32::Foundation::ERROR_SUCCESS;
-use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
-    RegOpenKeyExW,
-};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegEnumKeyExW};
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
-use crate::win::wide_to_string;
+use crate::registry::{open, read_string};
 
 const RELOAD_AFTER: Duration = Duration::from_secs(60);
 
@@ -60,54 +57,6 @@ impl Catalog {
             .iter()
             .any(|known| *known == exe || (name_only && known.file_name() == exe.file_name()))
     }
-}
-
-struct Key(HKEY);
-
-impl Drop for Key {
-    fn drop(&mut self) {
-        let _ = unsafe { RegCloseKey(self.0) };
-    }
-}
-
-fn open(parent: HKEY, path: PCWSTR) -> Option<Key> {
-    let mut key = HKEY::default();
-    let status = unsafe { RegOpenKeyExW(parent, path, None, KEY_READ, &mut key) };
-    (status == ERROR_SUCCESS).then_some(Key(key))
-}
-
-fn read_string(key: HKEY, subkey: PCWSTR, value: PCWSTR) -> Option<String> {
-    let mut bytes = 0u32;
-    let status = unsafe {
-        RegGetValueW(
-            key,
-            subkey,
-            value,
-            RRF_RT_REG_SZ,
-            None,
-            None,
-            Some(&mut bytes),
-        )
-    };
-    if status != ERROR_SUCCESS || bytes < 2 {
-        return None;
-    }
-    let mut buffer = vec![0u16; usize::try_from(bytes).ok()?.div_ceil(2)];
-    let status = unsafe {
-        RegGetValueW(
-            key,
-            subkey,
-            value,
-            RRF_RT_REG_SZ,
-            None,
-            Some(buffer.as_mut_ptr().cast()),
-            Some(&mut bytes),
-        )
-    };
-    if status != ERROR_SUCCESS {
-        return None;
-    }
-    Some(wide_to_string(&buffer))
 }
 
 fn steam_root() -> Option<PathBuf> {
