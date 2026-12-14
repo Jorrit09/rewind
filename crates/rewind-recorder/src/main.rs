@@ -5,6 +5,7 @@ mod pipeline;
 mod screen;
 mod stats;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
@@ -14,11 +15,12 @@ use rewind_core::games::Game;
 use rewind_core::platform::{
     AudioDevice, AudioEvent, AudioSource, AudioSourceKind, GameDetector, Hotkeys, SystemEvent,
 };
+use rewind_core::tray::TrayCommand;
 use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
 use rewind_platform_windows::{
-    Banner, SystemEvents, WasapiAudio, WinGameDetector, WinHotkeys, encoder_gpu,
-    enter_background_mode, now, on_console_stop, single_instance, stop_finished,
+    Banner, SystemEvents, Tray, TrayHandler, WasapiAudio, WinGameDetector, WinHotkeys, encoder_gpu,
+    enter_background_mode, now, on_console_stop, open_folder, single_instance, stop_finished,
 };
 
 use pipeline::{Input, Settings};
@@ -144,6 +146,10 @@ fn run() -> Result<(), String> {
         tracing::warn!("{error}");
     }
 
+    let mut tray = Tray::start(tray_handler(inputs.clone(), config.output_dir.clone()))
+        .inspect_err(|error| tracing::warn!("running without a tray icon: {error}"))
+        .ok();
+
     drop(inputs);
 
     let mut banner = Banner::start()
@@ -158,9 +164,13 @@ fn run() -> Result<(), String> {
         &mut screen,
         &saver,
         banner.as_ref().map(Banner::poster),
+        tray.as_ref().map(Tray::poster),
     );
 
     hotkeys.unregister(hotkey);
+    if let Some(tray) = tray.as_mut() {
+        tray.stop();
+    }
     games.stop();
     screen.stop();
     audio.stop();
@@ -193,6 +203,23 @@ fn log_focus(game: Option<&Game>) {
         ),
         None => tracing::info!("no game in focus"),
     }
+}
+
+fn tray_handler(inputs: Sender<Input>, clips: PathBuf) -> TrayHandler {
+    Box::new(move |command| match command {
+        TrayCommand::TogglePause => {
+            let _ = inputs.send(Input::TogglePause);
+        }
+        TrayCommand::OpenFolder => {
+            if let Err(error) = open_folder(&clips) {
+                tracing::warn!("{error}");
+            }
+        }
+        TrayCommand::Quit => {
+            tracing::info!("quit from the tray");
+            let _ = inputs.send(Input::Stop(None));
+        }
+    })
 }
 
 fn audio_sink(inputs: Sender<Input>) -> impl FnMut(AudioEvent<'_>) + Send {

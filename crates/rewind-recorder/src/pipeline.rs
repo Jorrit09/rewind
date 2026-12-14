@@ -9,9 +9,10 @@ use rewind_core::buffer::{AudioPacket, ReplayBuffer, VideoPacket};
 use rewind_core::games::{FocusHistory, FocusedGame};
 use rewind_core::naming::clip_place;
 use rewind_core::platform::{GpuSurface, GpuVendor, MonitorId};
+use rewind_core::status::RecorderStatus;
 use rewind_core::time::Timestamp;
 use rewind_media::{EncoderSettings, SaveRequest, Saver, VideoEncoder, VideoFormat, open_encoder};
-use rewind_platform_windows::{BannerPoster, GpuFrame, local_time, now};
+use rewind_platform_windows::{BannerPoster, GpuFrame, TrayPoster, local_time, now};
 
 use crate::screen::Screen;
 use crate::stats::Stats;
@@ -25,6 +26,7 @@ pub enum Input {
     CaptureEnded(u64, String),
     Audio(AudioPacket),
     Save,
+    TogglePause,
     Resumed,
     Focus(Option<FocusedGame>, Timestamp),
     Stop(Option<String>),
@@ -43,10 +45,14 @@ pub fn run(
     screen: &mut Screen,
     saver: &Saver,
     banner: Option<BannerPoster>,
+    tray: Option<TrayPoster>,
 ) -> Option<String> {
     let mut pipeline = Pipeline {
         settings,
         banner,
+        tray,
+        paused: false,
+        reported: None,
         encoder_settings: settings.encoder,
         buffer: ReplayBuffer::new(settings.window, 1),
         encoder: None,
@@ -57,6 +63,7 @@ pub fn run(
     };
     let mut game_monitor = None;
     let mut next_check = Instant::now() + CHECK_SCREEN_EVERY;
+    pipeline.report_status(screen);
     loop {
         let wait = next_check.saturating_duration_since(Instant::now());
         let input = match inputs.recv_timeout(wait) {
@@ -66,36 +73,50 @@ pub fn run(
         };
         if Instant::now() >= next_check {
             next_check = Instant::now() + CHECK_SCREEN_EVERY;
-            if screen.needs_check() {
+            if !pipeline.paused && screen.needs_check() {
                 pipeline.follow(screen, game_monitor.as_ref());
             }
         }
         let Some(input) = input else {
+            pipeline.report_status(screen);
             continue;
         };
         match input {
-            Input::Frame(frame, time, session) if session == screen.session() => {
+            Input::Frame(frame, time, session)
+                if !pipeline.paused && session == screen.session() =>
+            {
                 pipeline.encode(frame, time);
             }
             Input::Resized(session) if session == screen.session() => pipeline.close_encoder(),
             Input::Frame(..) | Input::Resized(_) => {}
             Input::CaptureEnded(session, reason) => screen.ended(session, &reason),
-            Input::Audio(packet) => pipeline.push_audio(packet),
+            Input::Audio(packet) if !pipeline.paused => pipeline.push_audio(packet),
+            Input::Audio(_) => {}
+            Input::Save if pipeline.paused => pipeline.notify(BannerMessage::paused()),
             Input::Save => pipeline.save(saver),
+            Input::TogglePause if pipeline.paused => {
+                tracing::info!("recording resumed");
+                pipeline.paused = false;
+                pipeline.follow(screen, game_monitor.as_ref());
+            }
+            Input::TogglePause => pipeline.pause(screen),
             Input::Resumed => {
                 screen.ended(screen.session(), "resumed from sleep");
-                pipeline.follow(screen, game_monitor.as_ref());
+                if !pipeline.paused {
+                    pipeline.follow(screen, game_monitor.as_ref());
+                }
             }
             Input::Focus(focused, at) => {
                 let (game, monitor) = focused.map_or((None, None), |f| (Some(f.game), f.monitor));
                 pipeline.focus.focus(game, at);
                 game_monitor = monitor;
-                if game_monitor.is_some() {
+                if !pipeline.paused && game_monitor.is_some() {
                     pipeline.follow(screen, game_monitor.as_ref());
                 }
             }
             Input::Stop(reason) => return reason,
         }
+        pipeline.report_status(screen);
         pipeline.stats.report_if_due(pipeline.buffer.memory_bytes());
     }
 }
@@ -103,6 +124,9 @@ pub fn run(
 struct Pipeline<'a> {
     settings: &'a Settings,
     banner: Option<BannerPoster>,
+    tray: Option<TrayPoster>,
+    paused: bool,
+    reported: Option<RecorderStatus>,
     encoder_settings: EncoderSettings,
     buffer: ReplayBuffer<Arc<VideoFormat>>,
     encoder: Option<Box<dyn VideoEncoder>>,
@@ -121,6 +145,26 @@ impl Pipeline<'_> {
             }
             Ok(None) => {}
             Err(error) => tracing::warn!("cannot capture the monitor: {error}"),
+        }
+    }
+
+    fn pause(&mut self, screen: &mut Screen) {
+        tracing::info!("recording paused");
+        self.paused = true;
+        screen.stop();
+        self.close_encoder();
+        self.buffer.clear();
+    }
+
+    fn report_status(&mut self, screen: &Screen) {
+        let status = RecorderStatus::of(self.paused, screen.is_running(), self.retry_at.is_some());
+        if self.reported == Some(status) {
+            return;
+        }
+        self.reported = Some(status);
+        tracing::info!(?status, "recorder status");
+        if let Some(tray) = &self.tray {
+            tray.set_status(status);
         }
     }
 

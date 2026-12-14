@@ -75,6 +75,10 @@ impl Screen {
         }
     }
 
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+
     pub fn needs_check(&self) -> bool {
         !self.running || self.waiting_for_fixed_monitor()
     }

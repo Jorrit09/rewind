@@ -6,6 +6,8 @@ const DISK_FULL: &str = "Disk is full. Free up space and try again.";
 const FAILED: &str = "Something went wrong. The log has the details.";
 const NOTHING_YET: &str = "Nothing recorded yet";
 const STARTING: &str = "Rewind is still starting the recording.";
+const PAUSED: &str = "Recording is paused";
+const RESUME_FIRST: &str = "Resume it from the tray icon to save clips.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerKind {
@@ -50,6 +52,10 @@ impl BannerMessage {
 
     pub fn nothing_recorded() -> Self {
         Self::failure(NOTHING_YET, STARTING)
+    }
+
+    pub fn paused() -> Self {
+        Self::failure(PAUSED, RESUME_FIRST)
     }
 
     fn failure(title: &str, detail: &str) -> Self {
@@ -102,5 +108,6 @@ mod tests {
         assert_eq!(full.title, "Clip not saved");
         assert!(full.detail.starts_with("Disk is full"));
         assert_eq!(BannerMessage::nothing_recorded().kind, BannerKind::Failed);
+        assert_eq!(BannerMessage::paused().title, "Recording is paused");
     }
 }
