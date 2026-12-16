@@ -14,6 +14,8 @@ use stream::Stream;
 pub enum AudioError {
     #[error("audio device {0} was not found")]
     DeviceNotFound(String),
+    #[error("audio device {0} is unplugged or turned off")]
+    DeviceUnavailable(String),
     #[error("no default audio device")]
     NoDefaultDevice,
     #[error("audio capture is already running")]

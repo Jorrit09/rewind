@@ -16,6 +16,7 @@ rewind-media = { path = "crates/rewind-media" }
 rewind-platform-windows = { path = "crates/rewind-platform-windows" }
 
 dirs = "7"
+embed-resource = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

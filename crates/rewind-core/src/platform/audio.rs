@@ -29,12 +29,12 @@ pub struct AudioChunk<'a> {
     pub discontinuity: bool,
 }
 
-/// `DeviceLost` means audio stopped. It ends a stream on a chosen device; a stream that follows
-/// the default device keeps running and reports `DefaultDeviceChanged` once audio flows again.
+/// `DeviceLost` means audio stopped. The stream keeps running and reports `DeviceChanged` once
+/// audio flows again, from the new default device or from the chosen device when it is back.
 #[derive(Debug, Clone, Copy)]
 pub enum AudioEvent<'a> {
     Chunk(AudioChunk<'a>),
-    DefaultDeviceChanged,
+    DeviceChanged,
     DeviceLost,
 }
 

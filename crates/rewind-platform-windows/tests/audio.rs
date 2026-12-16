@@ -267,7 +267,7 @@ fn follows_a_switch_of_the_default_output() {
         match receiver.recv_timeout(left) {
             Ok(Owned::Other(name)) => {
                 println!("{name}");
-                switched |= name == "DefaultDeviceChanged";
+                switched |= name == "DeviceChanged";
             }
             Ok(Owned::Chunk { .. }) if switched => chunks_after += 1,
             Ok(Owned::Chunk { .. }) => {}

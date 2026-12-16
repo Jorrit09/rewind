@@ -39,6 +39,13 @@ impl AudioFormat {
 
 const TICKS_PER_SECOND: u64 = 10_000_000;
 
+pub const GAME_TRACK: usize = 0;
+pub const MICROPHONE_TRACK: usize = 1;
+
+pub const MIXED_TRACK_NAME: &str = "Game and microphone";
+pub const GAME_TRACK_NAME: &str = "Game";
+pub const MICROPHONE_TRACK_NAME: &str = "Microphone";
+
 #[cfg(test)]
 mod tests {
     use super::*;

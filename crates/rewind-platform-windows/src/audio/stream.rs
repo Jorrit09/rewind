@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use rewind_core::platform::{AudioDevice, AudioEvent, AudioSink, AudioSourceKind};
 use windows::Win32::Foundation::{E_FAIL, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
@@ -64,13 +65,13 @@ impl Drop for Stream {
     }
 }
 
-const RETRY_MS: u32 = 1_000;
+const RETRY: Duration = Duration::from_secs(1);
 
 struct Endpoints {
     kind: AudioSourceKind,
     enumerator: IMMDeviceEnumerator,
     changed: Arc<OwnedEvent>,
-    watch: Option<DefaultWatch>,
+    _watch: Option<DefaultWatch>,
 }
 
 impl Endpoints {
@@ -89,17 +90,13 @@ impl Endpoints {
             kind,
             enumerator,
             changed,
-            watch,
+            _watch: watch,
         })
     }
 
     fn open(&self, device: &AudioDevice) -> Result<Client, AudioError> {
         let (endpoint, id) = devices::resolve(&self.enumerator, self.kind, device)?;
         Ok(Client::open(&endpoint, id, self.kind)?)
-    }
-
-    fn follows_default(&self) -> bool {
-        self.watch.is_some()
     }
 
     fn refresh(&mut self) {
@@ -114,6 +111,7 @@ struct Capture {
     sink: Box<dyn AudioSink>,
     client: Option<Client>,
     scratch: Vec<f32>,
+    switch_pending: bool,
 }
 
 impl Capture {
@@ -130,6 +128,23 @@ impl Capture {
         }
     }
 
+    fn reconnect(&mut self, endpoints: &mut Endpoints, device: &AudioDevice) {
+        if matches!(device, AudioDevice::Default) {
+            self.switch_to_default(endpoints);
+            return;
+        }
+        if self.client.is_some() {
+            return;
+        }
+        match endpoints.open(device) {
+            Ok(client) => {
+                self.client = Some(client);
+                self.sink.on_event(AudioEvent::DeviceChanged);
+            }
+            Err(error) => tracing::debug!(%error, "chosen audio device still unavailable"),
+        }
+    }
+
     fn switch_to_default(&mut self, endpoints: &mut Endpoints) {
         let (endpoint, id) =
             match devices::resolve(&endpoints.enumerator, endpoints.kind, &AudioDevice::Default) {
@@ -143,15 +158,25 @@ impl Capture {
                 }
             };
         if self.client.as_ref().map(Client::id) == Some(id.as_str()) {
+            self.switch_pending = false;
             return;
         }
         match Client::open(&endpoint, id, endpoints.kind) {
             Ok(next) => {
                 let _ = self.drain();
                 self.client = Some(next);
-                self.sink.on_event(AudioEvent::DefaultDeviceChanged);
+                self.switch_pending = false;
+                self.sink.on_event(AudioEvent::DeviceChanged);
             }
-            Err(error) => tracing::warn!(%error, "could not open the default audio device"),
+            Err(error) => {
+                if self.switch_pending {
+                    tracing::debug!(%error, "the new default audio device is still not ready");
+                } else {
+                    tracing::warn!(%error, "the new default audio device is not ready, retrying");
+                }
+                self.switch_pending = true;
+                endpoints.refresh();
+            }
         }
     }
 }
@@ -170,8 +195,14 @@ fn run(
             return;
         }
     };
-    let setup = Endpoints::new(kind, &device)
-        .and_then(|endpoints| endpoints.open(&device).map(|client| (endpoints, client)));
+    let setup = Endpoints::new(kind, &device).and_then(|endpoints| {
+        let client = match endpoints.open(&device) {
+            Ok(client) => Some(client),
+            Err(AudioError::NoDefaultDevice | AudioError::DeviceUnavailable(_)) => None,
+            Err(error) => return Err(error),
+        };
+        Ok((endpoints, client))
+    });
     let (mut endpoints, client) = match setup {
         Ok(setup) => {
             let _ = started.send(Ok(()));
@@ -182,12 +213,17 @@ fn run(
             return;
         }
     };
+    if client.is_none() {
+        tracing::info!(?kind, "no audio device yet, waiting for one");
+    }
     let mut capture = Capture {
         sink,
-        client: Some(client),
+        client,
         scratch: Vec::new(),
+        switch_pending: false,
     };
 
+    let mut next_retry = Instant::now() + RETRY;
     loop {
         let mut handles = [stop.handle(), endpoints.changed.handle(), HANDLE::default()];
         let count = match &capture.client {
@@ -197,21 +233,24 @@ fn run(
             }
             None => 2,
         };
-        let timeout = if capture.client.is_none() && endpoints.follows_default() {
-            RETRY_MS
+        let retrying = capture.client.is_none() || capture.switch_pending;
+        let timeout = if retrying {
+            let left = next_retry.saturating_duration_since(Instant::now());
+            u32::try_from(left.as_millis()).unwrap_or(INFINITE - 1)
         } else {
             INFINITE
         };
         match wait(&handles[..count], timeout) {
             Wait::Signaled(0) => return,
-            Wait::Signaled(1) | Wait::Timeout => capture.switch_to_default(&mut endpoints),
+            Wait::Signaled(1) => {
+                capture.reconnect(&mut endpoints, &device);
+                next_retry = Instant::now() + RETRY;
+            }
+            Wait::Timeout => {}
             Wait::Signaled(_) => {
                 if let Err(error) = capture.drain() {
                     tracing::warn!(%error, "audio device stopped");
                     capture.lose();
-                    if !endpoints.follows_default() {
-                        return;
-                    }
                 }
             }
             Wait::Failed => {
@@ -219,6 +258,10 @@ fn run(
                 capture.lose();
                 return;
             }
+        }
+        if (capture.client.is_none() || capture.switch_pending) && Instant::now() >= next_retry {
+            capture.reconnect(&mut endpoints, &device);
+            next_retry = Instant::now() + RETRY;
         }
     }
 }

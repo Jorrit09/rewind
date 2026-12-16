@@ -5,8 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rewind_core::audio::AudioFormat;
-use rewind_core::buffer::{Clip, VideoPacket};
+use rewind_core::audio::{AudioFormat, GAME_TRACK, MICROPHONE_TRACK};
+use rewind_core::buffer::{AudioPacket, Clip, VideoPacket};
 use rewind_core::time::Timestamp;
 use rsmpeg::avcodec::AVPacket;
 use rsmpeg::avformat::AVFormatContextOutput;
@@ -14,7 +14,7 @@ use rsmpeg::avutil::{AVDictionary, AVRational};
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
-use crate::audio::fill_gaps;
+use crate::audio::{arrange, fill_gaps};
 use crate::encoder::{VideoCodec, VideoFormat};
 
 const TICKS: AVRational = AVRational {
@@ -56,10 +56,20 @@ pub fn write_mp4(
     let path = path.as_c_str();
 
     let started = Instant::now();
-    let audio = clip
+    let pcm = |packets: &[AudioPacket]| fill_gaps(packets, audio_format, start, end);
+    let microphone = clip
         .audio
+        .get(MICROPHONE_TRACK)
+        .filter(|packets| !packets.is_empty())
+        .map(|packets| pcm(packets));
+    let tracks = clip
+        .audio
+        .get(GAME_TRACK)
+        .map(|game| arrange(pcm(game), microphone))
+        .unwrap_or_default();
+    let audio = tracks
         .iter()
-        .map(|packets| aac::encode(&fill_gaps(packets, audio_format, start, end), audio_format))
+        .map(|track| aac::encode(track.name, &track.pcm, audio_format))
         .collect::<Result<Vec<_>, _>>()?;
 
     let audio_done = Instant::now();
@@ -123,10 +133,21 @@ fn write_streams(
     layout: Layout,
 ) -> Result<(), MuxError> {
     add_video_stream(output, &clip.config)?;
-    for track in audio {
+    for (index, track) in audio.iter().enumerate() {
         let mut stream = output.new_stream();
         stream.codecpar_mut().from_context(&track.context);
         stream.set_time_base(track.context.time_base);
+        let name = CString::new(track.name).map_err(|_| MuxError::Path)?;
+        stream.set_metadata(Some(AVDictionary::new(c"title", &name, 0).set(
+            c"handler_name",
+            &name,
+            0,
+        )));
+        stream.set_disposition(if index == 0 {
+            ffi::AV_DISPOSITION_DEFAULT as i32
+        } else {
+            0
+        });
     }
     let mut options = Some(match layout {
         Layout::Reserved(size) => {

@@ -25,6 +25,9 @@ pub struct Config {
     pub fps: Fps,
     pub output_dir: PathBuf,
     pub monitor: MonitorChoice,
+    pub microphone: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub microphone_device: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ignored_apps: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -39,6 +42,8 @@ impl Default for Config {
             fps: Fps::Monitor,
             output_dir: paths::default_output_dir(),
             monitor: MonitorChoice::Automatic,
+            microphone: true,
+            microphone_device: None,
             ignored_apps: Vec::new(),
             games: BTreeMap::new(),
         }
@@ -70,6 +75,16 @@ impl Config {
             return invalid(
                 "monitor",
                 "must be \"automatic\" or the name of a monitor".to_owned(),
+            );
+        }
+        if self
+            .microphone_device
+            .as_ref()
+            .is_some_and(|id| id.trim().is_empty())
+        {
+            return invalid(
+                "microphone-device",
+                "must be a device id, or left out for the Windows default".to_owned(),
             );
         }
         if self.ignored_apps.iter().any(|exe| exe.trim().is_empty()) {
@@ -178,6 +193,16 @@ mod tests {
         assert_eq!(config.buffer_seconds, 45);
         assert_eq!(config.fps, Fps::Monitor);
         assert!(config.output_dir.is_absolute());
+        assert!(config.microphone);
+        assert_eq!(config.microphone_device, None);
+    }
+
+    #[test]
+    fn a_chosen_microphone_needs_an_id() {
+        for (id, ok) in [("", false), (" ", false), ("{0.0.1.00000000}.{abc}", true)] {
+            let config = with(|c| c.microphone_device = Some(id.to_owned()));
+            assert_eq!(config.validate().is_ok(), ok, "{id:?}");
+        }
     }
 
     #[test]

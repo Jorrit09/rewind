@@ -9,12 +9,17 @@ use super::MuxError;
 const BIT_RATE: i64 = 320_000;
 
 pub(super) struct EncodedAudio {
+    pub name: &'static str,
     pub context: AVCodecContext,
     pub packets: Vec<AVPacket>,
 }
 
 /// Encodes interleaved f32 PCM to AAC. Packet timestamps count samples from the first one.
-pub(super) fn encode(pcm: &[f32], format: AudioFormat) -> Result<EncodedAudio, MuxError> {
+pub(super) fn encode(
+    name: &'static str,
+    pcm: &[f32],
+    format: AudioFormat,
+) -> Result<EncodedAudio, MuxError> {
     let codec = AVCodec::find_encoder(ffi::AV_CODEC_ID_AAC).ok_or(MuxError::NoAacEncoder)?;
     let rate = i32::try_from(format.sample_rate).map_err(RsmpegError::TryFromIntError)?;
     let channels = usize::from(format.channels);
@@ -56,7 +61,11 @@ pub(super) fn encode(pcm: &[f32], format: AudioFormat) -> Result<EncodedAudio, M
     }
     context.send_frame(None)?;
     drain(&mut context, &mut packets)?;
-    Ok(EncodedAudio { context, packets })
+    Ok(EncodedAudio {
+        name,
+        context,
+        packets,
+    })
 }
 
 fn drain(context: &mut AVCodecContext, packets: &mut Vec<AVPacket>) -> Result<(), MuxError> {
