@@ -3,6 +3,7 @@
 mod crash;
 mod pipeline;
 mod screen;
+mod sound;
 mod stats;
 
 use std::path::PathBuf;
@@ -10,10 +11,10 @@ use std::process::ExitCode;
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
-use rewind_core::audio::{AudioFormat, AudioStamper};
+use rewind_core::audio::GAME_TRACK;
 use rewind_core::games::Game;
 use rewind_core::platform::{
-    AudioDevice, AudioEvent, AudioSource, AudioSourceKind, GameDetector, Hotkeys, SystemEvent,
+    AudioDevice, AudioSource, AudioSourceKind, GameDetector, Hotkeys, SystemEvent,
 };
 use rewind_core::tray::TrayCommand;
 use rewind_core::{config, log, paths};
@@ -25,6 +26,7 @@ use rewind_platform_windows::{
 
 use pipeline::{Input, Settings};
 use screen::Screen;
+use sound::Microphone;
 
 const INSTANCE: &str = "Rewind.Recorder";
 const WAIT_AFTER_CRASH: Duration = Duration::from_secs(30);
@@ -93,6 +95,7 @@ fn run() -> Result<(), String> {
             ..EncoderSettings::default()
         },
         window: Duration::from_secs(u64::from(config.buffer_seconds)),
+        audio_tracks: if config.microphone { 2 } else { 1 },
         output_dir: config.output_dir.clone(),
     };
     let stop = inputs.clone();
@@ -132,10 +135,12 @@ fn run() -> Result<(), String> {
     if let Err(error) = audio.start(
         AudioSourceKind::SystemOutput,
         &AudioDevice::Default,
-        Box::new(audio_sink(inputs.clone())),
+        Box::new(sound::sink(inputs.clone(), GAME_TRACK)),
     ) {
         tracing::warn!("recording without sound: {error}");
     }
+    let mut microphone = Microphone::new(&config, inputs.clone());
+    microphone.start();
 
     let mut games = WinGameDetector::new(config.game_rules());
     let focus = inputs.clone();
@@ -165,6 +170,7 @@ fn run() -> Result<(), String> {
         &saver,
         banner.as_ref().map(Banner::poster),
         tray.as_ref().map(Tray::poster),
+        &mut microphone,
     );
 
     hotkeys.unregister(hotkey);
@@ -174,6 +180,7 @@ fn run() -> Result<(), String> {
     games.stop();
     screen.stop();
     audio.stop();
+    microphone.stop();
     drop(saver);
     if let Some(banner) = banner.as_mut() {
         banner.stop();
@@ -220,25 +227,4 @@ fn tray_handler(inputs: Sender<Input>, clips: PathBuf) -> TrayHandler {
             let _ = inputs.send(Input::Stop(None));
         }
     })
-}
-
-fn audio_sink(inputs: Sender<Input>) -> impl FnMut(AudioEvent<'_>) + Send {
-    let mut stamper = AudioStamper::new(AudioFormat::STANDARD);
-    move |event| match event {
-        AudioEvent::Chunk(chunk) => match stamper.stamp(&chunk) {
-            Ok(Some(packet)) => {
-                let _ = inputs.send(Input::Audio(packet));
-            }
-            Ok(None) => {}
-            Err(error) => tracing::warn!("audio chunk dropped: {error}"),
-        },
-        AudioEvent::DefaultDeviceChanged => {
-            tracing::info!("following the new default audio output");
-            stamper.resync();
-        }
-        AudioEvent::DeviceLost => {
-            tracing::warn!("audio output lost, waiting for a new one");
-            stamper.resync();
-        }
-    }
 }

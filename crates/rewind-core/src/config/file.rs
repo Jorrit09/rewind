@@ -129,6 +129,10 @@ mod tests {
         assert_eq!(config.buffer_seconds, 30);
         assert_eq!(config.fps, Fps::Fixed(144));
         assert_eq!(config.output_dir, PathBuf::from("D:\\Clips"));
+        assert!(config.microphone);
+
+        let muted = load(&write(&dir, "microphone = false\n")).unwrap();
+        assert!(!muted.microphone);
     }
 
     #[test]
@@ -208,6 +212,8 @@ mod tests {
             fps: Fps::Fixed(120),
             output_dir: PathBuf::from("E:\\Rewind clips"),
             monitor: MonitorChoice::Fixed("DELL S2721DGF".to_owned()),
+            microphone: false,
+            microphone_device: Some("{0.0.1.00000000}.{abc}".to_owned()),
             ignored_apps: vec!["chrome.exe".to_owned()],
             games: [("HLL.exe".to_owned(), "Hell Let Loose".to_owned())].into(),
         };

@@ -15,6 +15,7 @@ use rewind_media::{EncoderSettings, SaveRequest, Saver, VideoEncoder, VideoForma
 use rewind_platform_windows::{BannerPoster, GpuFrame, TrayPoster, local_time, now};
 
 use crate::screen::Screen;
+use crate::sound::Microphone;
 use crate::stats::Stats;
 
 const RETRY_AFTER: Duration = Duration::from_secs(3);
@@ -24,7 +25,7 @@ pub enum Input {
     Frame(GpuFrame, Timestamp, u64),
     Resized(u64),
     CaptureEnded(u64, String),
-    Audio(AudioPacket),
+    Audio(usize, AudioPacket),
     Save,
     TogglePause,
     Resumed,
@@ -36,6 +37,7 @@ pub struct Settings {
     pub vendor: GpuVendor,
     pub encoder: EncoderSettings,
     pub window: Duration,
+    pub audio_tracks: usize,
     pub output_dir: PathBuf,
 }
 
@@ -46,6 +48,7 @@ pub fn run(
     saver: &Saver,
     banner: Option<BannerPoster>,
     tray: Option<TrayPoster>,
+    microphone: &mut Microphone,
 ) -> Option<String> {
     let mut pipeline = Pipeline {
         settings,
@@ -54,7 +57,7 @@ pub fn run(
         paused: false,
         reported: None,
         encoder_settings: settings.encoder,
-        buffer: ReplayBuffer::new(settings.window, 1),
+        buffer: ReplayBuffer::new(settings.window, settings.audio_tracks),
         encoder: None,
         retry_at: None,
         packets: Vec::new(),
@@ -90,16 +93,20 @@ pub fn run(
             Input::Resized(session) if session == screen.session() => pipeline.close_encoder(),
             Input::Frame(..) | Input::Resized(_) => {}
             Input::CaptureEnded(session, reason) => screen.ended(session, &reason),
-            Input::Audio(packet) if !pipeline.paused => pipeline.push_audio(packet),
-            Input::Audio(_) => {}
+            Input::Audio(track, packet) if !pipeline.paused => pipeline.push_audio(track, packet),
+            Input::Audio(..) => {}
             Input::Save if pipeline.paused => pipeline.notify(BannerMessage::paused()),
             Input::Save => pipeline.save(saver),
             Input::TogglePause if pipeline.paused => {
                 tracing::info!("recording resumed");
                 pipeline.paused = false;
+                microphone.start();
                 pipeline.follow(screen, game_monitor.as_ref());
             }
-            Input::TogglePause => pipeline.pause(screen),
+            Input::TogglePause => {
+                microphone.stop();
+                pipeline.pause(screen);
+            }
             Input::Resumed => {
                 screen.ended(screen.session(), "resumed from sleep");
                 if !pipeline.paused {
@@ -232,9 +239,9 @@ impl Pipeline<'_> {
         }
     }
 
-    fn push_audio(&mut self, packet: AudioPacket) {
-        if let Err(error) = self.buffer.push_audio(0, packet) {
-            tracing::debug!("audio packet dropped: {error}");
+    fn push_audio(&mut self, track: usize, packet: AudioPacket) {
+        if let Err(error) = self.buffer.push_audio(track, packet) {
+            tracing::debug!(track, "audio packet dropped: {error}");
         }
     }
 
