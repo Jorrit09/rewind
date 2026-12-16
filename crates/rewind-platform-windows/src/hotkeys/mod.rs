@@ -8,12 +8,15 @@ use std::thread::JoinHandle;
 
 use rewind_core::hotkey::Hotkey;
 use rewind_core::platform::{HotkeyRegisterError, Hotkeys};
+
 use windows::Win32::Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_APP, WM_HOTKEY, WM_QUIT,
+    GetMessageW, MSG, PostThreadMessageW, WM_APP, WM_HOTKEY,
 };
+
+use crate::win::{own_message_queue, quit_message_thread};
 
 type Callback = Box<dyn FnMut() + Send>;
 
@@ -81,9 +84,8 @@ impl Hotkeys for WinHotkeys {
 
 impl Drop for WinHotkeys {
     fn drop(&mut self) {
-        let _ = unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            quit_message_thread(self.thread_id, worker);
         }
     }
 }
@@ -166,12 +168,11 @@ impl Drop for Registry {
 }
 
 fn run(commands: &Receiver<Command>, ready: &SyncSender<u32>) {
-    let mut message = MSG::default();
-    let _ = unsafe { PeekMessageW(&mut message, None, WM_APP, WM_APP, PM_NOREMOVE) };
-    if ready.send(unsafe { GetCurrentThreadId() }).is_err() {
+    if ready.send(own_message_queue()).is_err() {
         return;
     }
     let mut registry = Registry::new();
+    let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
         match message.message {
             WM_HOTKEY | hook::WM_LONE_KEY => {

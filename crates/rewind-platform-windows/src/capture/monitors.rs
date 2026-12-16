@@ -15,6 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows::core::{BOOL, PCWSTR};
 
 use super::CaptureError;
+use crate::win::wide_to_string;
 
 pub(super) struct Display {
     pub handle: HMONITOR,
@@ -189,26 +190,5 @@ fn header<T>(
         size: size_of::<T>() as u32,
         adapterId: adapter,
         id,
-    }
-}
-
-fn wide_to_string(wide: &[u16]) -> String {
-    let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
-    String::from_utf16_lossy(&wide[..end])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wide_strings_stop_at_the_first_nul() {
-        let mut wide = [0u16; 8];
-        for (slot, c) in wide.iter_mut().zip("ABC".encode_utf16()) {
-            *slot = c;
-        }
-        assert_eq!(wide_to_string(&wide), "ABC");
-        assert_eq!(wide_to_string(&[0x41, 0x42]), "AB");
-        assert_eq!(wide_to_string(&[]), "");
     }
 }

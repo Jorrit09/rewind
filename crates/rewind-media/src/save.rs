@@ -7,7 +7,9 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 
 use rewind_core::audio::AudioFormat;
+use rewind_core::banner::SaveFailure;
 use rewind_core::buffer::Clip;
+use rsmpeg::ffi;
 
 use crate::encoder::VideoFormat;
 use crate::mux::{MuxError, write_mp4};
@@ -34,9 +36,37 @@ pub enum SaveError {
     Stopped,
 }
 
+const ERROR_HANDLE_DISK_FULL: i32 = 39;
+const ERROR_DISK_FULL: i32 = 112;
+
+impl SaveError {
+    pub fn failure(&self) -> SaveFailure {
+        let disk_full = match self {
+            Self::Io(error) => {
+                error.kind() == io::ErrorKind::StorageFull
+                    || matches!(
+                        error.raw_os_error(),
+                        Some(ERROR_DISK_FULL | ERROR_HANDLE_DISK_FULL)
+                    )
+            }
+            Self::Mux(MuxError::Ffmpeg(error)) => {
+                error.raw_error() == Some(ffi::AVERROR(ffi::ENOSPC))
+            }
+            _ => false,
+        };
+        if disk_full {
+            SaveFailure::DiskFull
+        } else {
+            SaveFailure::Other
+        }
+    }
+}
+
 pub type SaveDone = Box<dyn FnOnce(Result<PathBuf, SaveError>) + Send>;
 
 /// Saves clips one at a time on its own thread. Dropping it finishes the queued saves first.
+pub const SAVER_THREAD: &str = "clip-saver";
+
 pub struct Saver {
     jobs: Option<Sender<(SaveRequest, SaveDone)>>,
     worker: Option<JoinHandle<()>>,
@@ -46,7 +76,7 @@ impl Saver {
     pub fn start(on_thread_start: impl FnOnce() + Send + 'static) -> io::Result<Self> {
         let (jobs, queue) = channel::<(SaveRequest, SaveDone)>();
         let worker = std::thread::Builder::new()
-            .name("clip-saver".to_owned())
+            .name(SAVER_THREAD.to_owned())
             .spawn(move || {
                 on_thread_start();
                 for (request, done) in queue {
@@ -131,6 +161,32 @@ fn reserve(dir: &Path, stem: &str) -> io::Result<(PathBuf, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_disk_is_recognised() {
+        let full = |error: io::Error| SaveError::from(error).failure();
+        assert_eq!(
+            full(io::Error::from_raw_os_error(112)),
+            SaveFailure::DiskFull
+        );
+        assert_eq!(
+            full(io::Error::from_raw_os_error(39)),
+            SaveFailure::DiskFull
+        );
+        assert_eq!(
+            full(io::ErrorKind::StorageFull.into()),
+            SaveFailure::DiskFull
+        );
+        assert_eq!(
+            full(io::ErrorKind::PermissionDenied.into()),
+            SaveFailure::Other
+        );
+        let ffmpeg = SaveError::Mux(MuxError::Ffmpeg(rsmpeg::error::RsmpegError::AVError(
+            ffi::AVERROR(ffi::ENOSPC),
+        )));
+        assert_eq!(ffmpeg.failure(), SaveFailure::DiskFull);
+        assert_eq!(SaveError::Crashed.failure(), SaveFailure::Other);
+    }
 
     fn request(dir: &Path) -> SaveRequest {
         SaveRequest {

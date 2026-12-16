@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-only"
@@ -16,13 +16,16 @@ rewind-media = { path = "crates/rewind-media" }
 rewind-platform-windows = { path = "crates/rewind-platform-windows" }
 
 dirs = "7"
+embed-resource = "3"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 toml = "1"
 tracing = "0.1"
 tracing-appender = "0.2"
 windows-core = "0.62"
+windows-numerics = "0.3"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
 [workspace.lints.rust]
@@ -40,4 +43,6 @@ unwrap_used = "warn"
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = true
+debug = "line-tables-only"
+split-debuginfo = "packed"
+strip = "none"

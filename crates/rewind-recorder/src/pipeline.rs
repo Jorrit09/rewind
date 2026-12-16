@@ -1,26 +1,35 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use rewind_core::audio::AudioFormat;
+use rewind_core::banner::BannerMessage;
 use rewind_core::buffer::{AudioPacket, ReplayBuffer, VideoPacket};
-use rewind_core::naming::clip_stem;
-use rewind_core::platform::{GpuSurface, GpuVendor};
+use rewind_core::games::{FocusHistory, FocusedGame};
+use rewind_core::naming::clip_place;
+use rewind_core::platform::{GpuSurface, GpuVendor, MonitorId};
+use rewind_core::status::RecorderStatus;
 use rewind_core::time::Timestamp;
 use rewind_media::{EncoderSettings, SaveRequest, Saver, VideoEncoder, VideoFormat, open_encoder};
-use rewind_platform_windows::{GpuFrame, local_time};
+use rewind_platform_windows::{BannerPoster, GpuFrame, TrayPoster, local_time, now};
 
+use crate::screen::Screen;
+use crate::sound::Microphone;
 use crate::stats::Stats;
 
-const CLIP_PREFIX: &str = "Rewind";
 const RETRY_AFTER: Duration = Duration::from_secs(3);
+const CHECK_SCREEN_EVERY: Duration = Duration::from_secs(2);
 
 pub enum Input {
-    Frame(GpuFrame, Timestamp),
-    Resized,
-    Audio(AudioPacket),
+    Frame(GpuFrame, Timestamp, u64),
+    Resized(u64),
+    CaptureEnded(u64, String),
+    Audio(usize, AudioPacket),
     Save,
+    TogglePause,
+    Resumed,
+    Focus(Option<FocusedGame>, Timestamp),
     Stop(Option<String>),
 }
 
@@ -28,41 +37,144 @@ pub struct Settings {
     pub vendor: GpuVendor,
     pub encoder: EncoderSettings,
     pub window: Duration,
+    pub audio_tracks: usize,
     pub output_dir: PathBuf,
 }
 
-pub fn run(inputs: &Receiver<Input>, settings: &Settings, saver: &Saver) -> Option<String> {
+pub fn run(
+    inputs: &Receiver<Input>,
+    settings: &Settings,
+    screen: &mut Screen,
+    saver: &Saver,
+    banner: Option<BannerPoster>,
+    tray: Option<TrayPoster>,
+    microphone: &mut Microphone,
+) -> Option<String> {
     let mut pipeline = Pipeline {
         settings,
-        buffer: ReplayBuffer::new(settings.window, 1),
+        banner,
+        tray,
+        paused: false,
+        reported: None,
+        encoder_settings: settings.encoder,
+        buffer: ReplayBuffer::new(settings.window, settings.audio_tracks),
         encoder: None,
         retry_at: None,
         packets: Vec::new(),
         stats: Stats::new(),
+        focus: FocusHistory::new(settings.window),
     };
-    for input in inputs {
+    let mut game_monitor = None;
+    let mut next_check = Instant::now() + CHECK_SCREEN_EVERY;
+    pipeline.report_status(screen);
+    loop {
+        let wait = next_check.saturating_duration_since(Instant::now());
+        let input = match inputs.recv_timeout(wait) {
+            Ok(input) => Some(input),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return None,
+        };
+        if Instant::now() >= next_check {
+            next_check = Instant::now() + CHECK_SCREEN_EVERY;
+            if !pipeline.paused && screen.needs_check() {
+                pipeline.follow(screen, game_monitor.as_ref());
+            }
+        }
+        let Some(input) = input else {
+            pipeline.report_status(screen);
+            continue;
+        };
         match input {
-            Input::Frame(frame, time) => pipeline.encode(frame, time),
-            Input::Resized => pipeline.close_encoder(),
-            Input::Audio(packet) => pipeline.push_audio(packet),
+            Input::Frame(frame, time, session)
+                if !pipeline.paused && session == screen.session() =>
+            {
+                pipeline.encode(frame, time);
+            }
+            Input::Resized(session) if session == screen.session() => pipeline.close_encoder(),
+            Input::Frame(..) | Input::Resized(_) => {}
+            Input::CaptureEnded(session, reason) => screen.ended(session, &reason),
+            Input::Audio(track, packet) if !pipeline.paused => pipeline.push_audio(track, packet),
+            Input::Audio(..) => {}
+            Input::Save if pipeline.paused => pipeline.notify(BannerMessage::paused()),
             Input::Save => pipeline.save(saver),
+            Input::TogglePause if pipeline.paused => {
+                tracing::info!("recording resumed");
+                pipeline.paused = false;
+                microphone.start();
+                pipeline.follow(screen, game_monitor.as_ref());
+            }
+            Input::TogglePause => {
+                microphone.stop();
+                pipeline.pause(screen);
+            }
+            Input::Resumed => {
+                screen.ended(screen.session(), "resumed from sleep");
+                if !pipeline.paused {
+                    pipeline.follow(screen, game_monitor.as_ref());
+                }
+            }
+            Input::Focus(focused, at) => {
+                let (game, monitor) = focused.map_or((None, None), |f| (Some(f.game), f.monitor));
+                pipeline.focus.focus(game, at);
+                game_monitor = monitor;
+                if !pipeline.paused && game_monitor.is_some() {
+                    pipeline.follow(screen, game_monitor.as_ref());
+                }
+            }
             Input::Stop(reason) => return reason,
         }
+        pipeline.report_status(screen);
         pipeline.stats.report_if_due(pipeline.buffer.memory_bytes());
     }
-    None
 }
 
 struct Pipeline<'a> {
     settings: &'a Settings,
+    banner: Option<BannerPoster>,
+    tray: Option<TrayPoster>,
+    paused: bool,
+    reported: Option<RecorderStatus>,
+    encoder_settings: EncoderSettings,
     buffer: ReplayBuffer<Arc<VideoFormat>>,
     encoder: Option<Box<dyn VideoEncoder>>,
     retry_at: Option<Timestamp>,
     packets: Vec<VideoPacket>,
     stats: Stats,
+    focus: FocusHistory,
 }
 
 impl Pipeline<'_> {
+    fn follow(&mut self, screen: &mut Screen, game: Option<&MonitorId>) {
+        match screen.follow(game) {
+            Ok(Some(fps)) => {
+                self.close_encoder();
+                self.encoder_settings.fps = fps;
+            }
+            Ok(None) => {}
+            Err(error) => tracing::warn!("cannot capture the monitor: {error}"),
+        }
+    }
+
+    fn pause(&mut self, screen: &mut Screen) {
+        tracing::info!("recording paused");
+        self.paused = true;
+        screen.stop();
+        self.close_encoder();
+        self.buffer.clear();
+    }
+
+    fn report_status(&mut self, screen: &Screen) {
+        let status = RecorderStatus::of(self.paused, screen.is_running(), self.retry_at.is_some());
+        if self.reported == Some(status) {
+            return;
+        }
+        self.reported = Some(status);
+        tracing::info!(?status, "recorder status");
+        if let Some(tray) = &self.tray {
+            tray.set_status(status);
+        }
+    }
+
     fn encode(&mut self, frame: GpuFrame, time: Timestamp) {
         let size = (frame.width(), frame.height());
         if self
@@ -90,7 +202,7 @@ impl Pipeline<'_> {
         if self.encoder.is_some() || self.retry_at.is_some_and(|at| time < at) {
             return;
         }
-        match open_encoder(self.settings.vendor, frame, self.settings.encoder) {
+        match open_encoder(self.settings.vendor, frame, self.encoder_settings) {
             Ok(encoder) => {
                 self.buffer.start_segment(encoder.format().clone());
                 self.encoder = Some(encoder);
@@ -127,29 +239,58 @@ impl Pipeline<'_> {
         }
     }
 
-    fn push_audio(&mut self, packet: AudioPacket) {
-        if let Err(error) = self.buffer.push_audio(0, packet) {
-            tracing::debug!("audio packet dropped: {error}");
+    fn push_audio(&mut self, track: usize, packet: AudioPacket) {
+        if let Err(error) = self.buffer.push_audio(track, packet) {
+            tracing::debug!(track, "audio packet dropped: {error}");
         }
     }
 
     fn save(&self, saver: &Saver) {
         let Some(clip) = self.buffer.snapshot() else {
             tracing::warn!("nothing recorded yet, no clip saved");
+            self.notify(BannerMessage::nothing_recorded());
             return;
         };
-        tracing::info!(seconds = clip.duration().as_secs_f32(), "saving clip");
+        let game = clip
+            .start()
+            .and_then(|start| self.focus.main_game(start, now()))
+            .map(|g| g.name.clone());
+        let length = clip.duration();
+        let (folder, stem) = clip_place(game.as_deref(), local_time());
+        tracing::info!(
+            seconds = length.as_secs_f32(),
+            game = game.as_deref().unwrap_or_default(),
+            "saving clip"
+        );
+        let banner = self.banner.clone();
         saver.save(
             SaveRequest {
                 clip,
                 audio_format: AudioFormat::STANDARD,
-                dir: self.settings.output_dir.clone(),
-                stem: clip_stem(CLIP_PREFIX, local_time()),
+                dir: self.settings.output_dir.join(folder),
+                stem,
             },
-            Box::new(|result| match result {
-                Ok(path) => tracing::info!(path = %path.display(), "clip saved"),
-                Err(error) => tracing::error!("{error}"),
+            Box::new(move |result| {
+                let message = match result {
+                    Ok(path) => {
+                        tracing::info!(path = %path.display(), "clip saved");
+                        BannerMessage::saved(game.as_deref(), length)
+                    }
+                    Err(error) => {
+                        tracing::error!("{error}");
+                        BannerMessage::failed(error.failure())
+                    }
+                };
+                if let Some(banner) = banner {
+                    banner.show(message);
+                }
             }),
         );
+    }
+
+    fn notify(&self, message: BannerMessage) {
+        if let Some(banner) = &self.banner {
+            banner.show(message);
+        }
     }
 }

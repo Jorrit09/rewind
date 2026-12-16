@@ -1,11 +1,14 @@
 mod file;
 
+use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::games::GameRules;
 use crate::hotkey::Hotkey;
+use crate::monitor::MonitorChoice;
 use crate::paths;
 
 pub use file::{load, save};
@@ -21,6 +24,14 @@ pub struct Config {
     pub buffer_seconds: u32,
     pub fps: Fps,
     pub output_dir: PathBuf,
+    pub monitor: MonitorChoice,
+    pub microphone: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub microphone_device: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignored_apps: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub games: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -30,6 +41,11 @@ impl Default for Config {
             buffer_seconds: 45,
             fps: Fps::Monitor,
             output_dir: paths::default_output_dir(),
+            monitor: MonitorChoice::Automatic,
+            microphone: true,
+            microphone_device: None,
+            ignored_apps: Vec::new(),
+            games: BTreeMap::new(),
         }
     }
 }
@@ -55,7 +71,47 @@ impl Config {
                 "must be a full path, like D:\\Clips".to_owned(),
             );
         }
+        if self.monitor == MonitorChoice::Fixed(String::new()) {
+            return invalid(
+                "monitor",
+                "must be \"automatic\" or the name of a monitor".to_owned(),
+            );
+        }
+        if self
+            .microphone_device
+            .as_ref()
+            .is_some_and(|id| id.trim().is_empty())
+        {
+            return invalid(
+                "microphone-device",
+                "must be a device id, or left out for the Windows default".to_owned(),
+            );
+        }
+        if self.ignored_apps.iter().any(|exe| exe.trim().is_empty()) {
+            return invalid("ignored-apps", "must not contain empty names".to_owned());
+        }
+        let mut programs: Vec<String> =
+            self.games.keys().map(|e| e.trim().to_lowercase()).collect();
+        programs.sort();
+        programs.dedup();
+        if programs.len() != self.games.len() {
+            return invalid("games", "lists the same program twice".to_owned());
+        }
+        if self
+            .games
+            .iter()
+            .any(|(exe, name)| exe.trim().is_empty() || name.trim().is_empty())
+        {
+            return invalid(
+                "games",
+                "needs a program and a name, like \"Game.exe\" = \"My Game\"".to_owned(),
+            );
+        }
         Ok(())
+    }
+
+    pub fn game_rules(&self) -> GameRules {
+        GameRules::new(&self.games, &self.ignored_apps)
     }
 }
 
@@ -137,6 +193,16 @@ mod tests {
         assert_eq!(config.buffer_seconds, 45);
         assert_eq!(config.fps, Fps::Monitor);
         assert!(config.output_dir.is_absolute());
+        assert!(config.microphone);
+        assert_eq!(config.microphone_device, None);
+    }
+
+    #[test]
+    fn a_chosen_microphone_needs_an_id() {
+        for (id, ok) in [("", false), (" ", false), ("{0.0.1.00000000}.{abc}", true)] {
+            let config = with(|c| c.microphone_device = Some(id.to_owned()));
+            assert_eq!(config.validate().is_ok(), ok, "{id:?}");
+        }
     }
 
     #[test]
@@ -174,6 +240,46 @@ mod tests {
             let config = with(|c| c.output_dir = PathBuf::from(dir));
             assert_eq!(config.validate().is_ok(), ok, "{dir}");
         }
+    }
+
+    #[test]
+    fn a_fixed_monitor_needs_a_name() {
+        assert!(
+            with(|c| c.monitor = MonitorChoice::Fixed(String::new()))
+                .validate()
+                .is_err()
+        );
+        let monitor = MonitorChoice::Fixed("DELL S2721DGF".to_owned());
+        assert!(with(|c| c.monitor = monitor).validate().is_ok());
+    }
+
+    #[test]
+    fn game_lists_need_names() {
+        assert!(
+            with(|c| c.ignored_apps = vec!["chrome.exe".to_owned()])
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            with(|c| c.ignored_apps = vec![" ".to_owned()])
+                .validate()
+                .is_err()
+        );
+        for (exe, name, ok) in [
+            ("Game.exe", "My Game", true),
+            ("", "x", false),
+            ("a.exe", " ", false),
+        ] {
+            let config = with(|c| {
+                c.games.insert(exe.to_owned(), name.to_owned());
+            });
+            assert_eq!(config.validate().is_ok(), ok, "{exe:?} = {name:?}");
+        }
+        let twice = with(|c| {
+            c.games.insert("Game.exe".to_owned(), "A".to_owned());
+            c.games.insert("GAME.EXE ".to_owned(), "B".to_owned());
+        });
+        assert!(twice.validate().is_err());
     }
 
     #[cfg(windows)]

@@ -14,8 +14,6 @@ static ON_STOP: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static FINISHED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
-/// Calls `on_stop` once on Ctrl+C, Ctrl+Break or when the console closes. A second Ctrl+C ends the
-/// process. Call [`console_stop_finished`] once stopped: closing the console waits for it a few seconds.
 pub fn on_console_stop(on_stop: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
     ON_STOP
         .set(Box::new(on_stop))
@@ -23,7 +21,7 @@ pub fn on_console_stop(on_stop: impl Fn() + Send + Sync + 'static) -> io::Result
     unsafe { SetConsoleCtrlHandler(Some(handler), true) }.map_err(io::Error::from)
 }
 
-pub fn console_stop_finished() {
+pub fn stop_finished() {
     let (done, wake) = &FINISHED;
     if let Ok(mut done) = done.lock() {
         *done = true;
@@ -42,10 +40,14 @@ unsafe extern "system" fn handler(event: u32) -> BOOL {
     }
     on_stop();
     if event == CTRL_CLOSE_EVENT {
-        let (done, wake) = &FINISHED;
-        if let Ok(done) = done.lock() {
-            let _ = wake.wait_timeout_while(done, CLOSE_GRACE, |done| !*done);
-        }
+        wait_until_finished(CLOSE_GRACE);
     }
     true.into()
+}
+
+pub(crate) fn wait_until_finished(limit: Duration) {
+    let (done, wake) = &FINISHED;
+    if let Ok(done) = done.lock() {
+        let _ = wake.wait_timeout_while(done, limit, |done| !*done);
+    }
 }

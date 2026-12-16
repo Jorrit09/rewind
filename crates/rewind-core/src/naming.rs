@@ -9,9 +9,14 @@ pub struct LocalTime {
 }
 
 const FALLBACK: &str = "Clip";
+const NO_GAME: &str = "Desktop";
 const MAX_PREFIX_CHARS: usize = 80;
 
 pub fn clip_stem(prefix: &str, time: LocalTime) -> String {
+    stamped(&safe_name(prefix), time)
+}
+
+fn stamped(name: &str, time: LocalTime) -> String {
     let LocalTime {
         year,
         month,
@@ -20,10 +25,13 @@ pub fn clip_stem(prefix: &str, time: LocalTime) -> String {
         minute,
         second,
     } = time;
-    format!(
-        "{} {year:04}-{month:02}-{day:02} {hour:02}-{minute:02}-{second:02}",
-        safe_name(prefix)
-    )
+    format!("{name} {year:04}-{month:02}-{day:02} {hour:02}-{minute:02}-{second:02}")
+}
+
+pub fn clip_place(game: Option<&str>, time: LocalTime) -> (String, String) {
+    let folder = safe_name(game.unwrap_or(NO_GAME));
+    let stem = stamped(&folder, time);
+    (folder, stem)
 }
 
 pub fn safe_name(name: &str) -> String {
@@ -71,6 +79,25 @@ mod tests {
     #[test]
     fn stems_sort_by_time() {
         assert_eq!(clip_stem("Rewind", TIME), "Rewind 2026-12-01 09-04-05");
+    }
+
+    #[test]
+    fn clips_go_to_a_folder_per_game() {
+        assert_eq!(
+            clip_place(Some("Half-Life: Alyx"), TIME),
+            (
+                "Half-Life Alyx".to_owned(),
+                "Half-Life Alyx 2026-12-01 09-04-05".to_owned()
+            )
+        );
+        assert_eq!(
+            clip_place(None, TIME),
+            (
+                "Desktop".to_owned(),
+                "Desktop 2026-12-01 09-04-05".to_owned()
+            )
+        );
+        assert_eq!(clip_place(Some("..."), TIME).0, "Clip");
     }
 
     #[test]

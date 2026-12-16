@@ -1,0 +1,329 @@
+mod icons;
+mod menu;
+
+use std::cell::RefCell;
+use std::io;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use rewind_core::status::RecorderStatus;
+use rewind_core::tray::{TrayCommand, tooltip};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+};
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
+    NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, MSGFLT_ALLOW,
+    PostMessageW, RegisterClassW, RegisterWindowMessageW, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
+    WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+};
+use windows::core::w;
+
+use crate::win::MessageThread;
+use icons::{Icon, Taskbar};
+
+const WM_TRAY: u32 = WM_APP + 1;
+const WM_STATUS: u32 = WM_APP + 2;
+const ICON_ID: u32 = 1;
+const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
+
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+
+pub type TrayHandler = Box<dyn FnMut(TrayCommand) + Send>;
+
+/// The notification area icon: shows whether Rewind records and offers pause, the clips folder and quit.
+pub struct Tray {
+    thread: MessageThread,
+    poster: TrayPoster,
+}
+
+#[derive(Clone)]
+pub struct TrayPoster {
+    statuses: Sender<RecorderStatus>,
+    window: isize,
+}
+
+struct State {
+    window: HWND,
+    status: RecorderStatus,
+    taskbar: Taskbar,
+    icon: Option<Icon>,
+    statuses: Receiver<RecorderStatus>,
+    handler: TrayHandler,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+impl Tray {
+    pub fn start(handler: TrayHandler) -> io::Result<Self> {
+        let (statuses, queue) = channel();
+        let (created, window) = channel();
+        let thread = MessageThread::start(
+            "tray",
+            move || {
+                unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+                let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+                menu::prefer_dark();
+                let window = match create_window() {
+                    Ok(window) => window,
+                    Err(error) => {
+                        if com {
+                            unsafe { CoUninitialize() };
+                        }
+                        return Err(error.message());
+                    }
+                };
+                let _ = created.send(window.0 as isize);
+                let mut state = State {
+                    window,
+                    status: RecorderStatus::Recording,
+                    taskbar: icons::taskbar(),
+                    icon: None,
+                    statuses: queue,
+                    handler,
+                };
+                state.add();
+                STATE.set(Some(state));
+                Ok((window, com))
+            },
+            |_| {},
+            |(window, com)| {
+                if let Some(state) = STATE.take() {
+                    state.remove();
+                }
+                let _ = unsafe { DestroyWindow(window) };
+                if com {
+                    unsafe { CoUninitialize() };
+                }
+            },
+        )
+        .map_err(io::Error::other)?;
+        let window = window.recv().map_err(io::Error::other)?;
+        Ok(Self {
+            thread,
+            poster: TrayPoster { statuses, window },
+        })
+    }
+
+    pub fn poster(&self) -> TrayPoster {
+        self.poster.clone()
+    }
+
+    pub fn stop(&mut self) {
+        self.thread.stop();
+    }
+}
+
+impl TrayPoster {
+    pub fn set_status(&self, status: RecorderStatus) {
+        if self.statuses.send(status).is_err() {
+            return;
+        }
+        let window = HWND(self.window as *mut _);
+        if let Err(error) = unsafe { PostMessageW(Some(window), WM_STATUS, WPARAM(0), LPARAM(0)) } {
+            tracing::debug!("the tray icon is gone: {error}");
+        }
+    }
+}
+
+fn create_window() -> windows::core::Result<HWND> {
+    let instance = unsafe { GetModuleHandleW(None) }?;
+    let class = w!("RewindTray");
+    let description = WNDCLASSW {
+        lpfnWndProc: Some(window_proc),
+        hInstance: instance.into(),
+        lpszClassName: class,
+        ..Default::default()
+    };
+    unsafe { RegisterClassW(&description) };
+    TASKBAR_CREATED.store(
+        unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
+        Ordering::Relaxed,
+    );
+    let window = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            class,
+            w!("Rewind"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+    }?;
+    for message in [
+        WM_TRAY,
+        WM_SETTINGCHANGE,
+        TASKBAR_CREATED.load(Ordering::Relaxed),
+    ] {
+        if message != 0 {
+            let _ = unsafe { ChangeWindowMessageFilterEx(window, message, MSGFLT_ALLOW, None) };
+        }
+    }
+    Ok(window)
+}
+
+unsafe extern "system" fn window_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_TRAY => {
+            let event = (lparam.0 & 0xFFFF) as u32;
+            if matches!(event, WM_CONTEXTMENU | NIN_SELECT | NIN_KEYSELECT) {
+                open_menu(window, anchor(wparam));
+            }
+            LRESULT(0)
+        }
+        WM_STATUS => {
+            with_state(State::take_status);
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            with_state(|state| (state.handler)(TrayCommand::Quit));
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            with_state(State::follow_taskbar);
+            unsafe { DefWindowProcW(window, message, wparam, lparam) }
+        }
+        _ if message != 0 && message == TASKBAR_CREATED.load(Ordering::Relaxed) => {
+            with_state(State::add);
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+    }
+}
+
+fn anchor(wparam: WPARAM) -> POINT {
+    POINT {
+        x: i32::from((wparam.0 & 0xFFFF) as u16 as i16),
+        y: i32::from(((wparam.0 >> 16) & 0xFFFF) as u16 as i16),
+    }
+}
+
+fn open_menu(window: HWND, at: POINT) {
+    let Some(status) = with_state(|state| state.status) else {
+        return;
+    };
+    if let Some(command) = menu::show(window, at, status) {
+        with_state(|state| (state.handler)(command));
+    }
+}
+
+fn with_state<T>(action: impl FnOnce(&mut State) -> T) -> Option<T> {
+    STATE.with(|state| {
+        let mut state = state.try_borrow_mut().ok()?;
+        state.as_mut().map(action)
+    })
+}
+
+impl State {
+    fn take_status(&mut self) {
+        if let Some(status) = self.statuses.try_iter().last()
+            && status != self.status
+        {
+            self.status = status;
+            self.refresh();
+        }
+    }
+
+    fn follow_taskbar(&mut self) {
+        let taskbar = icons::taskbar();
+        if taskbar != self.taskbar {
+            self.taskbar = taskbar;
+            self.refresh();
+        }
+    }
+
+    fn data(&self) -> NOTIFYICONDATAW {
+        let mut data = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.window,
+            uID: ICON_ID,
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP,
+            uCallbackMessage: WM_TRAY,
+            hIcon: self.icon.as_ref().map(|icon| icon.0).unwrap_or_default(),
+            ..Default::default()
+        };
+        let tip = tooltip(self.status);
+        for (slot, unit) in data.szTip.iter_mut().zip(tip.encode_utf16().take(127)) {
+            *slot = unit;
+        }
+        data
+    }
+
+    fn load_icon(&mut self) {
+        match icons::load(self.status, self.taskbar) {
+            Ok(icon) => self.icon = Some(icon),
+            Err(error) => tracing::warn!("cannot load the tray icon: {error}"),
+        }
+    }
+
+    fn add(&mut self) {
+        self.load_icon();
+        let mut data = self.data();
+        let shown = unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool()
+            || unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool();
+        if !shown {
+            tracing::warn!("cannot add the tray icon yet, waiting for the taskbar");
+            return;
+        }
+        data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        let _ = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &data) };
+    }
+
+    fn refresh(&mut self) {
+        self.load_icon();
+        if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data()) }.as_bool() {
+            tracing::debug!("cannot update the tray icon");
+        }
+    }
+
+    fn remove(&self) {
+        let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &self.data()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_opens_at_the_icon() {
+        let at = anchor(WPARAM(((200usize) << 16) | 1500));
+        assert_eq!((at.x, at.y), (1500, 200));
+        let negative = anchor(WPARAM((0xFFF6usize << 16) | 0xFF9C));
+        assert_eq!((negative.x, negative.y), (-100, -10));
+    }
+
+    #[test]
+    fn starts_changes_status_and_stops() {
+        let mut tray = Tray::start(Box::new(|_| {})).unwrap();
+        let poster = tray.poster();
+        for status in [
+            RecorderStatus::Paused,
+            RecorderStatus::Error,
+            RecorderStatus::Recording,
+        ] {
+            poster.set_status(status);
+        }
+        tray.stop();
+        poster.set_status(RecorderStatus::Paused);
+    }
+}

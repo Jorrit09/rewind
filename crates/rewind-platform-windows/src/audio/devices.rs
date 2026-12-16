@@ -66,10 +66,11 @@ pub(super) fn resolve(
                     }
                 })?;
             let endpoint: IMMEndpoint = device.cast()?;
-            if unsafe { endpoint.GetDataFlow() }? != flow(kind)
-                || unsafe { device.GetState() }? != DEVICE_STATE_ACTIVE
-            {
+            if unsafe { endpoint.GetDataFlow() }? != flow(kind) {
                 return Err(not_found());
+            }
+            if unsafe { device.GetState() }? != DEVICE_STATE_ACTIVE {
+                return Err(AudioError::DeviceUnavailable(id.clone()));
             }
             device
         }
