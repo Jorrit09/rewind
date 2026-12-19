@@ -33,7 +33,7 @@ pub fn process_usage() -> ProcessUsage {
     }
 }
 
-fn ticks(time: FILETIME) -> Duration {
+pub(crate) fn ticks(time: FILETIME) -> Duration {
     let hundreds = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
     Duration::from_nanos(hundreds.saturating_mul(100))
 }

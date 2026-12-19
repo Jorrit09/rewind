@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
-use rewind_media::{ShrinkError, ShrinkSettings, shrink, verify};
+use rewind_media::{ShrinkError, ShrinkSettings, is_shrunk, shrink, verify};
 use rsmpeg::avformat::AVFormatContextInput;
 use rsmpeg::ffi;
 use tempfile::TempDir;
@@ -100,6 +100,8 @@ fn shrinks_to_av1_and_opus_and_keeps_every_track() {
     )
     .unwrap();
     verify(&original, &shrunk).unwrap();
+    assert!(!is_shrunk(&original).unwrap());
+    assert!(is_shrunk(&shrunk).unwrap());
 
     let streams = streams(&shrunk);
     assert_eq!(streams.len(), 4);

@@ -51,6 +51,16 @@ pub fn verify(original: &Path, shrunk: &Path) -> Result<(), ShrinkError> {
     )
 }
 
+/// Whether a clip is already AV1 with Opus audio, so shrinking it again gains little.
+pub fn is_shrunk(clip: &Path) -> Result<bool, ShrinkError> {
+    let summary = Summary::read(&mut AVFormatContextInput::open(&c_path(clip)?)?);
+    Ok(summary.video_codecs == [ffi::AV_CODEC_ID_AV1]
+        && summary
+            .audio_codecs
+            .iter()
+            .all(|&c| c == ffi::AV_CODEC_ID_OPUS))
+}
+
 struct Summary {
     duration_us: i64,
     video_codecs: Vec<ffi::AVCodecID>,

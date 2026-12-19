@@ -37,7 +37,8 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 pub type TrayHandler = Box<dyn FnMut(TrayCommand) + Send>;
-pub type VersionLabel = Box<dyn Fn() -> String + Send>;
+/// Grayed lines near the bottom of the menu, such as the version, read each time it opens.
+pub type InfoLines = Box<dyn Fn() -> Vec<String> + Send>;
 
 /// The notification area icon: shows whether Rewind records and offers pause, the clips folder and quit.
 pub struct Tray {
@@ -58,7 +59,7 @@ struct State {
     icon: Option<Icon>,
     statuses: Receiver<RecorderStatus>,
     handler: TrayHandler,
-    version: VersionLabel,
+    info: InfoLines,
 }
 
 thread_local! {
@@ -66,7 +67,7 @@ thread_local! {
 }
 
 impl Tray {
-    pub fn start(handler: TrayHandler, version: VersionLabel) -> io::Result<Self> {
+    pub fn start(handler: TrayHandler, info: InfoLines) -> io::Result<Self> {
         let (statuses, queue) = channel();
         let (created, window) = channel();
         let thread = MessageThread::start(
@@ -92,7 +93,7 @@ impl Tray {
                     icon: None,
                     statuses: queue,
                     handler,
-                    version,
+                    info,
                 };
                 state.add();
                 STATE.set(Some(state));
@@ -232,10 +233,10 @@ fn anchor(wparam: WPARAM) -> POINT {
 }
 
 fn open_menu(window: HWND, at: POINT) {
-    let Some((status, version)) = with_state(|state| (state.status, (state.version)())) else {
+    let Some((status, info)) = with_state(|state| (state.status, (state.info)())) else {
         return;
     };
-    if let Some(command) = menu::show(window, at, status, &version) {
+    if let Some(command) = menu::show(window, at, status, &info) {
         with_state(|state| (state.handler)(command));
     }
 }
@@ -328,7 +329,7 @@ mod tests {
 
     #[test]
     fn starts_changes_status_and_stops() {
-        let mut tray = Tray::start(Box::new(|_| {}), Box::new(String::new)).unwrap();
+        let mut tray = Tray::start(Box::new(|_| {}), Box::new(Vec::new)).unwrap();
         let poster = tray.poster();
         for status in [
             RecorderStatus::Paused,
