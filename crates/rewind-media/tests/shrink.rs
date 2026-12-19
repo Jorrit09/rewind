@@ -90,7 +90,7 @@ fn streams(path: &Path) -> Vec<(ffi::AVMediaType, ffi::AVCodecID, Option<String>
 fn shrinks_to_av1_and_opus_and_keeps_every_track() {
     let dir = TempDir::new().unwrap();
     let original = hevc_ten_bit(dir.path(), "clip.mp4", 3);
-    let shrunk = dir.path().join("clip.shrunk.mp4");
+    let shrunk = rewind_core::shrink::shrinking_path(&original);
 
     shrink(
         &original,

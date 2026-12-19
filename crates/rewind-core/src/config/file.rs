@@ -292,6 +292,7 @@ mod tests {
             autostart: false,
             run_as_admin: true,
             check_for_updates: false,
+            shrink_clips: false,
         };
         save(&path, &config).unwrap();
         assert_eq!(load(&path).unwrap(), config);

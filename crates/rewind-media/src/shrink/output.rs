@@ -16,7 +16,10 @@ pub(crate) struct Output {
 impl Output {
     pub fn create(path: &CStr) -> Result<Self, ShrinkError> {
         Ok(Self {
-            context: AVFormatContextOutput::create(path)?,
+            context: AVFormatContextOutput::builder()
+                .format_name(c"mp4")
+                .filename(path)
+                .build()?,
             streams: 0,
             time_bases: Vec::new(),
         })
