@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/pack.ps1
+      - scripts/release-notes.ps1
+      - scripts/version.ps1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+  VPK_VERSION: 1.2.161
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: checks
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the version
+        id: version
+        run: |
+          $version = ./scripts/version.ps1
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "tag $env:GITHUB_REF_NAME does not match version $version in Cargo.toml"
+          }
+          "number=$version" >> $env:GITHUB_OUTPUT
+      - run: ./scripts/release-notes.ps1 -Version ${{ steps.version.outputs.number }} -Output target/release-notes.md
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ hashFiles('scripts/fetch-ffmpeg.ps1') }}
+      - uses: actions/cache@v4
+        with:
+          path: ffmpeg
+          key: ffmpeg-${{ hashFiles('scripts/fetch-ffmpeg.ps1') }}
+      - run: ./scripts/fetch-ffmpeg.ps1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Install vpk
+        run: |
+          dotnet tool install -g vpk --version $env:VPK_VERSION
+          "$env:USERPROFILE\.dotnet\tools" >> $env:GITHUB_PATH
+      - name: Download the previous release for delta updates
+        if: github.ref_type == 'tag'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: vpk download github --outputDir target/velopack --repoUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" --token $env:GH_TOKEN
+      - run: ./scripts/pack.ps1 -ReleaseNotes target/release-notes.md
+      - name: Publish the GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.number }}
+        run: >
+          vpk upload github --outputDir target/velopack --publish
+          --repoUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          --token $env:GH_TOKEN
+          --tag $env:GITHUB_REF_NAME
+          --releaseName "Rewind $env:VERSION"

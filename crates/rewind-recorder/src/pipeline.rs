@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -6,6 +7,7 @@ use std::time::{Duration, Instant};
 use rewind_core::audio::AudioFormat;
 use rewind_core::banner::BannerMessage;
 use rewind_core::buffer::{AudioPacket, ReplayBuffer, VideoPacket};
+use rewind_core::config::Config;
 use rewind_core::games::{FocusHistory, FocusedGame};
 use rewind_core::naming::clip_place;
 use rewind_core::platform::{GpuSurface, GpuVendor, MonitorId};
@@ -30,7 +32,14 @@ pub enum Input {
     TogglePause,
     Resumed,
     Focus(Option<FocusedGame>, Timestamp),
+    Notice(BannerMessage),
+    Reload(Box<Config>),
     Stop(Option<String>),
+}
+
+pub enum Ended {
+    Stopped(Option<String>),
+    Reload { config: Box<Config>, paused: bool },
 }
 
 pub struct Settings {
@@ -39,6 +48,9 @@ pub struct Settings {
     pub window: Duration,
     pub audio_tracks: usize,
     pub output_dir: PathBuf,
+    pub start_paused: bool,
+    pub warn_admin_games: bool,
+    pub run_as_admin: bool,
 }
 
 pub fn run(
@@ -49,7 +61,7 @@ pub fn run(
     banner: Option<BannerPoster>,
     tray: Option<TrayPoster>,
     microphone: &mut Microphone,
-) -> Option<String> {
+) -> Ended {
     let mut pipeline = Pipeline {
         settings,
         banner,
@@ -63,16 +75,21 @@ pub fn run(
         packets: Vec::new(),
         stats: Stats::new(),
         focus: FocusHistory::new(settings.window),
+        warned_admin_games: HashSet::new(),
     };
     let mut game_monitor = None;
     let mut next_check = Instant::now() + CHECK_SCREEN_EVERY;
+    if settings.start_paused {
+        microphone.stop();
+        pipeline.pause(screen);
+    }
     pipeline.report_status(screen);
     loop {
         let wait = next_check.saturating_duration_since(Instant::now());
         let input = match inputs.recv_timeout(wait) {
             Ok(input) => Some(input),
             Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => return None,
+            Err(RecvTimeoutError::Disconnected) => return Ended::Stopped(None),
         };
         if Instant::now() >= next_check {
             next_check = Instant::now() + CHECK_SCREEN_EVERY;
@@ -114,6 +131,9 @@ pub fn run(
                 }
             }
             Input::Focus(focused, at) => {
+                if let Some(focused) = &focused {
+                    pipeline.warn_if_admin(focused);
+                }
                 let (game, monitor) = focused.map_or((None, None), |f| (Some(f.game), f.monitor));
                 pipeline.focus.focus(game, at);
                 game_monitor = monitor;
@@ -121,7 +141,14 @@ pub fn run(
                     pipeline.follow(screen, game_monitor.as_ref());
                 }
             }
-            Input::Stop(reason) => return reason,
+            Input::Notice(message) => pipeline.notify(message),
+            Input::Reload(config) => {
+                return Ended::Reload {
+                    config,
+                    paused: pipeline.paused,
+                };
+            }
+            Input::Stop(reason) => return Ended::Stopped(reason),
         }
         pipeline.report_status(screen);
         pipeline.stats.report_if_due(pipeline.buffer.memory_bytes());
@@ -141,9 +168,23 @@ struct Pipeline<'a> {
     packets: Vec<VideoPacket>,
     stats: Stats,
     focus: FocusHistory,
+    warned_admin_games: HashSet<PathBuf>,
 }
 
 impl Pipeline<'_> {
+    fn warn_if_admin(&mut self, focused: &FocusedGame) {
+        if self.settings.warn_admin_games
+            && focused.runs_as_admin
+            && self.warned_admin_games.insert(focused.game.exe.clone())
+        {
+            tracing::info!(game = %focused.game.name, "the game runs as administrator");
+            self.notify(BannerMessage::game_runs_as_admin(
+                &focused.game.name,
+                self.settings.run_as_admin,
+            ));
+        }
+    }
+
     fn follow(&mut self, screen: &mut Screen, game: Option<&MonitorId>) {
         match screen.follow(game) {
             Ok(Some(fps)) => {
@@ -262,6 +303,7 @@ impl Pipeline<'_> {
             game = game.as_deref().unwrap_or_default(),
             "saving clip"
         );
+        self.notify(BannerMessage::saved(game.as_deref(), length));
         let banner = self.banner.clone();
         saver.save(
             SaveRequest {
@@ -270,19 +312,13 @@ impl Pipeline<'_> {
                 dir: self.settings.output_dir.join(folder),
                 stem,
             },
-            Box::new(move |result| {
-                let message = match result {
-                    Ok(path) => {
-                        tracing::info!(path = %path.display(), "clip saved");
-                        BannerMessage::saved(game.as_deref(), length)
+            Box::new(move |result| match result {
+                Ok(path) => tracing::info!(path = %path.display(), "clip saved"),
+                Err(error) => {
+                    tracing::error!("{error}");
+                    if let Some(banner) = banner {
+                        banner.show(BannerMessage::failed(error.failure()));
                     }
-                    Err(error) => {
-                        tracing::error!("{error}");
-                        BannerMessage::failed(error.failure())
-                    }
-                };
-                if let Some(banner) = banner {
-                    banner.show(message);
                 }
             }),
         );

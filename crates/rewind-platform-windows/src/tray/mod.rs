@@ -19,11 +19,11 @@ use windows::Win32::UI::Shell::{
     NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, MSGFLT_ALLOW,
-    PostMessageW, RegisterClassW, RegisterWindowMessageW, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-    WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW,
+    MSGFLT_ALLOW, PostMessageW, RegisterClassW, RegisterWindowMessageW, WM_APP, WM_CLOSE,
+    WM_CONTEXTMENU, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 use crate::win::MessageThread;
 use icons::{Icon, Taskbar};
@@ -31,11 +31,13 @@ use icons::{Icon, Taskbar};
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_STATUS: u32 = WM_APP + 2;
 const ICON_ID: u32 = 1;
+const CLASS: PCWSTR = w!("RewindTray");
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 pub type TrayHandler = Box<dyn FnMut(TrayCommand) + Send>;
+pub type VersionLabel = Box<dyn Fn() -> String + Send>;
 
 /// The notification area icon: shows whether Rewind records and offers pause, the clips folder and quit.
 pub struct Tray {
@@ -56,6 +58,7 @@ struct State {
     icon: Option<Icon>,
     statuses: Receiver<RecorderStatus>,
     handler: TrayHandler,
+    version: VersionLabel,
 }
 
 thread_local! {
@@ -63,7 +66,7 @@ thread_local! {
 }
 
 impl Tray {
-    pub fn start(handler: TrayHandler) -> io::Result<Self> {
+    pub fn start(handler: TrayHandler, version: VersionLabel) -> io::Result<Self> {
         let (statuses, queue) = channel();
         let (created, window) = channel();
         let thread = MessageThread::start(
@@ -89,6 +92,7 @@ impl Tray {
                     icon: None,
                     statuses: queue,
                     handler,
+                    version,
                 };
                 state.add();
                 STATE.set(Some(state));
@@ -134,9 +138,18 @@ impl TrayPoster {
     }
 }
 
+/// Asks a running Rewind to quit as its tray menu does, also when it runs as admin.
+/// Returns false when no Rewind is running.
+pub fn ask_running_to_quit() -> bool {
+    let Ok(window) = (unsafe { FindWindowW(CLASS, PCWSTR::null()) }) else {
+        return false;
+    };
+    unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok()
+}
+
 fn create_window() -> windows::core::Result<HWND> {
     let instance = unsafe { GetModuleHandleW(None) }?;
-    let class = w!("RewindTray");
+    let class = CLASS;
     let description = WNDCLASSW {
         lpfnWndProc: Some(window_proc),
         hInstance: instance.into(),
@@ -166,6 +179,7 @@ fn create_window() -> windows::core::Result<HWND> {
     }?;
     for message in [
         WM_TRAY,
+        WM_CLOSE,
         WM_SETTINGCHANGE,
         TASKBAR_CREATED.load(Ordering::Relaxed),
     ] {
@@ -218,10 +232,10 @@ fn anchor(wparam: WPARAM) -> POINT {
 }
 
 fn open_menu(window: HWND, at: POINT) {
-    let Some(status) = with_state(|state| state.status) else {
+    let Some((status, version)) = with_state(|state| (state.status, (state.version)())) else {
         return;
     };
-    if let Some(command) = menu::show(window, at, status) {
+    if let Some(command) = menu::show(window, at, status, &version) {
         with_state(|state| (state.handler)(command));
     }
 }
@@ -314,7 +328,7 @@ mod tests {
 
     #[test]
     fn starts_changes_status_and_stops() {
-        let mut tray = Tray::start(Box::new(|_| {})).unwrap();
+        let mut tray = Tray::start(Box::new(|_| {}), Box::new(String::new)).unwrap();
         let poster = tray.poster();
         for status in [
             RecorderStatus::Paused,

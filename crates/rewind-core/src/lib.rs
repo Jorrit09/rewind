@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod autostart;
 pub mod banner;
 pub mod buffer;
 pub mod config;
@@ -13,3 +14,4 @@ pub mod platform;
 pub mod status;
 pub mod time;
 pub mod tray;
+pub mod update;

@@ -1,18 +1,18 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use rewind_core::games::{Launchers, PathKey};
-use windows::Win32::Foundation::ERROR_SUCCESS;
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegEnumKeyExW};
-use windows::core::{HSTRING, PCWSTR, PWSTR, w};
+use rewind_core::games::{InstalledPrograms, Launchers, PathKey};
+use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+use windows::core::{PCWSTR, w};
 
-use crate::registry::{open, read_string};
+use crate::registry::{open, read_string, subkeys};
 
 const RELOAD_AFTER: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub(super) struct Catalog {
     pub launchers: Launchers,
+    pub programs: InstalledPrograms,
     windows_games: Vec<PathKey>,
     loaded: Option<Instant>,
 }
@@ -27,10 +27,12 @@ impl Catalog {
             launchers.scan_epic(&Path::new(&data).join("Epic\\EpicGamesLauncher\\Data\\Manifests"));
         }
         self.launchers = launchers;
+        self.programs = installed_programs();
         self.windows_games = windows_games().iter().map(|p| PathKey::new(p)).collect();
         self.loaded = Some(Instant::now());
         tracing::debug!(
             launcher_games = self.launchers.len(),
+            installed_programs = self.programs.len(),
             windows_games = self.windows_games.len(),
             "game list loaded"
         );
@@ -72,34 +74,47 @@ fn windows_games() -> Vec<PathBuf> {
     let Some(children) = open(HKEY_CURRENT_USER, w!("System\\GameConfigStore\\Children")) else {
         return Vec::new();
     };
-    let mut games = Vec::new();
-    for index in 0.. {
-        let mut name = [0u16; 256];
-        let mut len = u32::try_from(name.len()).unwrap_or(0);
-        let status = unsafe {
-            RegEnumKeyExW(
-                children.0,
-                index,
-                Some(PWSTR(name.as_mut_ptr())),
-                &mut len,
-                None,
-                None,
-                None,
-                None,
-            )
-        };
-        if status != ERROR_SUCCESS {
-            break;
-        }
-        let child = HSTRING::from_wide(&name[..usize::try_from(len).unwrap_or(0)]);
-        if let Some(path) =
+    subkeys(&children)
+        .iter()
+        .filter_map(|child| {
             read_string(children.0, PCWSTR(child.as_ptr()), w!("MatchedExeFullPath"))
-            && !path.is_empty()
-        {
-            games.push(PathBuf::from(path));
+        })
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+fn installed_programs() -> InstalledPrograms {
+    const UNINSTALL: [(HKEY, PCWSTR); 3] = [
+        (
+            HKEY_LOCAL_MACHINE,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            w!("Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        ),
+        (
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        ),
+    ];
+    let mut programs = InstalledPrograms::default();
+    for (root, path) in UNINSTALL {
+        let Some(list) = open(root, path) else {
+            continue;
+        };
+        for entry in subkeys(&list) {
+            let entry = PCWSTR(entry.as_ptr());
+            if let (Some(dir), Some(name)) = (
+                read_string(list.0, entry, w!("InstallLocation")),
+                read_string(list.0, entry, w!("DisplayName")),
+            ) {
+                programs.add(Path::new(dir.trim().trim_matches('"')), &name);
+            }
         }
     }
-    games
+    programs
 }
 
 #[cfg(test)]

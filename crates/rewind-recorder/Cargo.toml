@@ -12,6 +12,10 @@ rewind-core.workspace = true
 rewind-media.workspace = true
 rewind-platform-windows.workspace = true
 tracing.workspace = true
+velopack.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

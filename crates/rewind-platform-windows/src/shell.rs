@@ -3,31 +3,44 @@ use std::path::Path;
 
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{HSTRING, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 const SHELL_ERROR_LIMIT: isize = 32;
+const NOTEPAD: &str = "notepad.exe";
 
 /// Opens a folder in Explorer, creating it first so a fresh install opens an empty folder.
 pub fn open_folder(path: &Path) -> io::Result<()> {
     std::fs::create_dir_all(path)?;
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            &HSTRING::from(path),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        )
-    };
-    if result.0 as isize <= SHELL_ERROR_LIMIT {
-        return Err(io::Error::other(format!(
-            "cannot open {} (shell error {})",
-            path.display(),
-            result.0 as isize
-        )));
+    shell_open(&HSTRING::from(path), None).map_err(|code| cannot_open(path, code))
+}
+
+/// Opens a file in the app Windows has for it, or in Notepad when there is none.
+pub fn open_file(path: &Path) -> io::Result<()> {
+    let file = HSTRING::from(path);
+    shell_open(&file, None)
+        .or_else(|_| shell_open(&HSTRING::from(NOTEPAD), Some(&quoted(path))))
+        .map_err(|code| cannot_open(path, code))
+}
+
+fn shell_open(target: &HSTRING, arguments: Option<&HSTRING>) -> Result<(), isize> {
+    let arguments = arguments.map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr()));
+    let result = unsafe { ShellExecuteW(None, w!("open"), target, arguments, None, SW_SHOWNORMAL) };
+    let code = result.0 as isize;
+    if code <= SHELL_ERROR_LIMIT {
+        return Err(code);
     }
     Ok(())
+}
+
+fn quoted(path: &Path) -> HSTRING {
+    HSTRING::from(format!("\"{}\"", path.display()))
+}
+
+fn cannot_open(path: &Path, code: isize) -> io::Error {
+    io::Error::other(format!(
+        "cannot open {} (shell error {code})",
+        path.display()
+    ))
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ pub struct LocalTime {
     pub second: u8,
 }
 
+pub const CLIP_EXTENSION: &str = "mp4";
 const FALLBACK: &str = "Clip";
 const NO_GAME: &str = "Desktop";
 const MAX_PREFIX_CHARS: usize = 80;

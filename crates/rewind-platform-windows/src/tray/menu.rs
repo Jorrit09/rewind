@@ -1,5 +1,5 @@
 use rewind_core::status::RecorderStatus;
-use rewind_core::tray::{OPEN_FOLDER, QUIT, TrayCommand, pause_label};
+use rewind_core::tray::{OPEN_FOLDER, OPEN_SETTINGS, QUIT, TrayCommand, pause_label};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -14,6 +14,8 @@ const STATUS: usize = 1;
 const PAUSE: usize = 2;
 const OPEN: usize = 3;
 const EXIT: usize = 4;
+const SETTINGS: usize = 5;
+const VERSION: usize = 6;
 const FORCE_DARK: i32 = 2;
 
 struct Menu(HMENU);
@@ -24,14 +26,21 @@ impl Drop for Menu {
     }
 }
 
-pub(super) fn show(window: HWND, at: POINT, status: RecorderStatus) -> Option<TrayCommand> {
+pub(super) fn show(
+    window: HWND,
+    at: POINT,
+    status: RecorderStatus,
+    version: &str,
+) -> Option<TrayCommand> {
     let menu = Menu(unsafe { CreatePopupMenu() }.ok()?);
     let items = [
         (MF_STRING | MF_GRAYED, STATUS, status.summary()),
         (MF_SEPARATOR, 0, ""),
         (MF_STRING, PAUSE, pause_label(status)),
         (MF_STRING, OPEN, OPEN_FOLDER),
+        (MF_STRING, SETTINGS, OPEN_SETTINGS),
         (MF_SEPARATOR, 0, ""),
+        (MF_STRING | MF_GRAYED, VERSION, version),
         (MF_STRING, EXIT, QUIT),
     ];
     for (flags, id, text) in items {
@@ -57,6 +66,7 @@ pub(super) fn show(window: HWND, at: POINT, status: RecorderStatus) -> Option<Tr
     match usize::try_from(chosen.0).ok()? {
         PAUSE => Some(TrayCommand::TogglePause),
         OPEN => Some(TrayCommand::OpenFolder),
+        SETTINGS => Some(TrayCommand::OpenSettings),
         EXIT => Some(TrayCommand::Quit),
         _ => None,
     }

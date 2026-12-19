@@ -1,0 +1,47 @@
+# Rewind settings
+#
+# Rewind reads this file again as soon as you save it. Lines that start with #
+# are notes; remove the # in front of a setting to use it.
+
+# The key that saves a clip. Examples: "PgUp", "Alt+F10", "Ctrl+Shift+S", "F9".
+# hotkey = "Alt+F10"
+
+# How many seconds a clip keeps, from 10 to 600.
+# buffer-seconds = 45
+
+# Frames per second: "monitor" follows the refresh rate of your monitor,
+# or use a number from 10 to 500.
+# fps = "monitor"
+
+# Where clips are saved. Each game gets its own folder in here.
+# output-dir = 'D:\Clips'
+
+# "automatic" records the monitor the game is on. To always record one
+# monitor, use its name as it appears in the Rewind log.
+# monitor = "automatic"
+
+# Record your microphone as a separate track next to the game sound.
+# microphone = true
+
+# A microphone other than the Windows default. The ids of all microphones
+# are in the Rewind log.
+# microphone-device = "{0.0.1.00000000}.{...}"
+
+# Start Rewind when you sign in to Windows.
+# autostart = true
+
+# Start Rewind with admin rights, so the hotkey also works in games that run
+# as administrator. Windows asks for those rights once when you turn this on.
+# run-as-admin = false
+
+# Look for new versions on GitHub every few hours. A new version downloads in
+# the background, never while a game is in focus, and installs the next time
+# Rewind starts.
+# check-for-updates = true
+
+# Programs that are never treated as a game.
+# ignored-apps = ["chrome.exe", "Discord.exe"]
+
+# Games that Rewind does not recognise by itself, with the program and its name.
+# [games]
+# "MyGame.exe" = "My Game"

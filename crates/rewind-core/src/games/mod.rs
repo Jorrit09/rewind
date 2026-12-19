@@ -1,6 +1,8 @@
 mod focus;
 mod launchers;
+mod name;
 mod paths;
+mod programs;
 mod vdf;
 
 use std::collections::BTreeMap;
@@ -11,6 +13,7 @@ use crate::platform::MonitorId;
 pub use focus::FocusHistory;
 pub use launchers::{InstalledGame, Launchers};
 pub use paths::PathKey;
+pub use programs::InstalledPrograms;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Game {
@@ -23,6 +26,7 @@ pub struct Game {
 pub struct FocusedGame {
     pub game: Game,
     pub monitor: Option<MonitorId>,
+    pub runs_as_admin: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +81,7 @@ pub fn identify(
     exe: &Path,
     signals: Signals,
     launchers: &Launchers,
+    programs: &InstalledPrograms,
     rules: &GameRules,
     describe: impl FnOnce() -> Option<String>,
 ) -> Option<Game> {
@@ -103,10 +108,16 @@ pub fn identify(
     } else {
         return None;
     };
-    let name = describe()
+    let name = programs
+        .name_for(exe)
+        .map(str::to_owned)
+        .or_else(describe)
         .map(|d| d.trim().to_owned())
         .filter(|d| !d.is_empty())
-        .or_else(|| exe.file_stem().map(|s| s.to_string_lossy().into_owned()))?;
+        .or_else(|| {
+            exe.file_stem()
+                .map(|s| name::from_file_stem(&s.to_string_lossy()))
+        })?;
     Some(game(&name, source))
 }
 
@@ -153,6 +164,7 @@ mod tests {
             Path::new(ROCKET),
             FULL,
             &steam(),
+            &InstalledPrograms::default(),
             &GameRules::default(),
             || Some("Ignored".to_owned()),
         );
@@ -169,6 +181,7 @@ mod tests {
             Path::new(ROCKET),
             Signals::default(),
             &steam(),
+            &InstalledPrograms::default(),
             &manual,
             || None,
         );
@@ -179,7 +192,14 @@ mod tests {
             &["C:\\any\\RocketLeague.exe"],
         );
         assert_eq!(
-            identify(Path::new(ROCKET), FULL, &steam(), &ignore, || None),
+            identify(
+                Path::new(ROCKET),
+                FULL,
+                &steam(),
+                &InstalledPrograms::default(),
+                &ignore,
+                || None
+            ),
             None
         );
     }
@@ -190,13 +210,25 @@ mod tests {
         let none = GameRules::default();
         let empty = Launchers::default();
         assert_eq!(
-            name(identify(exe, LISTED, &empty, &none, || Some(
-                " Hell Let Loose ".to_owned()
-            ))),
+            name(identify(
+                exe,
+                LISTED,
+                &empty,
+                &InstalledPrograms::default(),
+                &none,
+                || Some(" Hell Let Loose ".to_owned())
+            )),
             Some(("Hell Let Loose".to_owned(), GameSource::WindowsGameList))
         );
         assert_eq!(
-            name(identify(exe, FULL, &empty, &none, || Some("  ".to_owned()))),
+            name(identify(
+                exe,
+                FULL,
+                &empty,
+                &InstalledPrograms::default(),
+                &none,
+                || Some("  ".to_owned())
+            )),
             Some(("HLL".to_owned(), GameSource::Fullscreen))
         );
     }
@@ -208,6 +240,7 @@ mod tests {
             Path::new("C:\\Windows\\explorer.exe"),
             Signals::default(),
             &steam(),
+            &InstalledPrograms::default(),
             &GameRules::default(),
             || {
                 described = true;
@@ -217,9 +250,14 @@ mod tests {
         assert_eq!(game, None);
         assert!(!described);
         assert_eq!(
-            identify(Path::new(""), FULL, &steam(), &GameRules::default(), || {
-                None
-            }),
+            identify(
+                Path::new(""),
+                FULL,
+                &steam(),
+                &InstalledPrograms::default(),
+                &GameRules::default(),
+                || { None }
+            ),
             None
         );
     }
@@ -231,6 +269,7 @@ mod tests {
             Path::new("Game.exe"),
             Signals::default(),
             &steam(),
+            &InstalledPrograms::default(),
             &manual,
             || None,
         );
