@@ -17,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::capture::monitor_id;
+use crate::elevation::process_runs_as_admin;
 use crate::win::MessageThread;
 use catalog::Catalog;
 
@@ -144,15 +145,16 @@ impl Shared {
         if window.is_invalid() {
             return None;
         }
-        let game = self.game_of(window)?;
+        let (game, pid) = self.game_of(window)?;
         let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
         Some(FocusedGame {
             game,
             monitor: monitor_id(monitor),
+            runs_as_admin: process_runs_as_admin(pid).unwrap_or(false),
         })
     }
 
-    fn game_of(&self, window: HWND) -> Option<Game> {
+    fn game_of(&self, window: HWND) -> Option<(Game, u32)> {
         let pid = process::window_process(window)?;
         if pid == std::process::id() {
             return None;
@@ -183,9 +185,9 @@ impl Shared {
             .as_ref()
             .is_some_and(|g| g.source == GameSource::Fullscreen);
         if only_fullscreen && catalog.reload_if_stale() {
-            return identify_now(&catalog);
+            return identify_now(&catalog).map(|game| (game, pid));
         }
-        game
+        game.map(|game| (game, pid))
     }
 }
 

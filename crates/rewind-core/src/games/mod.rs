@@ -23,6 +23,7 @@ pub struct Game {
 pub struct FocusedGame {
     pub game: Game,
     pub monitor: Option<MonitorId>,
+    pub runs_as_admin: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -16,6 +16,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use rewind_core::audio::GAME_TRACK;
+use rewind_core::autostart::StartMode;
 use rewind_core::banner::{BannerKind, BannerMessage};
 use rewind_core::config::Config;
 use rewind_core::games::Game;
@@ -30,7 +31,7 @@ use rewind_media::{EncoderSettings, Saver};
 use rewind_platform_windows::{
     Banner, FileWatch, SystemEvents, Tray, TrayHandler, WasapiAudio, WinGameDetector, WinHotkeys,
     encoder_gpu, enter_background_mode, now, on_console_stop, open_file, open_folder,
-    single_instance, stop_finished,
+    running_as_admin, single_instance, stop_finished,
 };
 
 use pipeline::{Ended, Input, Settings};
@@ -92,6 +93,10 @@ fn main() -> ExitCode {
     }
 }
 
+fn start_mode(config: &Config) -> StartMode {
+    StartMode::from_settings(config.autostart, config.run_as_admin)
+}
+
 fn run_until_quit(first_run: bool) -> Result<(), String> {
     let path = paths::config_file();
     if let Err(error) = config::create_if_missing(&path) {
@@ -104,6 +109,7 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
     {
         tracing::warn!("{error}");
     }
+    install::sync_autostart(start_mode(&config), first_run);
     let mut notice = error.map(|error| {
         tracing::warn!("{error}, using the default settings");
         BannerMessage::settings_error(&error.summary())
@@ -131,6 +137,9 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
                 paused: was_paused,
             } => {
                 tracing::info!("settings changed, starting again");
+                if start_mode(&next) != start_mode(&config) {
+                    install::sync_autostart(start_mode(&next), true);
+                }
                 config = *next;
                 paused = was_paused;
                 notice = Some(BannerMessage::settings_applied());
@@ -164,6 +173,8 @@ fn run(
         audio_tracks: if config.microphone { 2 } else { 1 },
         output_dir: config.output_dir.clone(),
         start_paused,
+        warn_admin_games: config.hotkey.is_some() && !running_as_admin(),
+        run_as_admin: config.run_as_admin,
     };
     *CONSOLE_STOP.lock().unwrap_or_else(PoisonError::into_inner) = Some(inputs.clone());
     if QUIT_REQUESTED.load(Ordering::SeqCst) {

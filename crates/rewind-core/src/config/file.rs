@@ -289,6 +289,8 @@ mod tests {
             microphone_device: Some("{0.0.1.00000000}.{abc}".to_owned()),
             ignored_apps: vec!["chrome.exe".to_owned()],
             games: [("HLL.exe".to_owned(), "Hell Let Loose".to_owned())].into(),
+            autostart: false,
+            run_as_admin: true,
         };
         save(&path, &config).unwrap();
         assert_eq!(load(&path).unwrap(), config);
