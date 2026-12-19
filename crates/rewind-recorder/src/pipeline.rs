@@ -303,6 +303,7 @@ impl Pipeline<'_> {
             game = game.as_deref().unwrap_or_default(),
             "saving clip"
         );
+        self.notify(BannerMessage::saved(game.as_deref(), length));
         let banner = self.banner.clone();
         saver.save(
             SaveRequest {
@@ -311,19 +312,13 @@ impl Pipeline<'_> {
                 dir: self.settings.output_dir.join(folder),
                 stem,
             },
-            Box::new(move |result| {
-                let message = match result {
-                    Ok(path) => {
-                        tracing::info!(path = %path.display(), "clip saved");
-                        BannerMessage::saved(game.as_deref(), length)
+            Box::new(move |result| match result {
+                Ok(path) => tracing::info!(path = %path.display(), "clip saved"),
+                Err(error) => {
+                    tracing::error!("{error}");
+                    if let Some(banner) = banner {
+                        banner.show(BannerMessage::failed(error.failure()));
                     }
-                    Err(error) => {
-                        tracing::error!("{error}");
-                        BannerMessage::failed(error.failure())
-                    }
-                };
-                if let Some(banner) = banner {
-                    banner.show(message);
                 }
             }),
         );
