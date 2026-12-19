@@ -5,10 +5,7 @@ param(
 )
 $root = Split-Path $PSScriptRoot -Parent
 
-if (-not $Version) {
-    $manifest = Get-Content (Join-Path $root 'Cargo.toml') -Raw
-    $Version = [regex]::Match($manifest, '(?m)^version = "([^"]+)"').Groups[1].Value
-}
+if (-not $Version) { $Version = & (Join-Path $PSScriptRoot 'version.ps1') }
 
 cargo build --release --locked -p rewind-recorder --manifest-path (Join-Path $root 'Cargo.toml')
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
