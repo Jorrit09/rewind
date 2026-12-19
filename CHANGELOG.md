@@ -2,6 +2,17 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.3.0
+
+Rewind now comes with an installer and keeps itself up to date.
+
+- Installs per user from `Rewind.App-win-Setup.exe` on the GitHub release page, without admin rights, and adds Rewind to the Start menu. Uninstalling removes everything except your clips.
+- Starts when you sign in to Windows. The new `run-as-admin` setting starts Rewind with admin rights instead, so the hotkey also works in games that run as administrator; Windows asks for those rights once. Rewind shows a banner when the game in focus runs as administrator.
+- Looks for a new version on GitHub every few hours. It downloads in the background, never while a game is in focus, and installs the next time Rewind starts. The `check-for-updates` setting turns this off.
+- Keeps recording without a hotkey and shows a banner that asks you to set one. The first time, the settings file opens so you can set one.
+- Adds Settings to the tray menu, which opens `config.toml`. Rewind applies changes as soon as you save the file, and keeps running with the default settings when the file has an error, with a banner that names the line.
+- Shows the version in the tray menu, or the version that installs on the next start.
+
 ## 0.2.0
 
 A recorder you can use every day, still without a settings window.
