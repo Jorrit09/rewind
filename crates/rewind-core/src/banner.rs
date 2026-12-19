@@ -8,11 +8,20 @@ const NOTHING_YET: &str = "Nothing recorded yet";
 const STARTING: &str = "Rewind is still starting the recording.";
 const PAUSED: &str = "Recording is paused";
 const RESUME_FIRST: &str = "Resume it from the tray icon to save clips.";
+const NO_HOTKEY: &str = "No hotkey set";
+const CHOOSE_HOTKEY: &str = "Choose one in Settings from the tray icon.";
+const HOTKEY_TAKEN: &str = "is in use by another app";
+const CHOOSE_ANOTHER: &str = "Choose another one in Settings from the tray icon.";
+const SETTINGS_ERROR: &str = "Settings have an error";
+const SETTINGS_APPLIED: &str = "Settings applied";
+const RESTARTED: &str = "Recording started again with the new settings.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerKind {
     Saved,
     Failed,
+    /// Something the user has to fix, shown longer than the other banners.
+    Setup,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +65,34 @@ impl BannerMessage {
 
     pub fn paused() -> Self {
         Self::failure(PAUSED, RESUME_FIRST)
+    }
+
+    pub fn no_hotkey() -> Self {
+        Self::setup(NO_HOTKEY, CHOOSE_HOTKEY)
+    }
+
+    pub fn hotkey_taken(hotkey: &str) -> Self {
+        Self::setup(&format!("{hotkey} {HOTKEY_TAKEN}"), CHOOSE_ANOTHER)
+    }
+
+    pub fn settings_error(summary: &str) -> Self {
+        Self::setup(SETTINGS_ERROR, summary)
+    }
+
+    pub fn settings_applied() -> Self {
+        Self {
+            kind: BannerKind::Saved,
+            title: SETTINGS_APPLIED.to_owned(),
+            detail: RESTARTED.to_owned(),
+        }
+    }
+
+    fn setup(title: &str, detail: &str) -> Self {
+        Self {
+            kind: BannerKind::Setup,
+            title: title.to_owned(),
+            detail: detail.to_owned(),
+        }
     }
 
     fn failure(title: &str, detail: &str) -> Self {

@@ -54,6 +54,7 @@ const TEXT_PRIMARY: Color = Color(0xF2F2F3, 1.0);
 const TEXT_SECONDARY: Color = Color(0xA1A1AA, 1.0);
 const SUCCESS: Color = Color(0x6FD3A0, 1.0);
 const ERROR: Color = Color(0xF2777A, 1.0);
+const ATTENTION: Color = Color(0xF2C46F, 1.0);
 const BADGE_OPACITY: f32 = 0.18;
 
 /// Distance from the screen edge to the card, in DIPs. The shadow may reach into it.
@@ -194,6 +195,7 @@ impl Painter {
         let accent = match message.kind {
             BannerKind::Saved => SUCCESS,
             BannerKind::Failed => ERROR,
+            BannerKind::Setup => ATTENTION,
         };
         let center = Vector2 {
             X: origin.X + PAD_LEFT + BADGE / 2.0,
@@ -380,7 +382,7 @@ impl Painter {
                     self.target
                         .DrawLine(corner, at(17.0, 9.0), &brush, stroke, &self.rounded);
                 }
-                BannerKind::Failed => {
+                BannerKind::Failed | BannerKind::Setup => {
                     self.target.DrawLine(
                         at(12.0, 6.5),
                         at(12.0, 13.5),

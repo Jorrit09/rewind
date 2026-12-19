@@ -5,7 +5,7 @@ use std::io;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use rewind_core::banner::BannerMessage;
+use rewind_core::banner::{BannerKind, BannerMessage};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY,
@@ -30,6 +30,7 @@ use paint::{EDGE, Painter, SHADOW_MARGIN};
 
 const FADE_IN: Duration = Duration::from_millis(120);
 const HOLD: Duration = Duration::from_millis(2200);
+const HOLD_SETUP: Duration = Duration::from_millis(6000);
 const FADE_OUT: Duration = Duration::from_millis(350);
 const FRAME: u32 = 15;
 const TIMER: usize = 1;
@@ -57,6 +58,7 @@ struct State {
 
 struct Shown {
     since: Instant,
+    hold: Duration,
     position: POINT,
     size: SIZE,
 }
@@ -210,6 +212,7 @@ impl State {
         };
         let shown = Shown {
             since,
+            hold: hold(message.kind),
             position,
             size,
         };
@@ -282,17 +285,24 @@ impl State {
 
 impl Shown {
     fn alpha(&self, now: Instant) -> Option<u8> {
-        fade(now.saturating_duration_since(self.since))
+        fade(now.saturating_duration_since(self.since), self.hold)
     }
 }
 
-fn fade(elapsed: Duration) -> Option<u8> {
+fn hold(kind: BannerKind) -> Duration {
+    match kind {
+        BannerKind::Setup => HOLD_SETUP,
+        BannerKind::Saved | BannerKind::Failed => HOLD,
+    }
+}
+
+fn fade(elapsed: Duration, hold: Duration) -> Option<u8> {
     let level = if elapsed < FADE_IN {
         elapsed.as_secs_f32() / FADE_IN.as_secs_f32()
-    } else if elapsed < FADE_IN + HOLD {
+    } else if elapsed < FADE_IN + hold {
         1.0
-    } else if elapsed < FADE_IN + HOLD + FADE_OUT {
-        1.0 - (elapsed - FADE_IN - HOLD).as_secs_f32() / FADE_OUT.as_secs_f32()
+    } else if elapsed < FADE_IN + hold + FADE_OUT {
+        1.0 - (elapsed - FADE_IN - hold).as_secs_f32() / FADE_OUT.as_secs_f32()
     } else {
         return None;
     };
@@ -325,12 +335,20 @@ mod tests {
 
     #[test]
     fn fades_in_holds_and_fades_out() {
-        assert_eq!(fade(Duration::ZERO), Some(0));
-        assert_eq!(fade(FADE_IN), Some(255));
-        assert_eq!(fade(FADE_IN + HOLD / 2), Some(255));
-        let halfway = fade(FADE_IN + HOLD + FADE_OUT / 2).unwrap();
-        assert!((100..160).contains(&halfway));
-        assert_eq!(fade(FADE_IN + HOLD + FADE_OUT), None);
+        for hold in [HOLD, HOLD_SETUP] {
+            assert_eq!(fade(Duration::ZERO, hold), Some(0));
+            assert_eq!(fade(FADE_IN, hold), Some(255));
+            assert_eq!(fade(FADE_IN + hold / 2, hold), Some(255));
+            let halfway = fade(FADE_IN + hold + FADE_OUT / 2, hold).unwrap();
+            assert!((100..160).contains(&halfway));
+            assert_eq!(fade(FADE_IN + hold + FADE_OUT, hold), None);
+        }
+    }
+
+    #[test]
+    fn things_to_fix_stay_up_longer() {
+        assert!(hold(BannerKind::Setup) > hold(BannerKind::Failed));
+        assert_eq!(hold(BannerKind::Saved), hold(BannerKind::Failed));
     }
 
     #[test]
@@ -340,6 +358,10 @@ mod tests {
             BannerMessage::saved(Some("Rocket League"), Duration::from_secs(45)),
             BannerMessage::saved(Some(&"A very long game name ".repeat(10)), Duration::ZERO),
             BannerMessage::failed(SaveFailure::DiskFull),
+            BannerMessage::no_hotkey(),
+            BannerMessage::hotkey_taken("Ctrl+Shift+F12"),
+            BannerMessage::settings_error(&"line 3: invalid value ".repeat(8)),
+            BannerMessage::settings_applied(),
         ] {
             for scale in [1.0, 1.5] {
                 let size = painter.paint(&message, scale).unwrap();

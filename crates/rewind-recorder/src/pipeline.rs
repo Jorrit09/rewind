@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use rewind_core::audio::AudioFormat;
 use rewind_core::banner::BannerMessage;
 use rewind_core::buffer::{AudioPacket, ReplayBuffer, VideoPacket};
+use rewind_core::config::Config;
 use rewind_core::games::{FocusHistory, FocusedGame};
 use rewind_core::naming::clip_place;
 use rewind_core::platform::{GpuSurface, GpuVendor, MonitorId};
@@ -30,7 +31,14 @@ pub enum Input {
     TogglePause,
     Resumed,
     Focus(Option<FocusedGame>, Timestamp),
+    Notice(BannerMessage),
+    Reload(Box<Config>),
     Stop(Option<String>),
+}
+
+pub enum Ended {
+    Stopped(Option<String>),
+    Reload { config: Box<Config>, paused: bool },
 }
 
 pub struct Settings {
@@ -39,6 +47,7 @@ pub struct Settings {
     pub window: Duration,
     pub audio_tracks: usize,
     pub output_dir: PathBuf,
+    pub start_paused: bool,
 }
 
 pub fn run(
@@ -49,7 +58,7 @@ pub fn run(
     banner: Option<BannerPoster>,
     tray: Option<TrayPoster>,
     microphone: &mut Microphone,
-) -> Option<String> {
+) -> Ended {
     let mut pipeline = Pipeline {
         settings,
         banner,
@@ -66,13 +75,17 @@ pub fn run(
     };
     let mut game_monitor = None;
     let mut next_check = Instant::now() + CHECK_SCREEN_EVERY;
+    if settings.start_paused {
+        microphone.stop();
+        pipeline.pause(screen);
+    }
     pipeline.report_status(screen);
     loop {
         let wait = next_check.saturating_duration_since(Instant::now());
         let input = match inputs.recv_timeout(wait) {
             Ok(input) => Some(input),
             Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => return None,
+            Err(RecvTimeoutError::Disconnected) => return Ended::Stopped(None),
         };
         if Instant::now() >= next_check {
             next_check = Instant::now() + CHECK_SCREEN_EVERY;
@@ -121,7 +134,14 @@ pub fn run(
                     pipeline.follow(screen, game_monitor.as_ref());
                 }
             }
-            Input::Stop(reason) => return reason,
+            Input::Notice(message) => pipeline.notify(message),
+            Input::Reload(config) => {
+                return Ended::Reload {
+                    config,
+                    paused: pipeline.paused,
+                };
+            }
+            Input::Stop(reason) => return Ended::Stopped(reason),
         }
         pipeline.report_status(screen);
         pipeline.stats.report_if_due(pipeline.buffer.memory_bytes());
