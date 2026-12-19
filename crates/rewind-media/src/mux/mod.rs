@@ -48,8 +48,7 @@ pub fn write_mp4(
     clip: &Clip<Arc<VideoFormat>>,
     audio_format: AudioFormat,
 ) -> Result<(), MuxError> {
-    let (Some(start), Some(end)) = (clip.start(), clip.video.iter().map(VideoPacket::end).max())
-    else {
+    let (Some(start), Some(end)) = (clip.start(), clip.end()) else {
         return Err(MuxError::Empty);
     };
     let path = CString::new(path.to_str().ok_or(MuxError::Path)?).map_err(|_| MuxError::Path)?;

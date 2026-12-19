@@ -2,6 +2,7 @@ mod audio;
 mod encoder;
 mod mux;
 mod save;
+mod shrink;
 
 pub use audio::fill_gaps;
 
@@ -10,3 +11,4 @@ pub use encoder::{
 };
 pub use mux::{MuxError, write_mp4};
 pub use save::{SAVER_THREAD, SaveDone, SaveError, SaveRequest, Saver, save_now};
+pub use shrink::{ShrinkError, ShrinkSettings, shrink, verify};

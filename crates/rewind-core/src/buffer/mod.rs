@@ -25,16 +25,30 @@ pub struct Clip<C> {
     pub config: C,
     pub video: Vec<VideoPacket>,
     pub audio: Vec<Vec<AudioPacket>>,
+    pub window: Duration,
 }
 
 impl<C> Clip<C> {
-    pub fn start(&self) -> Option<Timestamp> {
+    /// The keyframe that decoding starts from; it can lie before [`Clip::start`].
+    pub fn first_frame(&self) -> Option<Timestamp> {
         self.video.first().map(|p| p.pts)
     }
 
+    /// Where playback starts: exactly `window` before the end, or the first frame if that is later.
+    pub fn start(&self) -> Option<Timestamp> {
+        let first = self.first_frame()?;
+        Some(
+            self.end()
+                .map_or(first, |end| first.max(end.saturating_sub(self.window))),
+        )
+    }
+
+    pub fn end(&self) -> Option<Timestamp> {
+        self.video.iter().map(Packet::end).max()
+    }
+
     pub fn duration(&self) -> Duration {
-        let end = self.video.iter().map(Packet::end).max();
-        match (self.start(), end) {
+        match (self.start(), self.end()) {
             (Some(start), Some(end)) => end.duration_since(start),
             _ => Duration::ZERO,
         }
@@ -141,6 +155,7 @@ impl<C: Clone> ReplayBuffer<C> {
                         .collect()
                 })
                 .collect(),
+            window: self.window,
         })
     }
 
