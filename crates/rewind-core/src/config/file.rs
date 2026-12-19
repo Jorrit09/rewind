@@ -4,6 +4,32 @@ use std::path::{Path, PathBuf};
 
 use super::{Config, ConfigError};
 
+const TEMPLATE: &str = include_str!("template.toml");
+
+/// Loads the config, falling back to the defaults when the file cannot be used.
+pub fn load_or_default(path: &Path) -> (Config, Option<ConfigError>) {
+    match load(path) {
+        Ok(config) => (config, None),
+        Err(error) => (Config::default(), Some(error)),
+    }
+}
+
+/// Writes a config with every setting explained, so there is a file to open and edit.
+pub fn create_if_missing(path: &Path) -> Result<(), ConfigError> {
+    let io_err = |source| ConfigError::Io {
+        path: path.to_owned(),
+        source,
+    };
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(io_err)?;
+    }
+    match File::create_new(path) {
+        Ok(mut file) => file.write_all(TEMPLATE.as_bytes()).map_err(io_err),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(io_err(e)),
+    }
+}
+
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
     let parse_err = |message: String| ConfigError::Parse {
         path: path.to_owned(),
@@ -91,6 +117,53 @@ mod tests {
             Err(ConfigError::Parse { message, .. }) => message,
             other => panic!("expected a parse error for {text:?}, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_template_only_explains_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(load(&write(&dir, TEMPLATE)).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn every_example_in_the_template_is_valid() {
+        let dir = tempfile::tempdir().unwrap();
+        let examples: String = TEMPLATE
+            .lines()
+            .filter_map(|line| line.strip_prefix("# "))
+            .filter(|line| line.contains(" = ") || line.starts_with('[') && !line.contains(' '))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let config = load(&write(&dir, &examples)).unwrap();
+        assert_eq!(config.hotkey, "Alt+F10".parse().ok());
+        assert_eq!(config.output_dir, PathBuf::from("D:\\Clips"));
+        assert_eq!(config.games.len(), 1);
+        assert_eq!(config.ignored_apps.len(), 2);
+    }
+
+    #[test]
+    fn create_if_missing_writes_the_template_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Rewind").join("config.toml");
+        create_if_missing(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), TEMPLATE);
+        fs::write(&path, "hotkey = \"F9\"").unwrap();
+        create_if_missing(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "hotkey = \"F9\"");
+    }
+
+    #[test]
+    fn a_broken_file_falls_back_to_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let (config, error) = load_or_default(&write(&dir, "hotkey = \"Nope+Q\"\nfps = 5"));
+        assert_eq!(config, Config::default());
+        let summary = error.unwrap().summary();
+        assert!(summary.starts_with("line 1:"), "{summary}");
+        assert!(!summary.contains("config.toml"), "{summary}");
+
+        let (config, error) = load_or_default(&write(&dir, "fps = 5"));
+        assert_eq!(config, Config::default());
+        assert!(error.unwrap().summary().starts_with("`fps`"));
     }
 
     #[test]

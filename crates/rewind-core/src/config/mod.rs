@@ -11,7 +11,7 @@ use crate::hotkey::Hotkey;
 use crate::monitor::MonitorChoice;
 use crate::paths;
 
-pub use file::{load, save};
+pub use file::{create_if_missing, load, load_or_default, save};
 
 pub const BUFFER_SECONDS: RangeInclusive<u32> = 10..=600;
 pub const FIXED_FPS: RangeInclusive<u32> = 10..=500;
@@ -173,6 +173,17 @@ pub enum ConfigError {
     Parse { path: PathBuf, message: String },
     #[error("`{field}` {reason}")]
     Invalid { field: &'static str, reason: String },
+}
+
+impl ConfigError {
+    /// The error without the file path, short enough for a banner.
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Io { source, .. } => source.to_string(),
+            Self::Parse { message, .. } => message.clone(),
+            Self::Invalid { .. } => self.to_string(),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -502,6 +502,7 @@ name = "rewind-platform-windows"
 version = "0.2.0"
 dependencies = [
  "rewind-core",
+ "tempfile",
  "thiserror",
  "tracing",
  "windows",

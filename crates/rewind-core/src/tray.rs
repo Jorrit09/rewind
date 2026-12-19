@@ -4,12 +4,14 @@ const APP: &str = "Rewind";
 const PAUSE: &str = "Pause recording";
 const RESUME: &str = "Resume recording";
 pub const OPEN_FOLDER: &str = "Open clips folder";
+pub const OPEN_SETTINGS: &str = "Settings";
 pub const QUIT: &str = "Quit Rewind";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
     TogglePause,
     OpenFolder,
+    OpenSettings,
     Quit,
 }
 

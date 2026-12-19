@@ -6,13 +6,19 @@ mod screen;
 mod sound;
 mod stats;
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use rewind_core::audio::GAME_TRACK;
+use rewind_core::banner::{BannerKind, BannerMessage};
+use rewind_core::config::Config;
 use rewind_core::games::Game;
+use rewind_core::hotkey::Hotkey;
 use rewind_core::platform::{
     AudioDevice, AudioSource, AudioSourceKind, GameDetector, Hotkeys, SystemEvent,
 };
@@ -20,17 +26,21 @@ use rewind_core::tray::TrayCommand;
 use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
 use rewind_platform_windows::{
-    Banner, SystemEvents, Tray, TrayHandler, WasapiAudio, WinGameDetector, WinHotkeys, encoder_gpu,
-    enter_background_mode, now, on_console_stop, open_folder, single_instance, stop_finished,
+    Banner, FileWatch, SystemEvents, Tray, TrayHandler, WasapiAudio, WinGameDetector, WinHotkeys,
+    encoder_gpu, enter_background_mode, now, on_console_stop, open_file, open_folder,
+    single_instance, stop_finished,
 };
 
-use pipeline::{Input, Settings};
+use pipeline::{Ended, Input, Settings};
 use screen::Screen;
 use sound::Microphone;
 
 const INSTANCE: &str = "Rewind.Recorder";
 const WAIT_AFTER_CRASH: Duration = Duration::from_secs(30);
 const ENDING_REASON: &str = "Saving a clip";
+
+static CONSOLE_STOP: Mutex<Option<Sender<Input>>> = Mutex::new(None);
+static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 fn main() -> ExitCode {
     let _log_guard = log::init(&paths::logs_dir(), "recorder").ok();
@@ -61,7 +71,7 @@ fn main() -> ExitCode {
         }
     };
     crash::install(restarts);
-    let result = run();
+    let result = run_until_quit();
     stop_finished();
     match result {
         Ok(()) => {
@@ -75,13 +85,56 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
-    let config = config::load(&paths::config_file()).map_err(|e| e.to_string())?;
-    let hotkey = config
-        .hotkey
-        .ok_or("no hotkey set in the config, clips cannot be saved")?;
+fn run_until_quit() -> Result<(), String> {
+    let path = paths::config_file();
+    if let Err(error) = config::create_if_missing(&path) {
+        tracing::warn!("{error}");
+    }
+    let (mut config, error) = config::load_or_default(&path);
+    let mut notice = error.map(|error| {
+        tracing::warn!("{error}, using the default settings");
+        BannerMessage::settings_error(&error.summary())
+    });
+    if let Err(error) = on_console_stop(|| {
+        QUIT_REQUESTED.store(true, Ordering::SeqCst);
+        if let Some(inputs) = CONSOLE_STOP
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            let _ = inputs.send(Input::Stop(None));
+        }
+    }) {
+        tracing::warn!("cannot catch Ctrl+C: {error}");
+    }
+    let mut paused = false;
+    loop {
+        match run(&path, &config, notice.take(), paused)? {
+            Ended::Stopped(None) => return Ok(()),
+            Ended::Stopped(Some(error)) => return Err(error),
+            Ended::Reload { .. } if QUIT_REQUESTED.load(Ordering::SeqCst) => return Ok(()),
+            Ended::Reload {
+                config: next,
+                paused: was_paused,
+            } => {
+                tracing::info!("settings changed, starting again");
+                config = *next;
+                paused = was_paused;
+                notice = Some(BannerMessage::settings_applied());
+            }
+        }
+    }
+}
+
+fn run(
+    path: &Path,
+    config: &Config,
+    mut notice: Option<BannerMessage>,
+    start_paused: bool,
+) -> Result<Ended, String> {
     let gpu = encoder_gpu().ok_or("no NVIDIA or AMD GPU found")?;
-    tracing::info!(gpu = %gpu.name, %hotkey, output_dir = %config.output_dir.display(), "config loaded");
+    let hotkey = config.hotkey.map(|h| h.to_string());
+    tracing::info!(gpu = %gpu.name, hotkey = hotkey.as_deref().unwrap_or("none"), output_dir = %config.output_dir.display(), "config loaded");
 
     let (inputs, queue) = mpsc::channel();
     let mut screen = Screen::new(config.monitor.clone(), config.fps, inputs.clone());
@@ -97,12 +150,11 @@ fn run() -> Result<(), String> {
         window: Duration::from_secs(u64::from(config.buffer_seconds)),
         audio_tracks: if config.microphone { 2 } else { 1 },
         output_dir: config.output_dir.clone(),
+        start_paused,
     };
-    let stop = inputs.clone();
-    if let Err(error) = on_console_stop(move || {
-        let _ = stop.send(Input::Stop(None));
-    }) {
-        tracing::warn!("cannot catch Ctrl+C: {error}");
+    *CONSOLE_STOP.lock().unwrap_or_else(PoisonError::into_inner) = Some(inputs.clone());
+    if QUIT_REQUESTED.load(Ordering::SeqCst) {
+        let _ = inputs.send(Input::Stop(None));
     }
 
     let system_inputs = inputs.clone();
@@ -118,18 +170,16 @@ fn run() -> Result<(), String> {
     )
     .inspect_err(|error| tracing::warn!("cannot follow sleep and sign-out: {error}"))
     .ok();
-    let _finish_on_error = FinishOnDrop;
+    let mut finish_on_error = FinishOnDrop(true);
 
     let mut hotkeys = WinHotkeys::start().map_err(|e| format!("cannot start hotkeys: {e}"))?;
-    let save = inputs.clone();
-    hotkeys
-        .register(
-            hotkey,
-            Box::new(move || {
-                let _ = save.send(Input::Save);
-            }),
-        )
-        .map_err(|e| e.to_string())?;
+    let hotkey = register_hotkey(&mut hotkeys, config.hotkey, &inputs)
+        .map_err(|problem| {
+            if notice.as_ref().is_none_or(|n| n.kind != BannerKind::Setup) {
+                notice = Some(problem);
+            }
+        })
+        .ok();
 
     let mut audio = WasapiAudio::default();
     if let Err(error) = audio.start(
@@ -139,7 +189,7 @@ fn run() -> Result<(), String> {
     ) {
         tracing::warn!("recording without sound: {error}");
     }
-    let mut microphone = Microphone::new(&config, inputs.clone());
+    let mut microphone = Microphone::new(config, inputs.clone());
     microphone.start();
 
     let mut games = WinGameDetector::new(config.game_rules());
@@ -151,15 +201,23 @@ fn run() -> Result<(), String> {
         tracing::warn!("{error}");
     }
 
-    let mut tray = Tray::start(tray_handler(inputs.clone(), config.output_dir.clone()))
-        .inspect_err(|error| tracing::warn!("running without a tray icon: {error}"))
-        .ok();
+    let mut tray = Tray::start(tray_handler(
+        inputs.clone(),
+        config.output_dir.clone(),
+        path.to_owned(),
+    ))
+    .inspect_err(|error| tracing::warn!("running without a tray icon: {error}"))
+    .ok();
 
+    let mut watch = watch_settings(path, config.clone(), inputs.clone());
     drop(inputs);
 
     let mut banner = Banner::start()
         .inspect_err(|error| tracing::warn!("saving without a banner: {error}"))
         .ok();
+    if let (Some(banner), Some(notice)) = (&banner, notice) {
+        banner.poster().show(notice);
+    }
     let saver = Saver::start(enter_background_mode)
         .map_err(|e| format!("cannot start the clip saver: {e}"))?;
     tracing::info!("recording");
@@ -173,7 +231,12 @@ fn run() -> Result<(), String> {
         &mut microphone,
     );
 
-    hotkeys.unregister(hotkey);
+    if let Some(watch) = watch.as_mut() {
+        watch.stop();
+    }
+    if let Some(hotkey) = hotkey {
+        hotkeys.unregister(hotkey);
+    }
     if let Some(tray) = tray.as_mut() {
         tray.stop();
     }
@@ -185,18 +248,83 @@ fn run() -> Result<(), String> {
     if let Some(banner) = banner.as_mut() {
         banner.stop();
     }
-    stop_finished();
+    *CONSOLE_STOP.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    if matches!(stopped, Ended::Reload { .. }) {
+        finish_on_error.0 = false;
+    } else {
+        stop_finished();
+    }
     if let Some(system) = system.as_mut() {
         system.stop();
     }
-    stopped.map_or(Ok(()), Err)
+    Ok(stopped)
 }
 
-struct FinishOnDrop;
+fn register_hotkey(
+    hotkeys: &mut WinHotkeys,
+    hotkey: Option<Hotkey>,
+    inputs: &Sender<Input>,
+) -> Result<Hotkey, BannerMessage> {
+    let Some(hotkey) = hotkey else {
+        tracing::warn!("no hotkey set in the config, clips cannot be saved");
+        return Err(BannerMessage::no_hotkey());
+    };
+    let save = inputs.clone();
+    match hotkeys.register(
+        hotkey,
+        Box::new(move || {
+            let _ = save.send(Input::Save);
+        }),
+    ) {
+        Ok(()) => Ok(hotkey),
+        Err(error) => {
+            tracing::warn!("{error}");
+            Err(BannerMessage::hotkey_taken(&hotkey.to_string()))
+        }
+    }
+}
+
+/// Restarts recording when the settings file changes, or shows what is wrong with it.
+fn watch_settings(path: &Path, current: Config, inputs: Sender<Input>) -> Option<FileWatch> {
+    let file = path.to_owned();
+    let mut seen = fs::read(&file).ok();
+    if let Ok(next) = config::load(&file)
+        && next != current
+    {
+        let _ = inputs.send(Input::Reload(Box::new(next)));
+    }
+    FileWatch::start(
+        path,
+        Box::new(move || {
+            let text = fs::read(&file).ok();
+            if text == seen {
+                return;
+            }
+            seen = text;
+            let input = match config::load(&file) {
+                Ok(next) if next == current => return,
+                Ok(next) => Input::Reload(Box::new(next)),
+                Err(error) => {
+                    tracing::warn!("{error}");
+                    Input::Notice(BannerMessage::settings_error(&error.summary()))
+                }
+            };
+            let _ = inputs.send(input);
+        }),
+    )
+    .inspect_err(|error| tracing::warn!("settings changes need a restart: {error}"))
+    .ok()
+}
+
+/// Tells a waiting sign-out or console close that Rewind is done, unless it is only
+/// starting again with new settings.
+struct FinishOnDrop(bool);
 
 impl Drop for FinishOnDrop {
     fn drop(&mut self) {
-        stop_finished();
+        if self.0 {
+            stop_finished();
+        }
     }
 }
 
@@ -212,13 +340,21 @@ fn log_focus(game: Option<&Game>) {
     }
 }
 
-fn tray_handler(inputs: Sender<Input>, clips: PathBuf) -> TrayHandler {
+fn tray_handler(inputs: Sender<Input>, clips: PathBuf, settings: PathBuf) -> TrayHandler {
     Box::new(move |command| match command {
         TrayCommand::TogglePause => {
             let _ = inputs.send(Input::TogglePause);
         }
         TrayCommand::OpenFolder => {
             if let Err(error) = open_folder(&clips) {
+                tracing::warn!("{error}");
+            }
+        }
+        TrayCommand::OpenSettings => {
+            let opened = config::create_if_missing(&settings)
+                .map_err(|e| e.to_string())
+                .and_then(|()| open_file(&settings).map_err(|e| e.to_string()));
+            if let Err(error) = opened {
                 tracing::warn!("{error}");
             }
         }
