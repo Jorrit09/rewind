@@ -13,6 +13,10 @@ impl PathKey {
         self.0.rsplit('\\').next().unwrap_or(&self.0)
     }
 
+    pub(super) fn components(&self) -> impl Iterator<Item = &str> {
+        self.0.split('\\').filter(|part| !part.is_empty())
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
