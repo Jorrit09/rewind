@@ -1,0 +1,53 @@
+# Rewind
+
+Rewind keeps the last moments of your game in memory and saves them as a clip when you press a hotkey. It records on your graphics card, so games keep their frame rate. It is free, open source and works offline.
+
+## Requirements
+
+- Windows 11
+- An NVIDIA (RTX 20 series or newer) or AMD (RX 5000 series or newer) graphics card
+
+## Install
+
+1. Download `Rewind.App-win-Setup.exe` from the [latest release](https://github.com/Jorrit09/rewind/releases/latest).
+2. Run it. Rewind installs for your account only, without admin rights, and starts right away.
+
+Rewind is not signed yet, so Windows may show "Windows protected your PC". Click **More info** and then **Run anyway**. This message goes away once the releases are signed.
+
+Rewind starts when you sign in and updates itself: a new version downloads in the background and installs the next time Rewind starts. To remove Rewind, use **Settings > Apps > Installed apps**. Your clips stay where they are.
+
+## Set a hotkey
+
+Rewind has no hotkey until you choose one. On the first start the settings file opens: remove the `#` in front of `hotkey` and pick a key, for example:
+
+```toml
+hotkey = "Alt+F10"
+```
+
+Save the file and Rewind uses the new key right away. You can open the settings again from the tray icon: right-click it and choose **Settings**.
+
+Press the hotkey to save a clip. Clips go to `Videos\Rewind`, in a folder per game.
+
+## Settings
+
+All settings live in `%LocalAppData%\Rewind\config.toml`, with a short explanation next to each one. The most useful:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `hotkey` | none | The key that saves a clip |
+| `buffer-seconds` | `45` | How many seconds a clip keeps |
+| `output-dir` | `Videos\Rewind` | Where clips are saved |
+| `microphone` | `true` | Record your microphone as a separate track |
+| `autostart` | `true` | Start Rewind when you sign in |
+| `run-as-admin` | `false` | Start with admin rights, so the hotkey also works in games that run as administrator |
+| `check-for-updates` | `true` | Look for new versions on GitHub |
+
+If a game is not recognised, add it under `[games]` in the same file.
+
+## Privacy
+
+Rewind sends no telemetry. Clips and logs stay on your computer. The only connection it makes is to GitHub, to look for new versions, and you can turn that off with `check-for-updates = false`.
+
+## License
+
+[GPL-3.0](LICENSE)
