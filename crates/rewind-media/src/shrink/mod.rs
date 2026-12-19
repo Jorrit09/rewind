@@ -11,7 +11,7 @@ use rsmpeg::avformat::AVFormatContextInput;
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
-pub use verify::verify;
+pub use verify::{is_shrunk, verify};
 
 use audio::AudioTranscoder;
 use output::Output;

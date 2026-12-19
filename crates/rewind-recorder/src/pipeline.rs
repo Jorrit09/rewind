@@ -1,3 +1,4 @@
+use crate::shrinker::Shrinker;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,6 +52,7 @@ pub struct Settings {
     pub start_paused: bool,
     pub warn_admin_games: bool,
     pub run_as_admin: bool,
+    pub shrinker: Option<Shrinker>,
 }
 
 pub fn run(
@@ -305,6 +307,7 @@ impl Pipeline<'_> {
         );
         self.notify(BannerMessage::saved(game.as_deref(), length));
         let banner = self.banner.clone();
+        let shrinker = self.settings.shrinker.clone();
         saver.save(
             SaveRequest {
                 clip,
@@ -313,7 +316,12 @@ impl Pipeline<'_> {
                 stem,
             },
             Box::new(move |result| match result {
-                Ok(path) => tracing::info!(path = %path.display(), "clip saved"),
+                Ok(path) => {
+                    tracing::info!(path = %path.display(), "clip saved");
+                    if let Some(shrinker) = &shrinker {
+                        shrinker.add(&path);
+                    }
+                }
                 Err(error) => {
                     tracing::error!("{error}");
                     if let Some(banner) = banner {
