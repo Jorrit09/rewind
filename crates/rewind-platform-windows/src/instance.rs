@@ -5,7 +5,9 @@ use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
-use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    CreateMutexW, OpenMutexW, ReleaseMutex, SYNCHRONIZATION_SYNCHRONIZE, WaitForSingleObject,
+};
 use windows::core::{HSTRING, w};
 
 use crate::win::OwnedHandle;
@@ -19,14 +21,23 @@ impl Drop for InstanceLock {
 }
 
 pub fn single_instance(name: &str, wait: Duration) -> windows::core::Result<Option<InstanceLock>> {
-    let name = HSTRING::from(format!("Local\\{name}"));
-    let mutex = OwnedHandle(create_shared_mutex(&name)?);
+    let mutex = OwnedHandle(create_shared_mutex(&mutex_name(name))?);
     let millis = u32::try_from(wait.as_millis()).unwrap_or(u32::MAX);
     match unsafe { WaitForSingleObject(mutex.0, millis) } {
         WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Some(InstanceLock(mutex))),
         WAIT_TIMEOUT => Ok(None),
         _ => Err(windows::core::Error::from_thread()),
     }
+}
+
+pub fn instance_running(name: &str) -> bool {
+    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &mutex_name(name)) }
+        .map(OwnedHandle)
+        .is_ok()
+}
+
+fn mutex_name(name: &str) -> HSTRING {
+    HSTRING::from(format!("Local\\{name}"))
 }
 
 /// A Rewind that autostart runs with admin rights creates the mutex. Without this
@@ -63,14 +74,18 @@ mod tests {
         let name = format!("RewindTest-{}", std::process::id());
         let first = single_instance(&name, Duration::ZERO).unwrap();
         assert!(first.is_some());
+        assert!(instance_running(&name));
         let second = std::thread::spawn({
             let name = name.clone();
             move || single_instance(&name, Duration::ZERO).unwrap().is_some()
         });
         assert!(!second.join().unwrap());
         drop(first);
-        let third =
-            std::thread::spawn(move || single_instance(&name, Duration::ZERO).unwrap().is_some());
+        let third = std::thread::spawn({
+            let name = name.clone();
+            move || single_instance(&name, Duration::ZERO).unwrap().is_some()
+        });
         assert!(third.join().unwrap());
+        assert!(!instance_running(&name));
     }
 }

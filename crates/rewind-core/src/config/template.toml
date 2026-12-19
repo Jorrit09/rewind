@@ -34,6 +34,11 @@
 # as administrator. Windows asks for those rights once when you turn this on.
 # run-as-admin = false
 
+# Look for new versions on GitHub every few hours. A new version downloads in
+# the background, never while a game is in focus, and installs the next time
+# Rewind starts.
+# check-for-updates = true
+
 # Programs that are never treated as a game.
 # ignored-apps = ["chrome.exe", "Discord.exe"]
 

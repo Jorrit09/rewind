@@ -291,6 +291,7 @@ mod tests {
             games: [("HLL.exe".to_owned(), "Hell Let Loose".to_owned())].into(),
             autostart: false,
             run_as_admin: true,
+            check_for_updates: false,
         };
         save(&path, &config).unwrap();
         assert_eq!(load(&path).unwrap(), config);
