@@ -12,6 +12,8 @@ Rewind now comes with an installer and keeps itself up to date.
 - Keeps recording without a hotkey and shows a banner that asks you to set one. The first time, the settings file opens so you can set one.
 - Adds Settings to the tray menu, which opens `config.toml`. Rewind applies changes as soon as you save the file, and keeps running with the default settings when the file has an error, with a banner that names the line.
 - Shows the version in the tray menu, or the version that installs on the next start.
+- Shows the "Clip saved" banner as soon as you press the hotkey. The clip is written in the background, and a second banner follows if that fails.
+- Names games from launchers it does not read, like HoYoPlay, after the name Windows lists for them. A game known only by its file name gets a readable name, so `GenshinImpact` becomes "Genshin Impact".
 
 ## 0.2.0
 
