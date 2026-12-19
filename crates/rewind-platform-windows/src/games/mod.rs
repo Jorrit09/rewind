@@ -176,9 +176,14 @@ impl Shared {
                 in_windows_game_list: catalog.windows_knows(&exe),
                 fullscreen,
             };
-            identify(&exe, signals, &catalog.launchers, &self.rules, || {
-                process::description(&exe)
-            })
+            identify(
+                &exe,
+                signals,
+                &catalog.launchers,
+                &catalog.programs,
+                &self.rules,
+                || process::description(&exe),
+            )
         };
         let game = identify_now(&catalog);
         let only_fullscreen = game
