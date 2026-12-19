@@ -1,6 +1,7 @@
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
-    HKEY, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegGetValueW, RegOpenKeyExW,
+    HKEY, KEY_READ, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyValueW,
+    RegGetValueW, RegOpenKeyExW, RegSetKeyValueW,
 };
 use windows::core::PCWSTR;
 
@@ -69,6 +70,35 @@ pub(crate) fn read_dword(key: HKEY, subkey: PCWSTR, value: PCWSTR) -> Option<u32
         )
     };
     (status == ERROR_SUCCESS).then_some(data)
+}
+
+pub(crate) fn write_string(
+    key: HKEY,
+    subkey: PCWSTR,
+    value: PCWSTR,
+    data: &str,
+) -> windows::core::Result<()> {
+    let wide: Vec<u16> = data.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = u32::try_from(wide.len() * 2).map_err(|_| windows::core::Error::empty())?;
+    unsafe {
+        RegSetKeyValueW(
+            key,
+            subkey,
+            value,
+            REG_SZ.0,
+            Some(wide.as_ptr().cast()),
+            bytes,
+        )
+    }
+    .ok()
+}
+
+/// Deletes a value; a value that is already gone is fine.
+pub(crate) fn delete_value(key: HKEY, subkey: PCWSTR, value: PCWSTR) -> windows::core::Result<()> {
+    match unsafe { RegDeleteKeyValueW(key, subkey, value) } {
+        ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
+        status => status.ok(),
+    }
 }
 
 #[cfg(test)]

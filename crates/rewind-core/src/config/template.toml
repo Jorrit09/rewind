@@ -27,6 +27,13 @@
 # are in the Rewind log.
 # microphone-device = "{0.0.1.00000000}.{...}"
 
+# Start Rewind when you sign in to Windows.
+# autostart = true
+
+# Start Rewind with admin rights, so the hotkey also works in games that run
+# as administrator. Windows asks for those rights once when you turn this on.
+# run-as-admin = false
+
 # Programs that are never treated as a game.
 # ignored-apps = ["chrome.exe", "Discord.exe"]
 

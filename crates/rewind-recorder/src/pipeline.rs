@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -48,6 +49,8 @@ pub struct Settings {
     pub audio_tracks: usize,
     pub output_dir: PathBuf,
     pub start_paused: bool,
+    pub warn_admin_games: bool,
+    pub run_as_admin: bool,
 }
 
 pub fn run(
@@ -72,6 +75,7 @@ pub fn run(
         packets: Vec::new(),
         stats: Stats::new(),
         focus: FocusHistory::new(settings.window),
+        warned_admin_games: HashSet::new(),
     };
     let mut game_monitor = None;
     let mut next_check = Instant::now() + CHECK_SCREEN_EVERY;
@@ -127,6 +131,9 @@ pub fn run(
                 }
             }
             Input::Focus(focused, at) => {
+                if let Some(focused) = &focused {
+                    pipeline.warn_if_admin(focused);
+                }
                 let (game, monitor) = focused.map_or((None, None), |f| (Some(f.game), f.monitor));
                 pipeline.focus.focus(game, at);
                 game_monitor = monitor;
@@ -161,9 +168,23 @@ struct Pipeline<'a> {
     packets: Vec<VideoPacket>,
     stats: Stats,
     focus: FocusHistory,
+    warned_admin_games: HashSet<PathBuf>,
 }
 
 impl Pipeline<'_> {
+    fn warn_if_admin(&mut self, focused: &FocusedGame) {
+        if self.settings.warn_admin_games
+            && focused.runs_as_admin
+            && self.warned_admin_games.insert(focused.game.exe.clone())
+        {
+            tracing::info!(game = %focused.game.name, "the game runs as administrator");
+            self.notify(BannerMessage::game_runs_as_admin(
+                &focused.game.name,
+                self.settings.run_as_admin,
+            ));
+        }
+    }
+
     fn follow(&mut self, screen: &mut Screen, game: Option<&MonitorId>) {
         match screen.follow(game) {
             Ok(Some(fps)) => {

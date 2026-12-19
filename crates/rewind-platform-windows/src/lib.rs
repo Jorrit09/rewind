@@ -1,10 +1,12 @@
 #![cfg(windows)]
 
 mod audio;
+mod autostart;
 mod banner;
 mod capture;
 mod cleanup;
 mod clock;
+mod elevation;
 mod event;
 mod fatal;
 mod games;
@@ -22,10 +24,12 @@ mod watch;
 mod win;
 
 pub use audio::{AudioError, WasapiAudio};
+pub use autostart::{AutostartError, StartupListAutostart, TaskSchedulerAutostart};
 pub use banner::{Banner, BannerPoster};
 pub use capture::{CaptureError, GpuFrame, WgcCapture};
 pub use cleanup::remove_later;
 pub use clock::{local_time, now};
+pub use elevation::running_as_admin;
 pub use fatal::on_fatal_exception;
 pub use games::{GameDetectorError, WinGameDetector};
 pub use gpu::encoder_gpu;

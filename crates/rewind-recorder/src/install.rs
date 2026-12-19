@@ -1,9 +1,15 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use rewind_core::autostart::{self, AutostartChange, StartMode};
+use rewind_core::platform::Autostart;
 use rewind_core::{config, paths};
-use rewind_platform_windows::{ask_running_to_quit, remove_later, single_instance};
+use rewind_platform_windows::{
+    StartupListAutostart, TaskSchedulerAutostart, ask_running_to_quit, remove_later,
+    single_instance,
+};
 use velopack::VelopackApp;
+use velopack::locator::{LocationContext, auto_locate_app_manifest};
 
 use crate::INSTANCE;
 
@@ -25,6 +31,7 @@ pub fn run_hooks() -> bool {
         Some(UNINSTALL_HOOK) => {
             stop_running_recorder();
             remove_everything_but_clips();
+            remove_autostart();
         }
         Some(UPDATE_HOOK) => stop_running_recorder(),
         _ => {}
@@ -37,6 +44,65 @@ pub fn run_hooks() -> bool {
         })
         .run();
     first_run
+}
+
+/// The installed recorder. Updates replace what is inside its folder but keep the path,
+/// and a pending update is applied when it starts. `None` when this build is not
+/// installed.
+fn installed_program() -> Option<PathBuf> {
+    let program = auto_locate_app_manifest(LocationContext::FromCurrentExe)
+        .ok()?
+        .get_main_exe_path();
+    program.is_file().then_some(program)
+}
+
+/// Sets up how Rewind starts at sign-in, on its own thread because the admin prompt
+/// waits for the user.
+pub fn sync_autostart(mode: StartMode, may_ask: bool) {
+    let spawned = std::thread::Builder::new()
+        .name("autostart".to_owned())
+        .spawn(move || {
+            let program = installed_program();
+            let (admin, normal) = autostart::apply(
+                &StartupListAutostart::new(),
+                &TaskSchedulerAutostart,
+                mode,
+                program.as_deref(),
+                may_ask,
+            );
+            match admin {
+                Ok(AutostartChange::Registered) => {
+                    tracing::info!("Rewind starts with admin rights")
+                }
+                Ok(AutostartChange::Unregistered) => {
+                    tracing::info!("Rewind no longer starts with admin rights");
+                }
+                Ok(AutostartChange::Postponed) => tracing::info!(
+                    "run-as-admin is on but not set up; turn it off and on to set it up"
+                ),
+                Ok(AutostartChange::Unchanged) => {}
+                Err(error) => tracing::warn!("cannot set up starting with admin rights: {error}"),
+            }
+            match normal {
+                Ok(AutostartChange::Registered) => tracing::info!("Rewind starts when you sign in"),
+                Ok(AutostartChange::Unregistered) => {
+                    tracing::info!("Rewind no longer starts from the startup list");
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!("cannot change the startup list: {error}"),
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!("cannot start the autostart thread: {error}");
+    }
+}
+
+fn remove_autostart() {
+    let _ = StartupListAutostart::new().unregister();
+    let admin = TaskSchedulerAutostart;
+    if let Ok(Some(_)) = admin.registered() {
+        let _ = admin.unregister();
+    }
 }
 
 fn stop_running_recorder() {

@@ -15,6 +15,9 @@ const CHOOSE_ANOTHER: &str = "Choose another one in Settings from the tray icon.
 const SETTINGS_ERROR: &str = "Settings have an error";
 const SETTINGS_APPLIED: &str = "Settings applied";
 const RESTARTED: &str = "Recording started again with the new settings.";
+const RUNS_AS_ADMIN: &str = "runs as administrator";
+const TURN_ON_ADMIN: &str = "Turn on run-as-admin in Settings so the hotkey works in it.";
+const SIGN_IN_AGAIN: &str = "Rewind gets admin rights the next time you sign in to Windows.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerKind {
@@ -73,6 +76,15 @@ impl BannerMessage {
 
     pub fn hotkey_taken(hotkey: &str) -> Self {
         Self::setup(&format!("{hotkey} {HOTKEY_TAKEN}"), CHOOSE_ANOTHER)
+    }
+
+    pub fn game_runs_as_admin(game: &str, run_as_admin_on: bool) -> Self {
+        let detail = if run_as_admin_on {
+            SIGN_IN_AGAIN
+        } else {
+            TURN_ON_ADMIN
+        };
+        Self::setup(&format!("{game} {RUNS_AS_ADMIN}"), detail)
     }
 
     pub fn settings_error(summary: &str) -> Self {

@@ -32,6 +32,8 @@ pub struct Config {
     pub ignored_apps: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub games: BTreeMap<String, String>,
+    pub autostart: bool,
+    pub run_as_admin: bool,
 }
 
 impl Default for Config {
@@ -46,6 +48,8 @@ impl Default for Config {
             microphone_device: None,
             ignored_apps: Vec::new(),
             games: BTreeMap::new(),
+            autostart: true,
+            run_as_admin: false,
         }
     }
 }
