@@ -9,12 +9,12 @@ use std::thread::JoinHandle;
 use rewind_core::audio::AudioFormat;
 use rewind_core::banner::SaveFailure;
 use rewind_core::buffer::Clip;
+use rewind_core::naming::CLIP_EXTENSION;
 use rsmpeg::ffi;
 
 use crate::encoder::VideoFormat;
 use crate::mux::{MuxError, write_mp4};
 
-const EXTENSION: &str = "mp4";
 const MAX_SUFFIX: u32 = 1_000;
 
 pub struct SaveRequest {
@@ -137,8 +137,8 @@ fn reserve(dir: &Path, stem: &str) -> io::Result<(PathBuf, PathBuf)> {
             1 => stem.to_owned(),
             n => format!("{stem} ({n})"),
         };
-        let target = dir.join(format!("{name}.{EXTENSION}"));
-        let partial = dir.join(format!("{name}.{EXTENSION}.part"));
+        let target = dir.join(format!("{name}.{CLIP_EXTENSION}"));
+        let partial = dir.join(format!("{name}.{CLIP_EXTENSION}.part"));
         if target.exists() {
             continue;
         }

@@ -19,11 +19,11 @@ use windows::Win32::UI::Shell::{
     NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, MSGFLT_ALLOW,
-    PostMessageW, RegisterClassW, RegisterWindowMessageW, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-    WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW,
+    MSGFLT_ALLOW, PostMessageW, RegisterClassW, RegisterWindowMessageW, WM_APP, WM_CLOSE,
+    WM_CONTEXTMENU, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 use crate::win::MessageThread;
 use icons::{Icon, Taskbar};
@@ -31,6 +31,7 @@ use icons::{Icon, Taskbar};
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_STATUS: u32 = WM_APP + 2;
 const ICON_ID: u32 = 1;
+const CLASS: PCWSTR = w!("RewindTray");
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -134,9 +135,18 @@ impl TrayPoster {
     }
 }
 
+/// Asks a running Rewind to quit as its tray menu does, also when it runs as admin.
+/// Returns false when no Rewind is running.
+pub fn ask_running_to_quit() -> bool {
+    let Ok(window) = (unsafe { FindWindowW(CLASS, PCWSTR::null()) }) else {
+        return false;
+    };
+    unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok()
+}
+
 fn create_window() -> windows::core::Result<HWND> {
     let instance = unsafe { GetModuleHandleW(None) }?;
-    let class = w!("RewindTray");
+    let class = CLASS;
     let description = WNDCLASSW {
         lpfnWndProc: Some(window_proc),
         hInstance: instance.into(),
@@ -166,6 +176,7 @@ fn create_window() -> windows::core::Result<HWND> {
     }?;
     for message in [
         WM_TRAY,
+        WM_CLOSE,
         WM_SETTINGCHANGE,
         TASKBAR_CREATED.load(Ordering::Relaxed),
     ] {

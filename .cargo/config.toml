@@ -4,4 +4,5 @@ FFMPEG_LIBS_DIR = { value = "ffmpeg/lib", relative = true }
 FFMPEG_LINK_MODE = "dynamic"
 
 [target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
 runner = "scripts/with-ffmpeg.cmd"
