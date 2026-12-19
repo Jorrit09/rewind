@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod crash;
+mod install;
 mod pipeline;
 mod screen;
 mod sound;
@@ -25,6 +26,7 @@ use rewind_core::platform::{
 use rewind_core::tray::TrayCommand;
 use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
+
 use rewind_platform_windows::{
     Banner, FileWatch, SystemEvents, Tray, TrayHandler, WasapiAudio, WinGameDetector, WinHotkeys,
     encoder_gpu, enter_background_mode, now, on_console_stop, open_file, open_folder,
@@ -35,7 +37,7 @@ use pipeline::{Ended, Input, Settings};
 use screen::Screen;
 use sound::Microphone;
 
-const INSTANCE: &str = "Rewind.Recorder";
+pub(crate) const INSTANCE: &str = "Rewind.Recorder";
 const WAIT_AFTER_CRASH: Duration = Duration::from_secs(30);
 const ENDING_REASON: &str = "Saving a clip";
 
@@ -43,7 +45,12 @@ static CONSOLE_STOP: Mutex<Option<Sender<Input>>> = Mutex::new(None);
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 fn main() -> ExitCode {
-    let _log_guard = log::init(&paths::logs_dir(), "recorder").ok();
+    let _log_guard = if install::is_uninstalling() {
+        None
+    } else {
+        log::init(&paths::logs_dir(), "recorder").ok()
+    };
+    let first_run = install::run_hooks();
     let restarts = rewind_core::crash::restarts_from_args(std::env::args());
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -71,7 +78,7 @@ fn main() -> ExitCode {
         }
     };
     crash::install(restarts);
-    let result = run_until_quit();
+    let result = run_until_quit(first_run);
     stop_finished();
     match result {
         Ok(()) => {
@@ -85,12 +92,18 @@ fn main() -> ExitCode {
     }
 }
 
-fn run_until_quit() -> Result<(), String> {
+fn run_until_quit(first_run: bool) -> Result<(), String> {
     let path = paths::config_file();
     if let Err(error) = config::create_if_missing(&path) {
         tracing::warn!("{error}");
     }
     let (mut config, error) = config::load_or_default(&path);
+    if first_run
+        && config.hotkey.is_none()
+        && let Err(error) = open_file(&path)
+    {
+        tracing::warn!("{error}");
+    }
     let mut notice = error.map(|error| {
         tracing::warn!("{error}, using the default settings");
         BannerMessage::settings_error(&error.summary())

@@ -24,9 +24,10 @@ thiserror = "2"
 toml = "1"
 tracing = "0.1"
 tracing-appender = "0.2"
+velopack = "1.2.161"
 windows-core = "0.62"
 windows-numerics = "0.3"
-tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "tracing-log"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
