@@ -2,6 +2,10 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.3.1
+
+A maintenance release without changes for users. It is the first version that Rewind 0.3.0 updates to on its own.
+
 ## 0.3.0
 
 Rewind now comes with an installer and keeps itself up to date.
