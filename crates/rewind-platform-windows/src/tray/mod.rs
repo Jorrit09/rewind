@@ -37,6 +37,7 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 pub type TrayHandler = Box<dyn FnMut(TrayCommand) + Send>;
+pub type VersionLabel = Box<dyn Fn() -> String + Send>;
 
 /// The notification area icon: shows whether Rewind records and offers pause, the clips folder and quit.
 pub struct Tray {
@@ -57,6 +58,7 @@ struct State {
     icon: Option<Icon>,
     statuses: Receiver<RecorderStatus>,
     handler: TrayHandler,
+    version: VersionLabel,
 }
 
 thread_local! {
@@ -64,7 +66,7 @@ thread_local! {
 }
 
 impl Tray {
-    pub fn start(handler: TrayHandler) -> io::Result<Self> {
+    pub fn start(handler: TrayHandler, version: VersionLabel) -> io::Result<Self> {
         let (statuses, queue) = channel();
         let (created, window) = channel();
         let thread = MessageThread::start(
@@ -90,6 +92,7 @@ impl Tray {
                     icon: None,
                     statuses: queue,
                     handler,
+                    version,
                 };
                 state.add();
                 STATE.set(Some(state));
@@ -229,10 +232,10 @@ fn anchor(wparam: WPARAM) -> POINT {
 }
 
 fn open_menu(window: HWND, at: POINT) {
-    let Some(status) = with_state(|state| state.status) else {
+    let Some((status, version)) = with_state(|state| (state.status, (state.version)())) else {
         return;
     };
-    if let Some(command) = menu::show(window, at, status) {
+    if let Some(command) = menu::show(window, at, status, &version) {
         with_state(|state| (state.handler)(command));
     }
 }
@@ -325,7 +328,7 @@ mod tests {
 
     #[test]
     fn starts_changes_status_and_stops() {
-        let mut tray = Tray::start(Box::new(|_| {})).unwrap();
+        let mut tray = Tray::start(Box::new(|_| {}), Box::new(String::new)).unwrap();
         let poster = tray.poster();
         for status in [
             RecorderStatus::Paused,

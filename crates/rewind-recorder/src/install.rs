@@ -5,8 +5,8 @@ use rewind_core::autostart::{self, AutostartChange, StartMode};
 use rewind_core::platform::Autostart;
 use rewind_core::{config, paths};
 use rewind_platform_windows::{
-    StartupListAutostart, TaskSchedulerAutostart, ask_running_to_quit, remove_later,
-    single_instance,
+    StartupListAutostart, TaskSchedulerAutostart, ask_running_to_quit, instance_running,
+    remove_later, single_instance,
 };
 use velopack::VelopackApp;
 use velopack::locator::{LocationContext, auto_locate_app_manifest};
@@ -38,6 +38,7 @@ pub fn run_hooks() -> bool {
     }
     let mut first_run = false;
     VelopackApp::build()
+        .set_auto_apply_on_startup(!instance_running(INSTANCE))
         .on_first_run(|version| {
             tracing::info!(%version, "first start after installing");
             first_run = true;

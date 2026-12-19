@@ -6,6 +6,9 @@ const RESUME: &str = "Resume recording";
 pub const OPEN_FOLDER: &str = "Open clips folder";
 pub const OPEN_SETTINGS: &str = "Settings";
 pub const QUIT: &str = "Quit Rewind";
+const VERSION: &str = "Version";
+const UPDATE: &str = "Update";
+const INSTALLS_NEXT_START: &str = "installs on next start";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
@@ -30,9 +33,25 @@ pub fn pause_label(status: RecorderStatus) -> &'static str {
     }
 }
 
+pub fn version_label(current: &str, ready: Option<&str>) -> String {
+    match ready {
+        Some(next) => format!("{UPDATE} {next} {INSTALLS_NEXT_START}"),
+        None => format!("{VERSION} {current}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_version_line_announces_a_ready_update() {
+        assert_eq!(version_label("0.3.0", None), "Version 0.3.0");
+        assert_eq!(
+            version_label("0.3.0", Some("0.3.1")),
+            "Update 0.3.1 installs on next start"
+        );
+    }
 
     #[test]
     fn the_pause_item_offers_the_opposite_of_now() {

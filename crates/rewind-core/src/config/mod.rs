@@ -34,6 +34,7 @@ pub struct Config {
     pub games: BTreeMap<String, String>,
     pub autostart: bool,
     pub run_as_admin: bool,
+    pub check_for_updates: bool,
 }
 
 impl Default for Config {
@@ -50,6 +51,7 @@ impl Default for Config {
             games: BTreeMap::new(),
             autostart: true,
             run_as_admin: false,
+            check_for_updates: true,
         }
     }
 }

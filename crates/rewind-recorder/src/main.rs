@@ -6,6 +6,7 @@ mod pipeline;
 mod screen;
 mod sound;
 mod stats;
+mod update;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,19 +25,20 @@ use rewind_core::hotkey::Hotkey;
 use rewind_core::platform::{
     AudioDevice, AudioSource, AudioSourceKind, GameDetector, Hotkeys, SystemEvent,
 };
-use rewind_core::tray::TrayCommand;
+use rewind_core::tray::{self, TrayCommand};
 use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
 
 use rewind_platform_windows::{
-    Banner, FileWatch, SystemEvents, Tray, TrayHandler, WasapiAudio, WinGameDetector, WinHotkeys,
-    encoder_gpu, enter_background_mode, now, on_console_stop, open_file, open_folder,
+    Banner, FileWatch, SystemEvents, Tray, TrayHandler, VersionLabel, WasapiAudio, WinGameDetector,
+    WinHotkeys, encoder_gpu, enter_background_mode, now, on_console_stop, open_file, open_folder,
     running_as_admin, single_instance, stop_finished,
 };
 
 use pipeline::{Ended, Input, Settings};
 use screen::Screen;
 use sound::Microphone;
+use update::Updates;
 
 pub(crate) const INSTANCE: &str = "Rewind.Recorder";
 const WAIT_AFTER_CRASH: Duration = Duration::from_secs(30);
@@ -110,6 +112,7 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
         tracing::warn!("{error}");
     }
     install::sync_autostart(start_mode(&config), first_run);
+    let updates = Updates::start(config.check_for_updates);
     let mut notice = error.map(|error| {
         tracing::warn!("{error}, using the default settings");
         BannerMessage::settings_error(&error.summary())
@@ -128,7 +131,7 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
     }
     let mut paused = false;
     loop {
-        match run(&path, &config, notice.take(), paused)? {
+        match run(&path, &config, notice.take(), paused, &updates)? {
             Ended::Stopped(None) => return Ok(()),
             Ended::Stopped(Some(error)) => return Err(error),
             Ended::Reload { .. } if QUIT_REQUESTED.load(Ordering::SeqCst) => return Ok(()),
@@ -140,6 +143,7 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
                 if start_mode(&next) != start_mode(&config) {
                     install::sync_autostart(start_mode(&next), true);
                 }
+                updates.set_enabled(next.check_for_updates);
                 config = *next;
                 paused = was_paused;
                 notice = Some(BannerMessage::settings_applied());
@@ -153,6 +157,7 @@ fn run(
     config: &Config,
     mut notice: Option<BannerMessage>,
     start_paused: bool,
+    updates: &Updates,
 ) -> Result<Ended, String> {
     let gpu = encoder_gpu().ok_or("no NVIDIA or AMD GPU found")?;
     let hotkey = config.hotkey.map(|h| h.to_string());
@@ -218,18 +223,19 @@ fn run(
 
     let mut games = WinGameDetector::new(config.game_rules());
     let focus = inputs.clone();
+    let focus_updates = updates.clone();
     if let Err(error) = games.start(Box::new(move |focused| {
         log_focus(focused.as_ref().map(|f| &f.game));
+        focus_updates.set_game_in_focus(focused.is_some());
         let _ = focus.send(Input::Focus(focused, now()));
     })) {
         tracing::warn!("{error}");
     }
 
-    let mut tray = Tray::start(tray_handler(
-        inputs.clone(),
-        config.output_dir.clone(),
-        path.to_owned(),
-    ))
+    let mut tray = Tray::start(
+        tray_handler(inputs.clone(), config.output_dir.clone(), path.to_owned()),
+        version_label(updates.clone()),
+    )
     .inspect_err(|error| tracing::warn!("running without a tray icon: {error}"))
     .ok();
 
@@ -362,6 +368,10 @@ fn log_focus(game: Option<&Game>) {
         ),
         None => tracing::info!("no game in focus"),
     }
+}
+
+fn version_label(updates: Updates) -> VersionLabel {
+    Box::new(move || tray::version_label(env!("CARGO_PKG_VERSION"), updates.ready().as_deref()))
 }
 
 fn tray_handler(inputs: Sender<Input>, clips: PathBuf, settings: PathBuf) -> TrayHandler {

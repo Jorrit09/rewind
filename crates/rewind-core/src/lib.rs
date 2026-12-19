@@ -14,3 +14,4 @@ pub mod platform;
 pub mod status;
 pub mod time;
 pub mod tray;
+pub mod update;
