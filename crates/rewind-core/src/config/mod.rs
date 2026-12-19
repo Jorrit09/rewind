@@ -35,6 +35,7 @@ pub struct Config {
     pub autostart: bool,
     pub run_as_admin: bool,
     pub check_for_updates: bool,
+    pub shrink_clips: bool,
 }
 
 impl Default for Config {
@@ -52,6 +53,7 @@ impl Default for Config {
             autostart: true,
             run_as_admin: false,
             check_for_updates: true,
+            shrink_clips: true,
         }
     }
 }

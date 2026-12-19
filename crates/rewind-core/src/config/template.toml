@@ -39,6 +39,10 @@
 # Rewind starts.
 # check-for-updates = true
 
+# Make saved clips 5 to 8 times smaller with AV1 once the pc has been idle for
+# a minute. A clip is only replaced after its smaller version has been checked.
+# shrink-clips = true
+
 # Programs that are never treated as a game.
 # ignored-apps = ["chrome.exe", "Discord.exe"]
 
