@@ -201,6 +201,7 @@ mod tests {
                 }),
                 video: Vec::new(),
                 audio: Vec::new(),
+                window: std::time::Duration::from_secs(45),
             },
             audio_format: AudioFormat::STANDARD,
             dir: dir.to_owned(),

@@ -4,6 +4,7 @@ mod crash;
 mod install;
 mod pipeline;
 mod screen;
+mod shrink;
 mod sound;
 mod stats;
 mod update;
@@ -48,6 +49,9 @@ static CONSOLE_STOP: Mutex<Option<Sender<Input>>> = Mutex::new(None);
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 fn main() -> ExitCode {
+    if let Some(job) = rewind_core::shrink::ShrinkJob::from_args(std::env::args_os()) {
+        return shrink::run(&job);
+    }
     let _log_guard = if install::is_uninstalling() {
         None
     } else {

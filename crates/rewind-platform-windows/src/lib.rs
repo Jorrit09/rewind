@@ -38,7 +38,7 @@ pub use instance::{InstanceLock, instance_running, single_instance};
 pub use shell::{open_file, open_folder};
 pub use shutdown::{on_console_stop, stop_finished};
 pub use system_events::SystemEvents;
-pub use thread::enter_background_mode;
+pub use thread::{enter_background_mode, enter_idle_process_mode};
 pub use tray::{Tray, TrayHandler, TrayPoster, VersionLabel, ask_running_to_quit};
 pub use usage::{ProcessUsage, process_usage};
 pub use watch::{ChangeHandler, FileWatch};

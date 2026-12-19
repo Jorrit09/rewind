@@ -228,7 +228,7 @@ fn leading_frames_of_an_open_group_are_left_out() {
     push_frames(&mut buffer, GOP + 3..2 * GOP + 5);
 
     let clip = buffer.snapshot().unwrap();
-    assert_eq!(clip.start(), Some(frame_at(GOP + 2)));
+    assert_eq!(clip.first_frame(), Some(frame_at(GOP + 2)));
     assert!(clip.video.iter().all(|p| p.pts >= frame_at(GOP + 2)));
 }
 
@@ -264,7 +264,7 @@ fn audio_is_trimmed_to_the_first_video_frame() {
     }
 
     let clip = buffer.snapshot().unwrap();
-    let start = clip.start().unwrap();
+    let start = clip.first_frame().unwrap();
     let audio = &clip.audio[0];
     assert!(audio[0].pts <= start && audio[0].end() > start);
     assert!(audio.last().unwrap().end() >= clip.video.last().unwrap().pts);

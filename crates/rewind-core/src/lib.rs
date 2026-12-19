@@ -11,6 +11,7 @@ pub mod monitor;
 pub mod naming;
 pub mod paths;
 pub mod platform;
+pub mod shrink;
 pub mod status;
 pub mod time;
 pub mod tray;
