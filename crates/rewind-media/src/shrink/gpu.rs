@@ -1,4 +1,5 @@
 use std::ffi::CStr;
+use std::sync::OnceLock;
 
 use rsmpeg::avcodec::AVCodecContext;
 use rsmpeg::avutil::{AVHWDeviceContext, AVHWFramesContext};
@@ -6,6 +7,14 @@ use rsmpeg::ffi;
 
 /// NVDEC decodes into this many surfaces: the 16 reference frames H.264 can keep, plus room for the new one.
 const DECODE_SURFACES: i32 = 18;
+
+/// Whether the NVIDIA driver can open a CUDA device.
+pub(crate) fn cuda_available() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        AVHWDeviceContext::create(ffi::AV_HWDEVICE_TYPE_CUDA, None, None, 0).is_ok()
+    })
+}
 
 /// Frames that stay in graphics memory from the decoder to NVENC, with the name of a decoder that fills them.
 pub(crate) fn frames(

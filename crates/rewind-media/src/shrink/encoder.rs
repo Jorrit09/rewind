@@ -2,7 +2,7 @@ use rsmpeg::avcodec::{AVCodec, AVCodecContext};
 use rsmpeg::avutil::{AVDictionary, AVHWFramesContext};
 use rsmpeg::ffi;
 
-use super::ShrinkError;
+use super::{ShrinkError, gpu};
 
 const MAX_FPS: i32 = 240;
 const FALLBACK_FPS: f64 = 60.0;
@@ -55,15 +55,18 @@ pub(crate) struct Colors {
 }
 
 /// Opens the first encoder that works, with the pixel format it wants its frames in.
-/// Frames already in graphics memory only go to NVENC.
+/// Frames already in graphics memory only go to NVENC. NVENC is skipped without CUDA: FFmpeg
+/// can crash while cleaning up the failed attempt.
 pub(crate) fn open(
     picture: &Picture,
     gpu: Option<&AVHWFramesContext>,
 ) -> Result<(AVCodecContext, ffi::AVPixelFormat), ShrinkError> {
     let choices: &[Choice] = if gpu.is_some() {
         &[NVENC]
-    } else {
+    } else if gpu::cuda_available() {
         &[NVENC, SVT]
+    } else {
+        &[SVT]
     };
     let mut last_error = ShrinkError::MissingCodec("AV1");
     for choice in choices {
