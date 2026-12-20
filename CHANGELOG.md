@@ -2,6 +2,10 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.4.1
+
+- Uses much less memory while recording: about 260 MB less on a 3440x1440 screen, mostly because the NVIDIA encoder no longer uses B-frames. Clips can be slightly larger before they are shrunk.
+
 ## 0.4.0
 
 Rewind now makes saved clips smaller on its own, while you are not playing.

@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::core::{Interface, Result};
 
-const POOL_SIZE: usize = 8;
+const POOL_SIZE: usize = 6;
 
 #[derive(Debug, Clone)]
 pub struct GpuFrame {

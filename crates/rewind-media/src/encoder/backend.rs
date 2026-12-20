@@ -39,14 +39,14 @@ const NVIDIA: &[Backend] = &[
         name: c"av1_nvenc",
         codec: VideoCodec::Av1,
         ten_bit: true,
-        b_frames: Some(2),
+        b_frames: Some(0),
         options: NVENC_OPTIONS,
     },
     Backend {
         name: c"hevc_nvenc",
         codec: VideoCodec::Hevc,
         ten_bit: true,
-        b_frames: Some(2),
+        b_frames: Some(0),
         options: NVENC_OPTIONS,
     },
 ];
