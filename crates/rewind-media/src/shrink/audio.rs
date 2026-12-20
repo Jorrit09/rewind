@@ -6,6 +6,7 @@ use rsmpeg::ffi;
 
 use super::output::Output;
 use super::{ShrinkError, ShrinkSettings, drain};
+use crate::channel_layout;
 
 const SAMPLE_RATE: i32 = 48_000;
 const MAX_CHANNELS: usize = 8;
@@ -42,7 +43,7 @@ impl AudioTranscoder {
         let mut encoder = AVCodecContext::new(&encoder_codec);
         encoder.set_sample_fmt(ffi::AV_SAMPLE_FMT_FLT);
         encoder.set_sample_rate(SAMPLE_RATE);
-        encoder.set_ch_layout(decoder.ch_layout().clone().into_inner());
+        encoder.set_ch_layout(channel_layout::copy(&decoder.ch_layout)?);
         encoder.set_bit_rate(i64::from(settings.audio_bit_rate));
         encoder.set_time_base(ra(1, SAMPLE_RATE));
         encoder.set_flags(encoder.flags | ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32);
@@ -150,7 +151,7 @@ impl AudioTranscoder {
         let mut frame = AVFrame::new();
         frame.set_format(ffi::AV_SAMPLE_FMT_FLT);
         frame.set_nb_samples(i32::try_from(samples).map_err(RsmpegError::TryFromIntError)?);
-        frame.set_ch_layout(self.encoder.ch_layout().clone().into_inner());
+        frame.set_ch_layout(channel_layout::copy(&self.encoder.ch_layout)?);
         frame.set_sample_rate(SAMPLE_RATE);
         frame.set_pts(pts);
         frame.alloc_buffer()?;

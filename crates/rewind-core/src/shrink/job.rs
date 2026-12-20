@@ -32,15 +32,18 @@ impl ShrinkOutcome {
 pub struct ShrinkJob {
     pub input: PathBuf,
     pub output: PathBuf,
+    pub max_fps: Option<u32>,
 }
 
 impl ShrinkJob {
-    pub fn args(&self) -> [std::ffi::OsString; 3] {
-        [
+    pub fn args(&self) -> Vec<std::ffi::OsString> {
+        let mut args = vec![
             SHRINK_ARG.into(),
             self.input.clone().into_os_string(),
             self.output.clone().into_os_string(),
-        ]
+        ];
+        args.extend(self.max_fps.map(|fps| fps.to_string().into()));
+        args
     }
 
     pub fn from_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<Self> {
@@ -50,8 +53,16 @@ impl ShrinkJob {
         }
         let input = PathBuf::from(args.next()?);
         let output = PathBuf::from(args.next()?);
+        let max_fps = match args.next() {
+            Some(fps) => Some(fps.to_str()?.parse().ok().filter(|&fps| fps > 0)?),
+            None => None,
+        };
         (!input.as_os_str().is_empty() && !output.as_os_str().is_empty() && input != output)
-            .then_some(Self { input, output })
+            .then_some(Self {
+                input,
+                output,
+                max_fps,
+            })
     }
 }
 
@@ -70,10 +81,19 @@ mod tests {
         let job = ShrinkJob {
             input: PathBuf::from(r"C:\Clips\Game\Game 2026-12-19 14-31-47.mp4"),
             output: PathBuf::from(r"C:\Clips\Game\Game 2026-12-19 14-31-47.shrinking.mp4"),
+            max_fps: None,
         };
-        let mut line = vec![OsString::from("rewind-recorder.exe")];
-        line.extend(job.args());
-        assert_eq!(ShrinkJob::from_args(line), Some(job));
+        for job in [
+            job.clone(),
+            ShrinkJob {
+                max_fps: Some(60),
+                ..job
+            },
+        ] {
+            let mut line = vec![OsString::from("rewind-recorder.exe")];
+            line.extend(job.args());
+            assert_eq!(ShrinkJob::from_args(line), Some(job));
+        }
     }
 
     #[test]
@@ -96,6 +116,12 @@ mod tests {
             None
         );
         assert_eq!(ShrinkJob::from_args(args(&["--shrink", "a", "b"])), None);
+        for fps in ["0", "fast", "-5"] {
+            assert_eq!(
+                ShrinkJob::from_args(args(&["rewind.exe", "--shrink", "a", "b", fps])),
+                None
+            );
+        }
     }
 
     #[test]

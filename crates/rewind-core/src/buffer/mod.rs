@@ -43,8 +43,11 @@ impl<C> Clip<C> {
         )
     }
 
+    /// The end of the newest video or sound; the last frame stays on screen until then.
     pub fn end(&self) -> Option<Timestamp> {
-        self.video.iter().map(Packet::end).max()
+        let video = self.video.iter().map(Packet::end).max()?;
+        let sound = self.audio.iter().flatten().map(Packet::end).max();
+        Some(sound.map_or(video, |sound| video.max(sound)))
     }
 
     pub fn duration(&self) -> Duration {
