@@ -119,7 +119,7 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
     }
     install::sync_autostart(start_mode(&config), first_run);
     let updates = Updates::start(config.check_for_updates);
-    let shrinker = Shrinker::start(config.shrink_clips, &config.output_dir);
+    let shrinker = Shrinker::start(config.shrink_clips, config.shrink_fps, &config.output_dir);
     let mut notice = error.map(|error| {
         tracing::warn!("{error}, using the default settings");
         BannerMessage::settings_error(&error.summary())
@@ -151,7 +151,7 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
                     install::sync_autostart(start_mode(&next), true);
                 }
                 updates.set_enabled(next.check_for_updates);
-                shrinker.set_enabled(next.shrink_clips);
+                shrinker.configure(next.shrink_clips, next.shrink_fps);
                 config = *next;
                 paused = was_paused;
                 notice = Some(BannerMessage::settings_applied());

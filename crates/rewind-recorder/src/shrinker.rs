@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use rewind_core::config::ShrinkFps;
 use rewind_core::paths;
 use rewind_core::shrink::{
     Activity, IdleRules, ShrinkJob, ShrinkOutcome, ShrinkQueue, leftover_files, shrinking_path,
@@ -14,6 +15,7 @@ use rewind_platform_windows::{
 };
 
 const TICK: Duration = Duration::from_secs(1);
+const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 
 /// Shrinks saved clips one by one in a separate low-priority process while the pc is idle,
 /// and replaces each clip once its smaller version has been checked.
@@ -24,6 +26,7 @@ pub struct Shrinker {
 
 struct Shared {
     enabled: AtomicBool,
+    max_fps: AtomicU32,
     game_in_focus: AtomicBool,
     queue: Mutex<ShrinkQueue>,
     progress: Mutex<Progress>,
@@ -33,6 +36,7 @@ struct Shared {
 struct Progress {
     running: bool,
     done: usize,
+    retry_at: Option<Instant>,
 }
 
 struct Running {
@@ -43,10 +47,11 @@ struct Running {
 }
 
 impl Shrinker {
-    pub fn start(enabled: bool, clips_dir: &Path) -> Self {
+    pub fn start(enabled: bool, fps: ShrinkFps, clips_dir: &Path) -> Self {
         let shrinker = Self {
             shared: Arc::new(Shared {
                 enabled: AtomicBool::new(enabled),
+                max_fps: AtomicU32::new(fps.limit().unwrap_or(0)),
                 game_in_focus: AtomicBool::new(false),
                 queue: Mutex::new(ShrinkQueue::load(&paths::shrink_queue_file())),
                 progress: Mutex::new(Progress::default()),
@@ -66,8 +71,11 @@ impl Shrinker {
         shrinker
     }
 
-    pub fn set_enabled(&self, enabled: bool) {
+    pub fn configure(&self, enabled: bool, fps: ShrinkFps) {
         self.shared.enabled.store(enabled, Ordering::Relaxed);
+        self.shared
+            .max_fps
+            .store(fps.limit().unwrap_or(0), Ordering::Relaxed);
     }
 
     pub fn set_game_in_focus(&self, in_focus: bool) {
@@ -163,6 +171,13 @@ impl Shrinker {
                 }
                 continue;
             }
+            if self
+                .progress()
+                .retry_at
+                .is_some_and(|at| Instant::now() < at)
+            {
+                continue;
+            }
             running = self.start_next(&exe);
         }
     }
@@ -197,6 +212,7 @@ impl Shrinker {
             let job = ShrinkJob {
                 input: clip.clone(),
                 output: output.clone(),
+                max_fps: Some(self.shared.max_fps.load(Ordering::Relaxed)).filter(|&fps| fps > 0),
             };
             return match ChildProcess::start(exe, job.args()) {
                 Ok(process) => {
@@ -276,7 +292,8 @@ impl Shrinker {
                 self.progress().done += 1;
             }
             Ok(false) => {
-                tracing::info!(clip = %clip.display(), "shrinking failed, trying again later")
+                tracing::info!(clip = %clip.display(), "shrinking failed, trying again later");
+                self.progress().retry_at = Some(Instant::now() + RETRY_AFTER);
             }
             Err(error) => tracing::warn!("cannot update the shrink queue: {error}"),
         }

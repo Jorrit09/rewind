@@ -5,6 +5,7 @@ use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
 use super::MuxError;
+use crate::channel_layout;
 
 const BIT_RATE: i64 = 320_000;
 
@@ -44,7 +45,7 @@ pub(super) fn encode(
         let mut frame = AVFrame::new();
         frame.set_format(ffi::AV_SAMPLE_FMT_FLTP);
         frame.set_nb_samples(i32::try_from(samples).map_err(RsmpegError::TryFromIntError)?);
-        frame.set_ch_layout(context.ch_layout().clone().into_inner());
+        frame.set_ch_layout(channel_layout::copy(&context.ch_layout)?);
         frame.set_sample_rate(rate);
         frame.set_pts(i64::try_from(index * frame_size).map_err(RsmpegError::TryFromIntError)?);
         frame.alloc_buffer()?;

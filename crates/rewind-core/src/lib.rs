@@ -2,6 +2,7 @@ pub mod audio;
 pub mod autostart;
 pub mod banner;
 pub mod buffer;
+pub mod chime;
 pub mod config;
 pub mod crash;
 pub mod games;

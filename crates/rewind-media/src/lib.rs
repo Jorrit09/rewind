@@ -1,4 +1,5 @@
 mod audio;
+mod channel_layout;
 mod encoder;
 mod mux;
 mod save;

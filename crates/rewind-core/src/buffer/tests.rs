@@ -365,3 +365,16 @@ fn snapshot_shares_packet_data_and_leaves_the_buffer_intact() {
     assert!(Arc::ptr_eq(&first.video[0].data, &second.video[0].data));
     assert_eq!(first.video.len(), second.video.len());
 }
+
+#[test]
+fn a_still_screen_keeps_the_clip_as_long_as_the_sound() {
+    let mut buffer = buffer(4);
+    push_frames(&mut buffer, 0..3 * FPS);
+    let last_frame = frame_at(3 * FPS);
+    let sound_end = last_frame.saturating_add(Duration::from_secs(2));
+    push_audio_until(&mut buffer, 0, frame_at(0), sound_end);
+
+    let clip = buffer.snapshot().unwrap();
+    assert_eq!(clip.end(), Some(sound_end));
+    assert_eq!(clip.duration(), Duration::from_secs(4));
+}

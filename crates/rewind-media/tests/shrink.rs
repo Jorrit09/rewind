@@ -213,3 +213,37 @@ fn verify_rejects_a_shorter_clip() {
         Err(ShrinkError::Mismatch(_))
     ));
 }
+
+fn video_frames(path: &Path) -> usize {
+    let mut input =
+        AVFormatContextInput::open(&std::ffi::CString::new(path.to_str().unwrap()).unwrap())
+            .unwrap();
+    let mut count = 0;
+    while let Some(packet) = input.read_packet().unwrap() {
+        if packet.stream_index == 0 {
+            count += 1;
+        }
+    }
+    count
+}
+
+#[test]
+fn a_frame_limit_keeps_the_length_with_fewer_frames() {
+    let dir = TempDir::new().unwrap();
+    let original = hevc_ten_bit(dir.path(), "clip.mp4", 1);
+    let shrunk = dir.path().join("shrunk.mp4");
+
+    let settings = ShrinkSettings {
+        max_fps: Some(10),
+        ..ShrinkSettings::STANDARD
+    };
+    shrink(&original, &shrunk, settings, &AtomicBool::new(false)).unwrap();
+    verify(&original, &shrunk).unwrap();
+
+    let expected = video_frames(&original) / 3;
+    let frames = video_frames(&shrunk);
+    assert!(
+        frames.abs_diff(expected) <= 1,
+        "{frames} frames, expected {expected}"
+    );
+}

@@ -39,9 +39,13 @@
 # Rewind starts.
 # check-for-updates = true
 
-# Make saved clips 5 to 8 times smaller with AV1 once the pc has been idle for
-# a minute. A clip is only replaced after its smaller version has been checked.
+# Make saved clips smaller once the pc has been idle for a minute. A clip is
+# only replaced after its smaller version has been checked.
 # shrink-clips = true
+
+# Frames per second of shrunk clips, from 10 to 240. Fewer frames make clips
+# much smaller; "original" keeps the frame rate of the recording.
+# shrink-fps = 60
 
 # Programs that are never treated as a game.
 # ignored-apps = ["chrome.exe", "Discord.exe"]

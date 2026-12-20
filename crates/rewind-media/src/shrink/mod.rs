@@ -1,4 +1,7 @@
 mod audio;
+mod encoder;
+mod frame_limit;
+mod gpu;
 mod output;
 mod verify;
 mod video;
@@ -19,15 +22,14 @@ use video::VideoTranscoder;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShrinkSettings {
-    pub crf: u8,
-    pub preset: u8,
+    /// At most this many frames a second; `None` keeps every frame.
+    pub max_fps: Option<u32>,
     pub audio_bit_rate: u32,
 }
 
 impl ShrinkSettings {
     pub const STANDARD: Self = Self {
-        crf: 26,
-        preset: 8,
+        max_fps: None,
         audio_bit_rate: 192_000,
     };
 }
@@ -64,7 +66,15 @@ pub fn shrink(
     settings: ShrinkSettings,
     stop: &AtomicBool,
 ) -> Result<(), ShrinkError> {
-    let result = transcode(input, output, settings, stop);
+    let mut on_gpu = false;
+    let mut result = transcode(input, output, settings, stop, true, &mut on_gpu);
+    if on_gpu && matches!(&result, Err(error) if !matches!(error, ShrinkError::Stopped)) {
+        if let Err(error) = &result {
+            tracing::info!("shrinking on the graphics card failed, using the processor: {error}");
+        }
+        let _ = std::fs::remove_file(output);
+        result = transcode(input, output, settings, stop, false, &mut on_gpu);
+    }
     if result.is_err() {
         let _ = std::fs::remove_file(output);
     }
@@ -76,6 +86,8 @@ fn transcode(
     output: &Path,
     settings: ShrinkSettings,
     stop: &AtomicBool,
+    try_gpu: bool,
+    on_gpu: &mut bool,
 ) -> Result<(), ShrinkError> {
     let mut source = AVFormatContextInput::open(&c_path(input)?)?;
     let mut target = Output::create(&c_path(output)?)?;
@@ -86,7 +98,9 @@ fn transcode(
         let track = match codecpar.codec_type {
             ffi::AVMEDIA_TYPE_VIDEO if !has_video => {
                 has_video = true;
-                let video = VideoTranscoder::open(stream, target.stream_count(), settings)?;
+                let video =
+                    VideoTranscoder::open(stream, target.stream_count(), settings, try_gpu)?;
+                *on_gpu = video.on_gpu;
                 target.add_stream(stream, video.encoder())?;
                 Track::Video(video)
             }
@@ -104,13 +118,13 @@ fn transcode(
     }
     target.start()?;
 
-    while let Some(packet) = source.read_packet()? {
+    while let Some(mut packet) = source.read_packet()? {
         if stop.load(Ordering::Relaxed) {
             return Err(ShrinkError::Stopped);
         }
         let index = usize::try_from(packet.stream_index).unwrap_or(usize::MAX);
         match tracks.get_mut(index) {
-            Some(Track::Video(video)) => video.push(Some(&packet), &mut target)?,
+            Some(Track::Video(video)) => video.push(Some(&mut packet), &mut target)?,
             Some(Track::Audio(audio)) => audio.push(Some(&packet), &mut target)?,
             _ => {}
         }
