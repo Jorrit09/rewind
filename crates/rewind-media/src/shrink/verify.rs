@@ -1,0 +1,126 @@
+use std::path::Path;
+
+use rsmpeg::avcodec::{AVCodec, AVCodecContext};
+use rsmpeg::avformat::AVFormatContextInput;
+use rsmpeg::error::RsmpegError;
+use rsmpeg::ffi;
+
+use super::{ShrinkError, c_path};
+
+const DURATION_SLACK_US: i64 = 250_000;
+
+/// Checks that `shrunk` can stand in for `original`: same length, the same number of audio
+/// tracks, AV1 video and Opus audio, and video that decodes at the start and near the end.
+pub fn verify(original: &Path, shrunk: &Path) -> Result<(), ShrinkError> {
+    let original = Summary::read(&mut AVFormatContextInput::open(&c_path(original)?)?);
+    let mut input = AVFormatContextInput::open(&c_path(shrunk)?)?;
+    let shrunk = Summary::read(&mut input);
+
+    let mismatch = |what: String| Err(ShrinkError::Mismatch(what));
+    if shrunk.video_codecs != [ffi::AV_CODEC_ID_AV1] {
+        return mismatch(format!("video codecs {:?}", shrunk.video_codecs));
+    }
+    if shrunk.audio_codecs.len() != original.audio_codecs.len() {
+        return mismatch(format!(
+            "{} audio tracks instead of {}",
+            shrunk.audio_codecs.len(),
+            original.audio_codecs.len()
+        ));
+    }
+    if shrunk
+        .audio_codecs
+        .iter()
+        .any(|&c| c != ffi::AV_CODEC_ID_OPUS)
+    {
+        return mismatch(format!("audio codecs {:?}", shrunk.audio_codecs));
+    }
+    let unknown = |d: i64| d == ffi::AV_NOPTS_VALUE || d <= 0;
+    if unknown(original.duration_us)
+        || unknown(shrunk.duration_us)
+        || shrunk.duration_us.abs_diff(original.duration_us) > DURATION_SLACK_US.unsigned_abs()
+    {
+        return mismatch(format!(
+            "length {} µs instead of {} µs",
+            shrunk.duration_us, original.duration_us
+        ));
+    }
+    decodes_video(&mut input, 0)?;
+    decodes_video(
+        &mut input,
+        shrunk.duration_us.saturating_sub(1_000_000).max(0),
+    )
+}
+
+/// Whether a clip is already AV1 with Opus audio, so shrinking it again gains little.
+pub fn is_shrunk(clip: &Path) -> Result<bool, ShrinkError> {
+    let summary = Summary::read(&mut AVFormatContextInput::open(&c_path(clip)?)?);
+    Ok(summary.video_codecs == [ffi::AV_CODEC_ID_AV1]
+        && summary
+            .audio_codecs
+            .iter()
+            .all(|&c| c == ffi::AV_CODEC_ID_OPUS))
+}
+
+struct Summary {
+    duration_us: i64,
+    video_codecs: Vec<ffi::AVCodecID>,
+    audio_codecs: Vec<ffi::AVCodecID>,
+}
+
+impl Summary {
+    fn read(input: &mut AVFormatContextInput) -> Self {
+        let codecs = |kind| {
+            input
+                .streams()
+                .iter()
+                .filter(|s| s.codecpar().codec_type == kind)
+                .map(|s| s.codecpar().codec_id)
+                .collect()
+        };
+        Self {
+            duration_us: input.duration,
+            video_codecs: codecs(ffi::AVMEDIA_TYPE_VIDEO),
+            audio_codecs: codecs(ffi::AVMEDIA_TYPE_AUDIO),
+        }
+    }
+}
+
+fn decodes_video(input: &mut AVFormatContextInput, at_us: i64) -> Result<(), ShrinkError> {
+    let (index, mut decoder) = {
+        let Some((index, stream)) = input
+            .streams()
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s.codecpar().codec_type == ffi::AVMEDIA_TYPE_VIDEO)
+        else {
+            return Err(ShrinkError::NoVideo);
+        };
+        let codecpar = stream.codecpar();
+        let codec =
+            AVCodec::find_decoder(codecpar.codec_id).ok_or(ShrinkError::MissingCodec("video"))?;
+        let mut decoder = AVCodecContext::new(&codec);
+        decoder.apply_codecpar(&codecpar)?;
+        decoder.set_pkt_timebase(stream.time_base);
+        decoder.open(None)?;
+        (index, decoder)
+    };
+    input.seek(-1, at_us, ffi::AVSEEK_FLAG_BACKWARD as i32)?;
+    while let Some(packet) = input.read_packet()? {
+        if usize::try_from(packet.stream_index).ok() != Some(index) {
+            continue;
+        }
+        decoder.send_packet(Some(&packet))?;
+        match decoder.receive_frame() {
+            Ok(_) => return Ok(()),
+            Err(RsmpegError::DecoderDrainError) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    decoder.send_packet(None)?;
+    match decoder.receive_frame() {
+        Ok(_) => Ok(()),
+        Err(_) => Err(ShrinkError::Mismatch(format!(
+            "no video frame at {at_us} µs"
+        ))),
+    }
+}

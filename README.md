@@ -26,7 +26,7 @@ hotkey = "Alt+F10"
 
 Save the file and Rewind uses the new key right away. You can open the settings again from the tray icon: right-click it and choose **Settings**.
 
-Press the hotkey to save a clip. Clips go to `Videos\Rewind`, in a folder per game.
+Press the hotkey to save a clip. Clips go to `Videos\Rewind`, in a folder per game. While you are not playing, Rewind makes saved clips smaller in the background; the original is replaced only once the smaller version has been checked.
 
 ## Settings
 
@@ -41,6 +41,9 @@ All settings live in `%LocalAppData%\Rewind\config.toml`, with a short explanati
 | `autostart` | `true` | Start Rewind when you sign in |
 | `run-as-admin` | `false` | Start with admin rights, so the hotkey also works in games that run as administrator |
 | `check-for-updates` | `true` | Look for new versions on GitHub |
+| `fps` | `"monitor"` | Frames per second to record, or a number such as `60` for smaller clips |
+| `shrink-clips` | `true` | Make saved clips about half the size while you are not playing |
+| `shrink-fps` | `60` | Frames per second of shrunk clips, or `"original"` to keep them all |
 
 If a game is not recognised, add it under `[games]` in the same file.
 

@@ -15,6 +15,8 @@ pub use file::{create_if_missing, load, load_or_default, save};
 
 pub const BUFFER_SECONDS: RangeInclusive<u32> = 10..=600;
 pub const FIXED_FPS: RangeInclusive<u32> = 10..=500;
+pub const SHRINK_FPS: RangeInclusive<u32> = 10..=240;
+pub const DEFAULT_SHRINK_FPS: u32 = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -35,6 +37,8 @@ pub struct Config {
     pub autostart: bool,
     pub run_as_admin: bool,
     pub check_for_updates: bool,
+    pub shrink_clips: bool,
+    pub shrink_fps: ShrinkFps,
 }
 
 impl Default for Config {
@@ -52,6 +56,8 @@ impl Default for Config {
             autostart: true,
             run_as_admin: false,
             check_for_updates: true,
+            shrink_clips: true,
+            shrink_fps: ShrinkFps::Fixed(DEFAULT_SHRINK_FPS),
         }
     }
 }
@@ -67,6 +73,11 @@ impl Config {
             && !FIXED_FPS.contains(&fps)
         {
             return invalid("fps", fps_reason());
+        }
+        if let ShrinkFps::Fixed(fps) = self.shrink_fps
+            && !SHRINK_FPS.contains(&fps)
+        {
+            return invalid("shrink-fps", shrink_fps_reason());
         }
         if self.output_dir.to_str().is_none() {
             return invalid("output-dir", "must only contain valid Unicode".to_owned());
@@ -126,17 +137,45 @@ fn range_reason(range: &RangeInclusive<u32>) -> String {
 }
 
 fn fps_reason() -> String {
+    keyword_or_range(MONITOR, &FIXED_FPS)
+}
+
+fn shrink_fps_reason() -> String {
+    keyword_or_range(ORIGINAL, &SHRINK_FPS)
+}
+
+fn keyword_or_range(keyword: &str, range: &RangeInclusive<u32>) -> String {
     format!(
-        "must be \"monitor\" or {}",
-        range_reason(&FIXED_FPS).trim_start_matches("must be ")
+        "must be \"{keyword}\" or {}",
+        range_reason(range).trim_start_matches("must be ")
     )
 }
+
+const MONITOR: &str = "monitor";
+const ORIGINAL: &str = "original";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "FpsValue", into = "FpsValue")]
 pub enum Fps {
     Monitor,
     Fixed(u32),
+}
+
+/// The frame rate of shrunk clips: the original one, or at most this many frames per second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "FpsValue", into = "FpsValue")]
+pub enum ShrinkFps {
+    Original,
+    Fixed(u32),
+}
+
+impl ShrinkFps {
+    pub fn limit(self) -> Option<u32> {
+        match self {
+            Self::Original => None,
+            Self::Fixed(fps) => Some(fps),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -147,24 +186,59 @@ enum FpsValue {
     Float(f64),
 }
 
+impl FpsValue {
+    /// `None` for the keyword, the number otherwise.
+    fn parse(self, keyword: &str, reason: fn() -> String) -> Result<Option<u32>, String> {
+        match self {
+            Self::Text(s) if s.trim().eq_ignore_ascii_case(keyword) => Ok(None),
+            Self::Number(n) => u32::try_from(n).map(Some).map_err(|_| reason()),
+            Self::Text(_) | Self::Float(_) => Err(reason()),
+        }
+    }
+
+    fn new(keyword: &str, fps: Option<u32>) -> Self {
+        fps.map_or_else(
+            || Self::Text(keyword.to_owned()),
+            |n| Self::Number(n.into()),
+        )
+    }
+}
+
 impl TryFrom<FpsValue> for Fps {
     type Error = String;
 
     fn try_from(value: FpsValue) -> Result<Self, Self::Error> {
-        match value {
-            FpsValue::Text(s) if s.trim().eq_ignore_ascii_case("monitor") => Ok(Fps::Monitor),
-            FpsValue::Number(n) => u32::try_from(n).map(Fps::Fixed).map_err(|_| fps_reason()),
-            FpsValue::Text(_) | FpsValue::Float(_) => Err(fps_reason()),
-        }
+        Ok(value
+            .parse(MONITOR, fps_reason)?
+            .map_or(Fps::Monitor, Fps::Fixed))
     }
 }
 
 impl From<Fps> for FpsValue {
     fn from(fps: Fps) -> Self {
-        match fps {
-            Fps::Monitor => FpsValue::Text("monitor".to_owned()),
-            Fps::Fixed(n) => FpsValue::Number(n.into()),
-        }
+        FpsValue::new(
+            MONITOR,
+            match fps {
+                Fps::Monitor => None,
+                Fps::Fixed(n) => Some(n),
+            },
+        )
+    }
+}
+
+impl TryFrom<FpsValue> for ShrinkFps {
+    type Error = String;
+
+    fn try_from(value: FpsValue) -> Result<Self, Self::Error> {
+        Ok(value
+            .parse(ORIGINAL, shrink_fps_reason)?
+            .map_or(ShrinkFps::Original, ShrinkFps::Fixed))
+    }
+}
+
+impl From<ShrinkFps> for FpsValue {
+    fn from(fps: ShrinkFps) -> Self {
+        FpsValue::new(ORIGINAL, fps.limit())
     }
 }
 

@@ -2,6 +2,17 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.4.0
+
+Rewind now makes saved clips smaller on its own, while you are not playing.
+
+- Shrinks each saved clip to AV1 with Opus audio at 60 frames per second, which usually makes it about half the size without a visible difference. On NVIDIA RTX 40 and newer it runs entirely on the graphics card and takes about half a minute for a 45 second 1440p clip, leaving the processor almost idle; other pcs use the processor. The new `shrink-fps` setting picks another frame rate, or keeps the original one. It only runs after the pc has been idle for a minute, never while a game or a fullscreen app is in focus or the laptop runs on battery, and stops within a second when one starts. On the processor it runs at the lowest priority on part of the cores.
+- Replaces a clip only after the smaller version has been checked, and keeps its name and dates. A clip that is open in a player is replaced once it is closed. If the smaller version is not at least 10 percent smaller, the original stays. The `shrink-clips` setting turns this off.
+- Shows the progress in the tray menu, for example "Shrinking 2 of 5".
+- Saves clips exactly as long as `buffer-seconds`, instead of up to two seconds longer.
+- Plays a short sound when a clip is saved, or a falling one when it is not, while a game runs in exclusive fullscreen. No window can appear on top of such a game, so the banner cannot be seen there. In borderless fullscreen the banner shows as before.
+- Fixes a rare memory error when writing the audio of a clip, which could make Rewind crash.
+
 ## 0.3.1
 
 A maintenance release without changes for users. It is the first version that Rewind 0.3.0 updates to on its own.

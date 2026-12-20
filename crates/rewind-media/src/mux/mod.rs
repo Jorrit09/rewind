@@ -48,8 +48,7 @@ pub fn write_mp4(
     clip: &Clip<Arc<VideoFormat>>,
     audio_format: AudioFormat,
 ) -> Result<(), MuxError> {
-    let (Some(start), Some(end)) = (clip.start(), clip.video.iter().map(VideoPacket::end).max())
-    else {
+    let (Some(start), Some(end)) = (clip.start(), clip.end()) else {
         return Err(MuxError::Empty);
     };
     let path = CString::new(path.to_str().ok_or(MuxError::Path)?).map_err(|_| MuxError::Path)?;
@@ -132,6 +131,7 @@ fn write_streams(
     start: Timestamp,
     layout: Layout,
 ) -> Result<(), MuxError> {
+    let end = clip.end().ok_or(MuxError::Empty)?;
     add_video_stream(output, &clip.config)?;
     for (index, track) in audio.iter().enumerate() {
         let mut stream = output.new_stream();
@@ -187,12 +187,19 @@ fn write_streams(
                 packets.peek().map(|p| (i, seconds(p.dts, *from)))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        match (next_video, next_audio) {
-            (Some(v), Some((_, a))) if v <= a => {
-                write_video(output, video.next(), start, video_base, &mut pacer)?
-            }
-            (Some(_), None) => write_video(output, video.next(), start, video_base, &mut pacer)?,
-            (_, Some((index, _))) => {
+        let video_first = match (next_video, next_audio) {
+            (Some(v), Some((_, a))) => v <= a,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if video_first {
+            let packet = video.next();
+            let until = video.peek().is_none().then_some(end);
+            write_video(output, packet, until, start, video_base, &mut pacer)?;
+            continue;
+        }
+        match next_audio {
+            Some((index, _)) => {
                 let (from, to, packets) = &mut tracks[index];
                 if let Some(source) = packets.next() {
                     let mut packet = reference(source)?;
@@ -203,7 +210,7 @@ fn write_streams(
                     output.interleaved_write_frame(&mut packet)?;
                 }
             }
-            (None, None) => break,
+            None => break,
         }
     }
     match output.write_trailer() {
@@ -285,6 +292,7 @@ fn add_video_stream(
 fn write_video(
     output: &mut AVFormatContextOutput,
     packet: Option<&VideoPacket>,
+    shown_until: Option<Timestamp>,
     start: Timestamp,
     base: AVRational,
     pacer: &mut Pacer,
@@ -302,7 +310,10 @@ fn write_video(
     }
     packet.set_pts(ticks_since(source.pts, start));
     packet.set_dts(ticks_since(source.dts, start));
-    packet.set_duration(i64::try_from(source.duration.as_nanos() / 100).unwrap_or(i64::MAX));
+    let duration = shown_until.map_or(source.duration, |until| {
+        source.duration.max(until.duration_since(source.pts))
+    });
+    packet.set_duration(i64::try_from(duration.as_nanos() / 100).unwrap_or(i64::MAX));
     if source.keyframe {
         packet.set_flags(ffi::AV_PKT_FLAG_KEY as i32);
     }

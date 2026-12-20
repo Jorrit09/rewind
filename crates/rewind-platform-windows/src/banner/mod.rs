@@ -1,3 +1,4 @@
+mod chime;
 mod paint;
 
 use std::cell::RefCell;
@@ -26,6 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 use crate::win::MessageThread;
+use chime::Chimes;
 use paint::{EDGE, Painter, SHADOW_MARGIN};
 
 const FADE_IN: Duration = Duration::from_millis(120);
@@ -54,6 +56,7 @@ struct State {
     painter: Painter,
     messages: Receiver<BannerMessage>,
     shown: Option<Shown>,
+    chimes: Chimes,
 }
 
 struct Shown {
@@ -88,6 +91,7 @@ impl Banner {
                     painter,
                     messages: queue,
                     shown: None,
+                    chimes: Chimes::new(),
                 }));
                 Ok(window)
             },
@@ -188,6 +192,7 @@ impl State {
         let Some(message) = self.messages.try_iter().last() else {
             return;
         };
+        self.chimes.play_if_hidden(message.kind);
         let Some((scale, right, top)) = place() else {
             tracing::warn!("cannot find the monitor for the banner");
             return;

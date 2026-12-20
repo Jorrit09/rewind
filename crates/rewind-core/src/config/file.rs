@@ -102,7 +102,7 @@ fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Fps;
+    use crate::config::{Fps, ShrinkFps};
     use crate::hotkey::Hotkey;
     use crate::monitor::MonitorChoice;
 
@@ -209,6 +209,35 @@ mod tests {
     }
 
     #[test]
+    fn shrink_fps_takes_original_or_a_number() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            load(&write(&dir, "shrink-fps = \"Original\""))
+                .unwrap()
+                .shrink_fps,
+            ShrinkFps::Original
+        );
+        assert_eq!(
+            load(&write(&dir, "shrink-fps = 30")).unwrap().shrink_fps,
+            ShrinkFps::Fixed(30)
+        );
+        assert_eq!(
+            load(&write(&dir, "")).unwrap().shrink_fps,
+            ShrinkFps::Fixed(60)
+        );
+        for bad in [
+            "shrink-fps = 300",
+            "shrink-fps = 5",
+            "shrink-fps = \"monitor\"",
+            "shrink-fps = 59.9",
+        ] {
+            let (config, error) = load_or_default(&write(&dir, bad));
+            assert_eq!(config, Config::default(), "{bad}");
+            assert!(error.unwrap().summary().contains("original"), "{bad}");
+        }
+    }
+
+    #[test]
     fn fps_monitor_is_case_insensitive() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
@@ -292,6 +321,8 @@ mod tests {
             autostart: false,
             run_as_admin: true,
             check_for_updates: false,
+            shrink_clips: false,
+            shrink_fps: ShrinkFps::Original,
         };
         save(&path, &config).unwrap();
         assert_eq!(load(&path).unwrap(), config);

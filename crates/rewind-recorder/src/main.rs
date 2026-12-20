@@ -4,6 +4,8 @@ mod crash;
 mod install;
 mod pipeline;
 mod screen;
+mod shrink;
+mod shrinker;
 mod sound;
 mod stats;
 mod update;
@@ -30,13 +32,14 @@ use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
 
 use rewind_platform_windows::{
-    Banner, FileWatch, SystemEvents, Tray, TrayHandler, VersionLabel, WasapiAudio, WinGameDetector,
+    Banner, FileWatch, InfoLines, SystemEvents, Tray, TrayHandler, WasapiAudio, WinGameDetector,
     WinHotkeys, encoder_gpu, enter_background_mode, now, on_console_stop, open_file, open_folder,
     running_as_admin, single_instance, stop_finished,
 };
 
 use pipeline::{Ended, Input, Settings};
 use screen::Screen;
+use shrinker::Shrinker;
 use sound::Microphone;
 use update::Updates;
 
@@ -48,6 +51,9 @@ static CONSOLE_STOP: Mutex<Option<Sender<Input>>> = Mutex::new(None);
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 fn main() -> ExitCode {
+    if let Some(job) = rewind_core::shrink::ShrinkJob::from_args(std::env::args_os()) {
+        return shrink::run(&job);
+    }
     let _log_guard = if install::is_uninstalling() {
         None
     } else {
@@ -113,6 +119,7 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
     }
     install::sync_autostart(start_mode(&config), first_run);
     let updates = Updates::start(config.check_for_updates);
+    let shrinker = Shrinker::start(config.shrink_clips, config.shrink_fps, &config.output_dir);
     let mut notice = error.map(|error| {
         tracing::warn!("{error}, using the default settings");
         BannerMessage::settings_error(&error.summary())
@@ -131,7 +138,7 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
     }
     let mut paused = false;
     loop {
-        match run(&path, &config, notice.take(), paused, &updates)? {
+        match run(&path, &config, notice.take(), paused, &updates, &shrinker)? {
             Ended::Stopped(None) => return Ok(()),
             Ended::Stopped(Some(error)) => return Err(error),
             Ended::Reload { .. } if QUIT_REQUESTED.load(Ordering::SeqCst) => return Ok(()),
@@ -144,6 +151,7 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
                     install::sync_autostart(start_mode(&next), true);
                 }
                 updates.set_enabled(next.check_for_updates);
+                shrinker.configure(next.shrink_clips, next.shrink_fps);
                 config = *next;
                 paused = was_paused;
                 notice = Some(BannerMessage::settings_applied());
@@ -158,6 +166,7 @@ fn run(
     mut notice: Option<BannerMessage>,
     start_paused: bool,
     updates: &Updates,
+    shrinker: &Shrinker,
 ) -> Result<Ended, String> {
     let gpu = encoder_gpu().ok_or("no NVIDIA or AMD GPU found")?;
     let hotkey = config.hotkey.map(|h| h.to_string());
@@ -180,6 +189,7 @@ fn run(
         start_paused,
         warn_admin_games: config.hotkey.is_some() && !running_as_admin(),
         run_as_admin: config.run_as_admin,
+        shrinker: config.shrink_clips.then(|| shrinker.clone()),
     };
     *CONSOLE_STOP.lock().unwrap_or_else(PoisonError::into_inner) = Some(inputs.clone());
     if QUIT_REQUESTED.load(Ordering::SeqCst) {
@@ -224,9 +234,11 @@ fn run(
     let mut games = WinGameDetector::new(config.game_rules());
     let focus = inputs.clone();
     let focus_updates = updates.clone();
+    let focus_shrinker = shrinker.clone();
     if let Err(error) = games.start(Box::new(move |focused| {
         log_focus(focused.as_ref().map(|f| &f.game));
         focus_updates.set_game_in_focus(focused.is_some());
+        focus_shrinker.set_game_in_focus(focused.is_some());
         let _ = focus.send(Input::Focus(focused, now()));
     })) {
         tracing::warn!("{error}");
@@ -234,7 +246,7 @@ fn run(
 
     let mut tray = Tray::start(
         tray_handler(inputs.clone(), config.output_dir.clone(), path.to_owned()),
-        version_label(updates.clone()),
+        info_lines(updates.clone(), shrinker.clone()),
     )
     .inspect_err(|error| tracing::warn!("running without a tray icon: {error}"))
     .ok();
@@ -370,8 +382,11 @@ fn log_focus(game: Option<&Game>) {
     }
 }
 
-fn version_label(updates: Updates) -> VersionLabel {
-    Box::new(move || tray::version_label(env!("CARGO_PKG_VERSION"), updates.ready().as_deref()))
+fn info_lines(updates: Updates, shrinker: Shrinker) -> InfoLines {
+    Box::new(move || {
+        let version = tray::version_label(env!("CARGO_PKG_VERSION"), updates.ready().as_deref());
+        shrinker.label().into_iter().chain([version]).collect()
+    })
 }
 
 fn tray_handler(inputs: Sender<Input>, clips: PathBuf, settings: PathBuf) -> TrayHandler {
