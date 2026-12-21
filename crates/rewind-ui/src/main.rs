@@ -1,0 +1,64 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod frame;
+
+use std::process::ExitCode;
+
+use rewind_core::{log, paths};
+use slint::ComponentHandle;
+
+mod ui {
+    #![allow(
+        clippy::all,
+        clippy::pedantic,
+        clippy::restriction,
+        unused_qualifications
+    )]
+    slint::include_modules!();
+}
+
+use ui::App;
+
+fn main() -> ExitCode {
+    let _log_guard = log::init(&paths::logs_dir(), "ui").ok();
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "ui starting");
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), slint::PlatformError> {
+    slint::BackendSelector::new()
+        .with_winit_window_attributes_hook(|attributes| {
+            let attributes = attributes
+                .with_transparent(true)
+                .with_theme(Some(slint::winit_030::winit::window::Theme::Dark));
+            #[cfg(windows)]
+            let attributes = frame::window_attributes(attributes);
+            attributes
+        })
+        .select()?;
+    let app = App::new()?;
+    app.on_minimize_window({
+        let app = app.as_weak();
+        move || {
+            if let Some(app) = app.upgrade() {
+                app.window().set_minimized(true);
+            }
+        }
+    });
+    app.on_close_window(|| {
+        let _ = slint::quit_event_loop();
+    });
+    app.show()?;
+    #[cfg(windows)]
+    let _frame = frame::attach_when_shown(&app);
+    slint::run_event_loop()?;
+    tracing::info!("ui closed");
+    Ok(())
+}

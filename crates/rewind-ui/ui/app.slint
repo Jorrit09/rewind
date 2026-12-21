@@ -1,0 +1,95 @@
+import "fonts/InterVariable.ttf";
+import { Theme } from "theme.slint";
+import { CaptionButtons } from "shell/caption-buttons.slint";
+
+export { Theme }
+
+export component App inherits Window {
+    in property <bool> acrylic;
+    in property <bool> window-maximized;
+    in property <bool> maximize-hovered;
+    in property <bool> maximize-pressed;
+    callback minimize-window();
+    callback close-window();
+
+    title: @tr("Rewind");
+    no-frame: true;
+    background: root.acrylic ? transparent : Theme.window;
+    min-width: Theme.window-min-width;
+    min-height: Theme.window-min-height;
+    preferred-width: Theme.window-width;
+    preferred-height: Theme.window-height;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.body-size;
+
+    if root.acrylic: Rectangle {
+        background: Theme.acrylic-tint;
+    }
+
+    HorizontalLayout {
+        padding-right: Theme.space-8;
+        padding-bottom: Theme.space-8;
+
+        sidebar := VerticalLayout {
+            width: Theme.sidebar-width;
+            padding-left: Theme.space-8;
+            padding-right: Theme.space-8;
+
+            HorizontalLayout {
+                height: Theme.brand-height;
+                padding-left: Theme.brand-inset;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    Image {
+                        source: @image-url("icons/logo.svg");
+                        width: Theme.logo-width;
+                        height: Theme.logo-height;
+                    }
+                }
+            }
+
+            Rectangle { }
+        }
+
+        VerticalLayout {
+            Rectangle {
+                height: Theme.title-bar-height;
+            }
+
+            panel := Rectangle {
+                background: Theme.panel;
+                border-color: Theme.border;
+                border-width: 1px;
+                border-radius: Theme.radius-lg;
+
+                VerticalLayout {
+                    padding-top: Theme.space-20;
+                    padding-left: Theme.space-24;
+                    padding-right: Theme.space-24;
+                    padding-bottom: Theme.space-20;
+                    alignment: start;
+
+                    Text {
+                        text: @tr("All clips");
+                        color: Theme.text;
+                        font-size: Theme.title-size;
+                        font-weight: Theme.semibold;
+                    }
+                }
+            }
+        }
+    }
+
+    CaptionButtons {
+        x: parent.width - self.width;
+        y: 0;
+        maximized: root.window-maximized;
+        maximize-hovered: root.maximize-hovered;
+        maximize-pressed: root.maximize-pressed;
+        minimize => { root.minimize-window(); }
+        close => { root.close-window(); }
+    }
+}
