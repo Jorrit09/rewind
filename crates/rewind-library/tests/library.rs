@@ -278,6 +278,12 @@ fn newest_clips_come_first() {
     let order: Vec<&str> = clips.iter().map(|clip| clip.name.as_str()).collect();
     assert_eq!(order, ["Newest", "Middle", "Old"]);
     assert_eq!(clips[0].recorded_ms, 1_800_001_200_000);
+    assert_eq!(clips[0].modified_ms, 1_800_001_200_000);
+    let thumbnails_dir = Path::new("thumbnails");
+    assert_eq!(
+        clips[0].thumbnails(thumbnails_dir),
+        rewind_core::thumbnail::Thumbnails::of_clip(thumbnails_dir, &clips[0].path).unwrap()
+    );
 }
 
 #[test]

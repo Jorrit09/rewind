@@ -8,6 +8,7 @@ use rewind_core::paths;
 use rewind_core::shrink::{
     Activity, IdleRules, ShrinkJob, ShrinkOutcome, ShrinkQueue, leftover_files, shrinking_path,
 };
+use rewind_core::thumbnail::Thumbnails;
 use rewind_core::tray;
 use rewind_media::{is_shrunk, verify};
 use rewind_platform_windows::{
@@ -261,8 +262,10 @@ impl Shrinker {
     }
 
     fn replace(&self, clip: PathBuf, output: PathBuf) -> Option<(PathBuf, PathBuf)> {
+        let pictures = Thumbnails::of_clip(&paths::thumbnails_dir(), &clip).ok();
         match replace_file(&clip, &output) {
             Ok(()) => {
+                keep_pictures(pictures, &clip);
                 let size = std::fs::metadata(&clip).map(|m| m.len()).unwrap_or(0);
                 tracing::info!(clip = %clip.display(), size, "clip replaced by its smaller version");
                 self.leave_queue(&clip);
@@ -297,6 +300,16 @@ impl Shrinker {
             }
             Err(error) => tracing::warn!("cannot update the shrink queue: {error}"),
         }
+    }
+}
+
+fn keep_pictures(before: Option<Thumbnails>, clip: &Path) {
+    let after = Thumbnails::of_clip(&paths::thumbnails_dir(), clip);
+    if let (Some(before), Ok(after)) = (before, after)
+        && before.exist()
+        && let Err(error) = before.move_to(&after)
+    {
+        tracing::debug!("cannot keep the pictures of the shrunk clip: {error}");
     }
 }
 

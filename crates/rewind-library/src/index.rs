@@ -29,8 +29,7 @@ CREATE INDEX clips_recorded ON clips (recorded_ms DESC);
 CREATE INDEX clips_game ON clips (game, recorded_ms DESC);
 ";
 
-const CLIP_COLUMNS: &str =
-    "path, game, name, size, recorded_ms, duration_ms, width, height, fps, codec, favorite";
+const CLIP_COLUMNS: &str = "path, game, name, size, recorded_ms, duration_ms, width, height, fps, codec, favorite, modified_ms";
 
 pub struct Index {
     db: Connection,
@@ -48,6 +47,7 @@ pub struct Entry {
     pub name: String,
     pub size: u64,
     pub recorded_ms: i64,
+    pub modified_ms: i64,
     pub video: Option<VideoInfo>,
     pub favorite: bool,
 }
@@ -238,6 +238,7 @@ fn read_row(row: &Row<'_>) -> rusqlite::Result<Entry> {
         recorded_ms: row.get(4)?,
         video,
         favorite: row.get(10)?,
+        modified_ms: row.get(11)?,
     })
 }
 

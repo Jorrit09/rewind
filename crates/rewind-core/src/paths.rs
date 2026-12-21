@@ -8,6 +8,7 @@ const CONFIG_FILE: &str = "config.toml";
 const LOGS_DIR: &str = "logs";
 const SHRINK_QUEUE_FILE: &str = "shrink-queue.toml";
 const LIBRARY_FILE: &str = "library.sqlite";
+const THUMBNAILS_DIR: &str = "thumbnails";
 
 pub fn local_data_dir() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(std::env::temp_dir)
@@ -31,6 +32,10 @@ pub fn shrink_queue_file() -> PathBuf {
 
 pub fn library_file() -> PathBuf {
     app_data_dir().join(LIBRARY_FILE)
+}
+
+pub fn thumbnails_dir() -> PathBuf {
+    app_data_dir().join(THUMBNAILS_DIR)
 }
 
 pub fn default_output_dir() -> PathBuf {

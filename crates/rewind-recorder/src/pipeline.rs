@@ -1,6 +1,6 @@
 use crate::shrinker::Shrinker;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -11,10 +11,15 @@ use rewind_core::buffer::{AudioPacket, ReplayBuffer, VideoPacket};
 use rewind_core::config::Config;
 use rewind_core::games::{FocusHistory, FocusedGame};
 use rewind_core::naming::clip_place;
+use rewind_core::paths;
 use rewind_core::platform::{GpuSurface, GpuVendor, MonitorId};
 use rewind_core::status::RecorderStatus;
+use rewind_core::thumbnail::Thumbnails;
 use rewind_core::time::Timestamp;
-use rewind_media::{EncoderSettings, SaveRequest, Saver, VideoEncoder, VideoFormat, open_encoder};
+use rewind_media::{
+    EncoderSettings, SaveRequest, Saver, ThumbnailError, VideoEncoder, VideoFormat,
+    make_thumbnails, open_encoder,
+};
 use rewind_platform_windows::{BannerPoster, GpuFrame, TrayPoster, local_time, now};
 
 use crate::screen::Screen;
@@ -318,6 +323,7 @@ impl Pipeline<'_> {
             Box::new(move |result| match result {
                 Ok(path) => {
                     tracing::info!(path = %path.display(), "clip saved");
+                    make_pictures(&path);
                     if let Some(shrinker) = &shrinker {
                         shrinker.add(&path);
                     }
@@ -336,5 +342,21 @@ impl Pipeline<'_> {
         if let Some(banner) = &self.banner {
             banner.show(message);
         }
+    }
+}
+
+/// Runs on the saver's background thread, after the banner already said the clip is saved.
+fn make_pictures(clip: &Path) {
+    let made = std::panic::catch_unwind(|| {
+        Thumbnails::of_clip(&paths::thumbnails_dir(), clip)
+            .map_err(ThumbnailError::from)
+            .and_then(|pictures| make_thumbnails(clip, &pictures))
+    });
+    match made {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(clip = %clip.display(), "cannot make the clip's pictures: {error}");
+        }
+        Err(_) => tracing::error!(clip = %clip.display(), "making the clip's pictures crashed"),
     }
 }

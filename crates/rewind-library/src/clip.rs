@@ -1,5 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use rewind_core::thumbnail::Thumbnails;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Clip {
@@ -10,9 +12,16 @@ pub struct Clip {
     pub size: u64,
     /// When the clip was saved, in milliseconds since the Unix epoch.
     pub recorded_ms: i64,
+    pub modified_ms: i64,
     /// `None` when the file could not be read as an MP4.
     pub video: Option<VideoInfo>,
     pub favorite: bool,
+}
+
+impl Clip {
+    pub fn thumbnails(&self, dir: &Path) -> Thumbnails {
+        Thumbnails::new(dir, self.size, self.modified_ms)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
