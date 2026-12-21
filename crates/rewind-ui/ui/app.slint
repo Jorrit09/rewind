@@ -34,6 +34,7 @@ export component App inherits Window {
     callback columns-changed(int);
     callback hover-clip(string);
     callback set-favorite(string, bool);
+    callback rename-clip(string, string);
 
     changed section => {
         root.section-changed();
@@ -114,6 +115,7 @@ export component App inherits Window {
                             columns-changed(columns) => { root.columns-changed(columns); }
                             hover-clip(clip) => { root.hover-clip(clip); }
                             set-favorite(clip, favorite) => { root.set-favorite(clip, favorite); }
+                            rename-clip(clip, name) => { root.rename-clip(clip, name); }
                         }
 
                         if root.rows.length == 0 && root.section == Section.favorites: FavoritesEmpty {

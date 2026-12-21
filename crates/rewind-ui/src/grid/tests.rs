@@ -146,3 +146,16 @@ fn the_library_confirming_a_favorite_keeps_it() {
     grid.set_cards(vec![stored], NOON);
     assert_eq!(favorites(&grid), vec![("a.mp4".into(), true)]);
 }
+
+#[test]
+fn a_new_name_shows_at_once_on_its_card() {
+    let grid = grid(vec![named(on(21), "a.mp4"), named(on(21), "b.mp4")]);
+    grid.set_title("b.mp4", "Triple save");
+    let titles: Vec<SharedString> = (0..grid.row_count())
+        .filter_map(|row| grid.row_data(row))
+        .flat_map(|row| row.cards.iter().collect::<Vec<_>>())
+        .map(|card| card.title)
+        .collect();
+    assert_eq!(titles[1], "Triple save");
+    assert_ne!(titles[0], "Triple save");
+}

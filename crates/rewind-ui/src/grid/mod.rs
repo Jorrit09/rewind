@@ -128,18 +128,25 @@ impl Grid {
 
     /// Marks a clip as a favorite or not right away, before the library has stored it.
     pub fn set_favorite(&self, clip: &str, favorite: bool) {
-        let is_clip = |card: &&mut Card| card.clip.as_os_str() == clip;
-        if let Some(card) = self.all.borrow_mut().iter_mut().find(is_clip) {
-            card.favorite = favorite;
-        }
+        self.change_card(clip, |card| card.favorite = favorite);
         if *self.shown.borrow() == Shown::Favorites {
             self.rebuild(false);
-            return;
+        }
+    }
+
+    pub fn set_title(&self, clip: &str, title: &str) {
+        self.change_card(clip, |card| card.title = title.into());
+    }
+
+    fn change_card(&self, clip: &str, change: impl Fn(&mut Card)) {
+        let is_clip = |card: &&mut Card| card.clip.as_os_str() == clip;
+        if let Some(card) = self.all.borrow_mut().iter_mut().find(is_clip) {
+            change(card);
         }
         let shown = self.cards.borrow_mut().iter_mut().position(|card| {
             let found = card.clip.as_os_str() == clip;
             if found {
-                card.favorite = favorite;
+                change(card);
             }
             found
         });
