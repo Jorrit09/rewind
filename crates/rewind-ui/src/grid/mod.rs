@@ -1,0 +1,277 @@
+mod pictures;
+mod text;
+
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use rewind_core::naming::LocalTime;
+use rewind_core::thumbnail::Thumbnails;
+use rewind_library::Clip;
+use slint::{Image, Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecModel};
+
+use crate::format::size_text;
+use crate::ui::{ClipCard, GridRow};
+pub use pictures::{Decoded, Pictures};
+use text::{details_text, duration_text};
+
+const CARD_ROW: i32 = -1;
+const TODAY: i32 = 0;
+const YESTERDAY: i32 = 1;
+const THIS_YEAR: i32 = 2;
+const EARLIER_YEAR: i32 = 3;
+const UNKNOWN_DAY: i32 = 4;
+
+/// What a card shows, worked out away from the UI thread.
+#[derive(Debug, Clone)]
+pub struct Card {
+    pub clip: PathBuf,
+    pub game: Option<String>,
+    pub title: SharedString,
+    pub details: SharedString,
+    pub duration: SharedString,
+    pub seconds: f32,
+    pub favorite: bool,
+    pub poster: PathBuf,
+    pub strip: PathBuf,
+    pub day: Option<LocalTime>,
+}
+
+impl Card {
+    pub fn new(clip: &Clip, thumbnails_dir: &Path, local: Option<LocalTime>) -> Self {
+        let Thumbnails { poster, strip } = clip.thumbnails(thumbnails_dir);
+        let duration = clip.video.as_ref().map(|video| video.duration);
+        Self {
+            clip: clip.path.clone(),
+            game: clip.game.clone(),
+            title: clip.name.as_str().into(),
+            details: details_text(local, clip.game.as_deref(), &size_text(clip.size)).into(),
+            duration: duration.map(duration_text).unwrap_or_default().into(),
+            seconds: duration.map_or(0.0, |d| d.as_secs_f32()),
+            favorite: clip.favorite,
+            poster,
+            strip,
+            day: local,
+        }
+    }
+}
+
+/// Which clips the grid shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shown {
+    All,
+    Favorites,
+    Game(String),
+}
+
+impl Shown {
+    fn includes(&self, card: &Card) -> bool {
+        match self {
+            Self::All => true,
+            Self::Favorites => card.favorite,
+            Self::Game(game) => card.game.as_deref() == Some(game),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Row {
+    Day(Option<LocalTime>),
+    Cards(Range<usize>),
+}
+
+/// The clips as rows of days and cards, so the list view only builds what is in view.
+pub struct Grid {
+    all: RefCell<Vec<Card>>,
+    shown: RefCell<Shown>,
+    cards: RefCell<Vec<Card>>,
+    rows: RefCell<Vec<Row>>,
+    columns: Cell<usize>,
+    today: Cell<Option<LocalTime>>,
+    pictures: Pictures,
+    notify: ModelNotify,
+}
+
+impl Grid {
+    pub fn new(pictures: Pictures) -> Self {
+        Self {
+            all: RefCell::default(),
+            shown: RefCell::new(Shown::All),
+            cards: RefCell::default(),
+            rows: RefCell::default(),
+            columns: Cell::new(1),
+            today: Cell::new(None),
+            pictures,
+            notify: ModelNotify::default(),
+        }
+    }
+
+    pub fn set_cards(&self, cards: Vec<Card>, today: LocalTime) {
+        *self.all.borrow_mut() = cards;
+        self.today.set(Some(today));
+        self.rebuild();
+    }
+
+    pub fn show(&self, shown: Shown) {
+        if self.shown.replace(shown.clone()) != shown {
+            self.rebuild();
+        }
+    }
+
+    pub fn set_columns(&self, columns: usize) {
+        let columns = columns.max(1);
+        if self.columns.replace(columns) != columns {
+            self.rebuild();
+        }
+    }
+
+    pub fn strip_of(&self, clip: &str) -> Option<PathBuf> {
+        let cards = self.cards.borrow();
+        let card = cards.iter().find(|card| card.clip.as_os_str() == clip)?;
+        Some(card.strip.clone())
+    }
+
+    pub fn picture(&self, file: &Path) -> Image {
+        self.pictures.get(file)
+    }
+
+    pub fn picture_arrived(&self, file: PathBuf, decoded: Decoded) {
+        let row = self.row_of(&file);
+        self.pictures.arrived(file, decoded);
+        if let Some(row) = row {
+            self.notify.row_changed(row);
+        }
+    }
+
+    /// Asks again for the pictures that were missing, as some may have been made since.
+    pub fn retry_missing(&self) {
+        for file in self.pictures.retry() {
+            if let Some(row) = self.row_of(&file) {
+                self.notify.row_changed(row);
+            }
+        }
+    }
+
+    fn rebuild(&self) {
+        let shown = self.shown.borrow();
+        let cards: Vec<Card> = self
+            .all
+            .borrow()
+            .iter()
+            .filter(|card| shown.includes(card))
+            .cloned()
+            .collect();
+        *self.rows.borrow_mut() = rows(&cards, self.columns.get());
+        *self.cards.borrow_mut() = cards;
+        self.notify.reset();
+    }
+
+    fn row_of(&self, poster: &Path) -> Option<usize> {
+        let index = self
+            .cards
+            .borrow()
+            .iter()
+            .position(|card| card.poster == poster)?;
+        self.rows
+            .borrow()
+            .iter()
+            .position(|row| matches!(row, Row::Cards(range) if range.contains(&index)))
+    }
+
+    fn card_data(&self, card: &Card) -> ClipCard {
+        ClipCard {
+            path: card.clip.to_string_lossy().as_ref().into(),
+            title: card.title.clone(),
+            details: card.details.clone(),
+            duration: card.duration.clone(),
+            seconds: card.seconds,
+            favorite: card.favorite,
+            poster: self.pictures.get(&card.poster),
+        }
+    }
+}
+
+impl Model for Grid {
+    type Data = GridRow;
+
+    fn row_count(&self) -> usize {
+        self.rows.borrow().len()
+    }
+
+    fn row_data(&self, row: usize) -> Option<GridRow> {
+        let row = self.rows.borrow().get(row)?.clone();
+        Some(match row {
+            Row::Day(day) => {
+                let (kind, date) = heading(day, self.today.get());
+                GridRow {
+                    kind,
+                    day: date.map_or(0, |d| i32::from(d.day)),
+                    month: date.map_or(0, |d| i32::from(d.month)),
+                    year: date.map_or(0, |d| i32::from(d.year)),
+                    cards: ModelRc::default(),
+                }
+            }
+            Row::Cards(range) => {
+                let cards = self.cards.borrow();
+                let shown: Vec<ClipCard> = cards
+                    .get(range)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|card| self.card_data(card))
+                    .collect();
+                GridRow {
+                    kind: CARD_ROW,
+                    day: 0,
+                    month: 0,
+                    year: 0,
+                    cards: ModelRc::new(VecModel::from(shown)),
+                }
+            }
+        })
+    }
+
+    fn model_tracker(&self) -> &dyn ModelTracker {
+        &self.notify
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+fn rows(cards: &[Card], columns: usize) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut start = 0;
+    while start < cards.len() {
+        let day = cards[start].day.map(|d| d.day_number());
+        let end = cards[start..]
+            .iter()
+            .position(|card| card.day.map(|d| d.day_number()) != day)
+            .map_or(cards.len(), |offset| start + offset);
+        rows.push(Row::Day(cards[start].day));
+        let mut from = start;
+        while from < end {
+            let to = (from + columns).min(end);
+            rows.push(Row::Cards(from..to));
+            from = to;
+        }
+        start = end;
+    }
+    rows
+}
+
+fn heading(day: Option<LocalTime>, today: Option<LocalTime>) -> (i32, Option<LocalTime>) {
+    let (Some(day), Some(today)) = (day, today) else {
+        return (UNKNOWN_DAY, None);
+    };
+    match today.day_number() - day.day_number() {
+        0 => (TODAY, None),
+        1 => (YESTERDAY, None),
+        _ if day.year == today.year => (THIS_YEAR, Some(day)),
+        _ => (EARLIER_YEAR, Some(day)),
+    }
+}
+
+#[cfg(test)]
+mod tests;

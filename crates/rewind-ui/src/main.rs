@@ -3,8 +3,9 @@
 mod format;
 #[cfg(windows)]
 mod frame;
+mod grid;
 #[cfg(windows)]
-mod sidebar;
+mod library;
 
 use std::process::ExitCode;
 
@@ -59,7 +60,7 @@ fn run() -> Result<(), slint::PlatformError> {
         let _ = slint::quit_event_loop();
     });
     #[cfg(windows)]
-    let _sidebar = sidebar::start(
+    let _library = library::start(
         &app,
         config::load_or_default(&paths::config_file()).0.output_dir,
     );

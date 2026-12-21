@@ -2,8 +2,9 @@ import "fonts/InterVariable.ttf";
 import { Theme } from "theme.slint";
 import { CaptionButtons } from "shell/caption-buttons.slint";
 import { Sidebar, Section, GameEntry } from "shell/sidebar.slint";
+import { ClipGrid, ClipCard, GridRow } from "shell/clip-grid.slint";
 
-export { Theme, Section, GameEntry }
+export { Theme, Section, GameEntry, ClipCard, GridRow }
 
 export component App inherits Window {
     in property <bool> acrylic;
@@ -18,10 +19,25 @@ export component App inherits Window {
     in property <bool> recorder-running: true;
     in-out property <Section> section;
     in-out property <string> section-game;
+    in property <[GridRow]> rows;
+    in property <string> hover-path;
+    in property <image> hover-strip;
+    in property <int> strip-frames;
+    out property <int> grid-columns: clip-grid.columns;
     out property <bool> compact: self.width < Theme.compact-window-width;
     callback minimize-window();
     callback close-window();
     callback open-settings();
+    callback section-changed();
+    callback columns-changed(int);
+    callback hover-clip(string);
+
+    changed section => {
+        root.section-changed();
+    }
+    changed section-game => {
+        root.section-changed();
+    }
 
     title: @tr("Rewind");
     no-frame: true;
@@ -70,14 +86,31 @@ export component App inherits Window {
                     padding-top: Theme.space-20;
                     padding-left: Theme.space-24;
                     padding-right: Theme.space-24;
-                    padding-bottom: Theme.space-20;
-                    alignment: start;
+                    spacing: Theme.space-16;
 
                     Text {
                         text: sidebar.title;
                         color: Theme.text;
                         font-size: Theme.title-size;
                         font-weight: Theme.semibold;
+                        vertical-stretch: 0;
+                    }
+
+                    if root.rows.length == 0: Text {
+                        text: @tr("No clips here yet");
+                        color: Theme.faint;
+                        vertical-alignment: top;
+                    }
+
+                    clip-grid := ClipGrid {
+                        visible: root.rows.length > 0;
+                        vertical-stretch: 1;
+                        rows: root.rows;
+                        hover-path: root.hover-path;
+                        hover-strip: root.hover-strip;
+                        strip-frames: root.strip-frames;
+                        columns-changed(columns) => { root.columns-changed(columns); }
+                        hover-clip(clip) => { root.hover-clip(clip); }
                     }
                 }
             }
