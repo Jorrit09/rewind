@@ -5,6 +5,7 @@ export component GameIcon inherits Rectangle {
     in property <image> icon;
     in property <string> letter;
     in property <bool> active;
+    in property <length> letter-size: Theme.monogram-size;
 
     width: Theme.icon-size;
     height: Theme.icon-size;
@@ -20,7 +21,7 @@ export component GameIcon inherits Rectangle {
     if root.icon.width == 0: Text {
         text: root.letter;
         color: root.active ? Theme.text : Theme.muted;
-        font-size: Theme.monogram-size;
+        font-size: root.letter-size;
         font-weight: Theme.semibold;
     }
 }

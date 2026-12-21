@@ -1,8 +1,10 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { ClipCard, ClipCardView } from "../components/clip-card.slint";
+import { DayHeading, DateOrder } from "../components/day-heading.slint";
+import { ThinScrollBar } from "../components/scroll-bar.slint";
 
-export { ClipCard }
+export { ClipCard, DateOrder }
 
 export struct GridRow {
     // -1 for a row of cards, otherwise the kind of day heading.
@@ -18,57 +20,126 @@ export component ClipGrid inherits Rectangle {
     in property <string> hover-path;
     in property <image> hover-strip;
     in property <int> strip-frames;
-    property <[string]> months: [
-        @tr("January"), @tr("February"), @tr("March"), @tr("April"), @tr("May"), @tr("June"),
-        @tr("July"), @tr("August"), @tr("September"), @tr("October"), @tr("November"), @tr("December"),
-    ];
-    property <length> room: self.width - Theme.scrollbar-room;
+    in property <DateOrder> date-order;
+    // The heading of the day at the top of the list; a card row when there is none.
+    in property <GridRow> sticky;
+    property <length> room: self.width;
     out property <int> columns: Math.clamp(Math.floor((self.room + Theme.grid-gap) / (Theme.card-min-width + Theme.grid-gap)), 1, Theme.max-columns);
     property <length> card-width: (self.room - (self.columns - 1) * Theme.grid-gap) / self.columns;
     callback columns-changed(int);
     callback hover-clip(string);
     callback set-favorite(string, bool);
     callback rename-clip(string, string);
+    callback top-row-changed(int);
+
+    property <length> strip-height: strip-probe.preferred-height + Theme.space-12;
+    // The next day's heading while it pushes the sticky one out: its row, and its text top
+    // measured from the top of the list.
+    property <int> next-index: -1;
+    property <GridRow> next;
+    property <length> next-top;
+    property <bool> pushing: root.next-index >= 0 && root.next-top < root.strip-height;
 
     changed columns => {
         root.columns-changed(self.columns);
     }
+    changed sticky => {
+        root.next-index = -1;
+    }
 
-    ListView {
-        for row[index] in root.rows: VerticalLayout {
-            padding-top: row.kind >= 0 && index > 0 ? Theme.space-8 : 0;
-            padding-bottom: row.kind >= 0 ? Theme.space-12 : Theme.grid-gap;
+    strip-probe := DayHeading {
+        visible: false;
+    }
 
-            if row.kind >= 0: Text {
-                text: row.kind == 0 ? @tr("Today")
-                    : row.kind == 1 ? @tr("Yesterday")
-                    : row.kind == 2 ? @tr("{0} {1}", row.day, root.months[row.month - 1])
-                    : row.kind == 3 ? @tr("{0} {1} {2}", row.day, root.months[row.month - 1], row.year)
-                    : @tr("Unknown date");
-                color: Theme.faint;
-                font-size: Theme.caption-size;
-                font-weight: Theme.medium;
+    VerticalLayout {
+        width: root.width;
+        height: root.height;
+
+        if root.sticky.kind >= 0: Rectangle {
+            height: root.strip-height;
+            clip: true;
+
+            DayHeading {
+                x: 0;
+                y: root.pushing ? Math.min(0, root.next-top) : 0;
+                kind: root.sticky.kind;
+                day: root.sticky.day;
+                month: root.sticky.month;
+                year: root.sticky.year;
+                date-order: root.date-order;
             }
-            if row.kind < 0: HorizontalLayout {
-                spacing: Theme.grid-gap;
-                alignment: start;
+            if root.pushing: DayHeading {
+                x: 0;
+                y: root.strip-height + root.next-top;
+                kind: root.next.kind;
+                day: root.next.day;
+                month: root.next.month;
+                year: root.next.year;
+                date-order: root.date-order;
+            }
+        }
 
-                for card in row.cards: ClipCardView {
-                    width: root.card-width;
-                    card: card;
-                    strip-frames: root.strip-frames;
-                    strip: root.hover-path == card.path ? root.hover-strip : @image-url("");
-                    set-favorite(favorite) => { root.set-favorite(card.path, favorite); }
-                    rename(name) => { root.rename-clip(card.path, name); }
-                    hover(on) => {
-                        if on {
-                            root.hover-clip(card.path);
-                        } else if root.hover-path == card.path {
-                            root.hover-clip("");
+        list := ListView {
+            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+            for row[index] in root.rows: VerticalLayout {
+                property <length> top: self.y + list.content-y;
+                property <bool> at-top: self.top <= 0 && self.top + self.height > 0;
+
+                changed top => {
+                    if self.at-top {
+                        root.top-row-changed(index);
+                    }
+                    if row.kind >= 0 && index > 0 {
+                        if self.top + Theme.space-8 > -root.strip-height && self.top + Theme.space-8 < root.strip-height {
+                            root.next-index = index;
+                            root.next = row;
+                            root.next-top = self.top + Theme.space-8;
+                        } else if root.next-index == index {
+                            root.next-index = -1;
+                        }
+                    }
+                }
+
+                padding-top: row.kind >= 0 && index > 0 ? Theme.space-8 : 0;
+                padding-bottom: row.kind >= 0 && index == 0 ? 0 : row.kind >= 0 ? Theme.space-12 : Theme.grid-gap;
+
+                if row.kind >= 0 && index > 0: DayHeading {
+                    kind: row.kind;
+                    day: row.day;
+                    month: row.month;
+                    year: row.year;
+                    date-order: root.date-order;
+                }
+                if row.kind < 0: HorizontalLayout {
+                    spacing: Theme.grid-gap;
+                    alignment: start;
+
+                    for card in row.cards: ClipCardView {
+                        width: root.card-width;
+                        card: card;
+                        strip-frames: root.strip-frames;
+                        strip: root.hover-path == card.path ? root.hover-strip : @image-url("");
+                        set-favorite(favorite) => { root.set-favorite(card.path, favorite); }
+                        rename(name) => { root.rename-clip(card.path, name); }
+                        hover(on) => {
+                            if on {
+                                root.hover-clip(card.path);
+                            } else if root.hover-path == card.path {
+                                root.hover-clip("");
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    ThinScrollBar {
+        x: root.width + (Theme.space-24 - self.width) / 2;
+        y: list.y;
+        height: list.height - Theme.space-8;
+        visible-length: list.visible-height;
+        content-length: list.content-height;
+        offset <=> list.content-y;
     }
 }
