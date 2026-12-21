@@ -29,14 +29,14 @@ mod usage;
 mod watch;
 mod win;
 
-pub use activity::{CpuMeter, fullscreen_app, on_battery};
+pub use activity::{CpuMeter, fullscreen_app, on_battery, own_window_in_front};
 pub use audio::{AudioError, WasapiAudio};
 pub use autostart::{AutostartError, StartupListAutostart, TaskSchedulerAutostart};
 pub use banner::{Banner, BannerPoster};
 pub use capture::{CaptureError, GpuFrame, WgcCapture};
 pub use child::ChildProcess;
 pub use cleanup::remove_later;
-pub use clock::{local_time, now};
+pub use clock::{local_time, local_time_at, now};
 pub use disk::{DiskSpace, disk_space};
 pub use elevation::running_as_admin;
 pub use fatal::on_fatal_exception;

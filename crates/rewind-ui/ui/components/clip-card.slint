@@ -1,0 +1,143 @@
+import { Theme } from "../theme.slint";
+
+export struct ClipCard {
+    path: string,
+    title: string,
+    details: string,
+    duration: string,
+    seconds: float,
+    favorite: bool,
+    poster: image,
+}
+
+component Badge inherits Rectangle {
+    in property <string> text;
+
+    width: label.preferred-width + 2 * Theme.space-6;
+    height: label.preferred-height + 2 * Theme.space-2;
+    border-radius: Theme.radius-sm;
+    background: Theme.overlay;
+
+    label := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.caption-size;
+    }
+}
+
+export component ClipCardView inherits VerticalLayout {
+    in property <ClipCard> card;
+    // The clip's preview strip while the pointer is on this card.
+    in property <image> strip;
+    in property <int> strip-frames;
+    callback hover(bool);
+
+    pure function two-digits(value: int) -> string {
+        (value < 10 ? "0" : "") + value
+    }
+    pure function clock(seconds: int) -> string {
+        seconds >= 3600
+            ? Math.floor(seconds / 3600) + ":" + root.two-digits(Math.mod(Math.floor(seconds / 60), 60)) + ":" + root.two-digits(Math.mod(seconds, 60))
+            : Math.floor(seconds / 60) + ":" + root.two-digits(Math.mod(seconds, 60))
+    }
+
+    spacing: Theme.space-8;
+
+    thumbnail := Rectangle {
+        property <float> at: clamp(area.mouse-x / self.width, 0, 1);
+        property <bool> scrubbing: area.has-hover && root.card.seconds > 0 && root.strip.width > 0 && root.strip-frames > 0;
+        property <int> slot: Math.min(Math.floor(self.at * root.strip-frames), root.strip-frames - 1);
+        property <int> tile-width: Math.floor(root.strip.width / root.strip-frames);
+        property <int> second: Math.floor(self.at * root.card.seconds);
+
+        height: self.width * 9 / 16;
+        border-radius: Theme.radius-md;
+        background: Theme.selected;
+        clip: true;
+
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.card.poster;
+            image-fit: cover;
+            visible: !thumbnail.scrubbing;
+        }
+        if thumbnail.scrubbing: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.strip;
+            source-clip-x: thumbnail.slot * thumbnail.tile-width;
+            source-clip-y: 0;
+            source-clip-width: thumbnail.tile-width;
+            source-clip-height: root.strip.height;
+            image-fit: cover;
+        }
+
+        if root.card.favorite: Rectangle {
+            x: parent.width - self.width - Theme.space-8;
+            y: Theme.space-8;
+            width: Theme.icon-button-size;
+            height: Theme.icon-button-size;
+            border-radius: Theme.radius-md;
+            background: Theme.overlay;
+
+            Image {
+                source: @image-url("../icons/star-fill.svg");
+                width: Theme.small-icon-size;
+                height: Theme.small-icon-size;
+                colorize: Theme.text;
+            }
+        }
+
+        if root.card.duration != "": Badge {
+            x: parent.width - self.width - Theme.space-8;
+            y: parent.height - self.height - Theme.space-8;
+            text: thumbnail.scrubbing ? root.clock(thumbnail.second) + " / " + root.card.duration : root.card.duration;
+        }
+
+        if thumbnail.scrubbing: Rectangle {
+            x: 0;
+            y: parent.height - self.height;
+            width: parent.width * thumbnail.at;
+            height: Theme.progress-height;
+            background: Theme.accent;
+        }
+        if thumbnail.scrubbing: Rectangle {
+            x: parent.width * thumbnail.at;
+            width: 1px;
+            height: parent.height;
+            background: Theme.scrub-line;
+        }
+
+        Rectangle {
+            border-radius: parent.border-radius;
+            border-width: 1px;
+            border-color: area.has-hover ? Theme.border : Theme.card-border;
+        }
+
+        area := TouchArea {
+            changed has-hover => {
+                root.hover(self.has-hover);
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-2;
+
+        Text {
+            text: root.card.title;
+            color: Theme.text;
+            font-weight: Theme.medium;
+            overflow: elide;
+        }
+        Text {
+            text: root.card.details;
+            color: Theme.faint;
+            font-size: Theme.caption-size;
+            overflow: elide;
+        }
+    }
+}

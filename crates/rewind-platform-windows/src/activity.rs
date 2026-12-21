@@ -2,10 +2,12 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::Threading::GetSystemTimes;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetSystemTimes};
 use windows::Win32::UI::Shell::{
     QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
 };
+
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 use crate::usage::ticks;
 
@@ -17,6 +19,15 @@ pub fn fullscreen_app() -> bool {
         unsafe { SHQueryUserNotificationState() },
         Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
     )
+}
+
+/// Whether the window in front belongs to this process.
+pub fn own_window_in_front() -> bool {
+    let mut process = 0;
+    let window = unsafe { GetForegroundWindow() };
+    !window.is_invalid()
+        && unsafe { GetWindowThreadProcessId(window, Some(&raw mut process)) } != 0
+        && process == unsafe { GetCurrentProcessId() }
 }
 
 /// Whether the pc runs on its battery; a desktop or an unknown state counts as plugged in.
@@ -83,5 +94,6 @@ mod tests {
     fn power_and_fullscreen_can_be_read() {
         let _ = on_battery();
         let _ = fullscreen_app();
+        assert!(!own_window_in_front(), "a test process has no window");
     }
 }

@@ -1,0 +1,70 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ClipCard, ClipCardView } from "../components/clip-card.slint";
+
+export { ClipCard }
+
+export struct GridRow {
+    // -1 for a row of cards, otherwise the kind of day heading.
+    kind: int,
+    day: int,
+    month: int,
+    year: int,
+    cards: [ClipCard],
+}
+
+export component ClipGrid inherits Rectangle {
+    in property <[GridRow]> rows;
+    in property <string> hover-path;
+    in property <image> hover-strip;
+    in property <int> strip-frames;
+    property <[string]> months: [
+        @tr("January"), @tr("February"), @tr("March"), @tr("April"), @tr("May"), @tr("June"),
+        @tr("July"), @tr("August"), @tr("September"), @tr("October"), @tr("November"), @tr("December"),
+    ];
+    property <length> room: self.width - Theme.scrollbar-room;
+    out property <int> columns: Math.clamp(Math.floor((self.room + Theme.grid-gap) / (Theme.card-min-width + Theme.grid-gap)), 1, Theme.max-columns);
+    property <length> card-width: (self.room - (self.columns - 1) * Theme.grid-gap) / self.columns;
+    callback columns-changed(int);
+    callback hover-clip(string);
+
+    changed columns => {
+        root.columns-changed(self.columns);
+    }
+
+    ListView {
+        for row[index] in root.rows: VerticalLayout {
+            padding-top: row.kind >= 0 && index > 0 ? Theme.space-8 : 0;
+            padding-bottom: row.kind >= 0 ? Theme.space-12 : Theme.grid-gap;
+
+            if row.kind >= 0: Text {
+                text: row.kind == 0 ? @tr("Today")
+                    : row.kind == 1 ? @tr("Yesterday")
+                    : row.kind == 2 ? @tr("{0} {1}", row.day, root.months[row.month - 1])
+                    : row.kind == 3 ? @tr("{0} {1} {2}", row.day, root.months[row.month - 1], row.year)
+                    : @tr("Unknown date");
+                color: Theme.faint;
+                font-size: Theme.caption-size;
+                font-weight: Theme.medium;
+            }
+            if row.kind < 0: HorizontalLayout {
+                spacing: Theme.grid-gap;
+                alignment: start;
+
+                for card in row.cards: ClipCardView {
+                    width: root.card-width;
+                    card: card;
+                    strip-frames: root.strip-frames;
+                    strip: root.hover-path == card.path ? root.hover-strip : @image-url("");
+                    hover(on) => {
+                        if on {
+                            root.hover-clip(card.path);
+                        } else if root.hover-path == card.path {
+                            root.hover-clip("");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
