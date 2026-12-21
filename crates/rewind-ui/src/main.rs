@@ -39,6 +39,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), slint::PlatformError> {
+    rewind_media::quiet_ffmpeg_logs();
     slint::BackendSelector::new()
         .with_winit_window_attributes_hook(|attributes| {
             let attributes = attributes

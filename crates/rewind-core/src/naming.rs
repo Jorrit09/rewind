@@ -77,6 +77,31 @@ fn is_reserved(name: &str) -> bool {
             && base.as_bytes()[3].is_ascii_digit())
 }
 
+/// The order in which the user's region writes a date.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DateOrder {
+    #[default]
+    DayMonth,
+    MonthDay,
+    YearFirst,
+}
+
+impl DateOrder {
+    /// Reads the order from a short date pattern such as `d-M-yyyy` or `M/d/yyyy`.
+    pub fn from_pattern(pattern: &str) -> Self {
+        let unquoted: String = pattern.split('\'').step_by(2).collect();
+        let at = |part: char| unquoted.find(part).unwrap_or(usize::MAX);
+        let (year, month, day) = (at('y'), at('M'), at('d'));
+        if year < month && year < day {
+            Self::YearFirst
+        } else if month < day {
+            Self::MonthDay
+        } else {
+            Self::DayMonth
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,5 +170,20 @@ mod tests {
         assert_eq!(safe_name("Command"), "Command");
         assert_eq!(safe_name("Ünïcødé 游戏"), "Ünïcødé 游戏");
         assert_eq!(safe_name(&"x".repeat(200)).chars().count(), 80);
+    }
+
+    #[test]
+    fn date_order_follows_the_region_pattern() {
+        for (pattern, order) in [
+            ("d-M-yyyy", DateOrder::DayMonth),
+            ("dd.MM.yyyy", DateOrder::DayMonth),
+            ("M/d/yyyy", DateOrder::MonthDay),
+            ("yyyy/MM/dd", DateOrder::YearFirst),
+            ("yyyy-MM-dd", DateOrder::YearFirst),
+            ("'day' M/d/yyyy", DateOrder::MonthDay),
+            ("", DateOrder::DayMonth),
+        ] {
+            assert_eq!(DateOrder::from_pattern(pattern), order, "{pattern}");
+        }
     }
 }

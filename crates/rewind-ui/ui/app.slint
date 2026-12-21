@@ -2,18 +2,20 @@ import "fonts/InterVariable.ttf";
 import { Theme } from "theme.slint";
 import { CaptionButtons } from "shell/caption-buttons.slint";
 import { Sidebar, Section, GameEntry, StorageLevel } from "shell/sidebar.slint";
-import { ClipGrid, ClipCard, GridRow } from "shell/clip-grid.slint";
+import { ClipGrid, ClipCard, GridRow, DateOrder } from "shell/clip-grid.slint";
 import { FavoritesEmpty } from "shell/favorites-empty.slint";
+import { PanelHeader } from "shell/panel-header.slint";
 
-export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow }
+export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, DateOrder }
 
 export component App inherits Window {
     in property <bool> acrylic;
     in property <bool> window-maximized;
     in property <bool> maximize-hovered;
     in property <bool> maximize-pressed;
-    in property <string> all-clips;
-    in property <string> favorites;
+    in property <int> all-clips;
+    in property <string> all-size;
+    in property <int> favorites;
     in property <[GameEntry]> games;
     in property <string> storage-free;
     in property <float> storage-used;
@@ -21,10 +23,13 @@ export component App inherits Window {
     in property <bool> recorder-running: true;
     in-out property <Section> section;
     in-out property <string> section-game;
+    in-out property <GameEntry> section-entry;
     in property <[GridRow]> rows;
     in property <string> hover-path;
     in property <image> hover-strip;
     in property <int> strip-frames;
+    in property <DateOrder> date-order;
+    in property <GridRow> sticky-row;
     out property <int> grid-columns: clip-grid.columns;
     out property <bool> compact: self.width < Theme.compact-window-width;
     callback minimize-window();
@@ -35,6 +40,7 @@ export component App inherits Window {
     callback hover-clip(string);
     callback set-favorite(string, bool);
     callback rename-clip(string, string);
+    callback top-row-changed(int);
 
     changed section => {
         root.section-changed();
@@ -58,6 +64,10 @@ export component App inherits Window {
     }
 
     HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
         padding-right: Theme.space-8;
         padding-bottom: Theme.space-8;
 
@@ -65,6 +75,7 @@ export component App inherits Window {
             width: root.compact ? Theme.sidebar-compact-width : Theme.sidebar-width;
             compact: root.compact;
             all-clips: root.all-clips;
+            all-size: root.all-size;
             favorites: root.favorites;
             games: root.games;
             storage-free: root.storage-free;
@@ -73,6 +84,7 @@ export component App inherits Window {
             recorder-running: root.recorder-running;
             section <=> root.section;
             section-game <=> root.section-game;
+            section-entry <=> root.section-entry;
             open-settings => { root.open-settings(); }
         }
 
@@ -93,12 +105,13 @@ export component App inherits Window {
                     padding-right: Theme.space-24;
                     spacing: Theme.space-16;
 
-                    Text {
-                        text: sidebar.title;
-                        color: Theme.text;
-                        font-size: Theme.title-size;
-                        font-weight: Theme.semibold;
+                    PanelHeader {
                         vertical-stretch: 0;
+                        section: root.section;
+                        game: root.section-entry;
+                        title: sidebar.title;
+                        clips: sidebar.shown-clips;
+                        size: sidebar.shown-size;
                     }
 
                     Rectangle {
@@ -112,10 +125,13 @@ export component App inherits Window {
                             hover-path: root.hover-path;
                             hover-strip: root.hover-strip;
                             strip-frames: root.strip-frames;
+                            date-order: root.date-order;
+                            sticky: root.sticky-row;
                             columns-changed(columns) => { root.columns-changed(columns); }
                             hover-clip(clip) => { root.hover-clip(clip); }
                             set-favorite(clip, favorite) => { root.set-favorite(clip, favorite); }
                             rename-clip(clip, name) => { root.rename-clip(clip, name); }
+                            top-row-changed(row) => { root.top-row-changed(row); }
                         }
 
                         if root.rows.length == 0 && root.section == Section.favorites: FavoritesEmpty {

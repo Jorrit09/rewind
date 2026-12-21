@@ -28,16 +28,9 @@ pub fn connect(app: &App) {
 }
 
 pub fn read(library: &Library) -> Result<SidebarClips, LibraryError> {
-    let mut games = library.games()?;
-    games.sort_by(|a, b| {
-        (a.name == NO_GAME_FOLDER)
-            .cmp(&(b.name == NO_GAME_FOLDER))
-            .then(b.clips.cmp(&a.clips))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
     Ok(SidebarClips {
         totals: library.totals()?,
-        games,
+        games: library.games()?,
     })
 }
 
@@ -54,15 +47,18 @@ pub fn show_status(app: &App, status: Status) {
 }
 
 pub fn show_clips(app: &App, clips: SidebarClips) {
-    app.set_all_clips(clips.totals.clips.to_string().into());
-    app.set_favorites(clips.totals.favorites.to_string().into());
+    app.set_all_clips(count(clips.totals.clips));
+    app.set_all_size(size_text(clips.totals.bytes).into());
+    app.set_favorites(count(clips.totals.favorites));
     let entries: Vec<GameEntry> = clips.games.iter().map(entry).collect();
-    if app.get_section() == Section::Game
-        && !entries
+    if app.get_section() == Section::Game {
+        match entries
             .iter()
-            .any(|game| game.folder == app.get_section_game())
-    {
-        app.set_section(Section::All);
+            .find(|game| game.folder == app.get_section_game())
+        {
+            Some(game) => app.set_section_entry(game.clone()),
+            None => app.set_section(Section::All),
+        }
     }
     app.set_games(ModelRc::new(VecModel::from(entries)));
 }
@@ -78,10 +74,15 @@ fn entry(game: &GameSummary) -> GameEntry {
         folder: game.name.as_str().into(),
         name: game.name.as_str().into(),
         letter: letter(&game.name).into(),
-        clips: game.clips.to_string().into(),
+        clips: count(game.clips),
+        size: size_text(game.bytes).into(),
         icon,
         desktop,
     }
+}
+
+fn count(clips: u64) -> i32 {
+    i32::try_from(clips).unwrap_or(i32::MAX)
 }
 
 fn letter(name: &str) -> String {

@@ -136,7 +136,7 @@ impl Index {
     pub fn games(&self) -> rusqlite::Result<Vec<GameSummary>> {
         let mut statement = self.db.prepare_cached(
             "SELECT game, COUNT(*), SUM(size) FROM clips WHERE game IS NOT NULL
-             GROUP BY game ORDER BY game COLLATE NOCASE",
+             GROUP BY game ORDER BY MAX(recorded_ms) DESC, game COLLATE NOCASE",
         )?;
         let rows = statement.query_map([], |row| {
             Ok(GameSummary {

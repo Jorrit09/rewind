@@ -23,6 +23,7 @@ fn named(day: Option<LocalTime>, clip: &str) -> Card {
         game: Some("Game".to_owned()),
         title: "clip".into(),
         details: SharedString::default(),
+        details_in_game: SharedString::default(),
         duration: SharedString::default(),
         seconds: 0.0,
         favorite: false,
@@ -104,10 +105,16 @@ fn grid(cards: Vec<Card>) -> Grid {
     grid
 }
 
-fn favorites(grid: &Grid) -> Vec<(SharedString, bool)> {
+fn shown_cards(grid: &Grid) -> Vec<ClipCard> {
     (0..grid.row_count())
         .filter_map(|row| grid.row_data(row))
         .flat_map(|row| row.cards.iter().collect::<Vec<_>>())
+        .collect()
+}
+
+fn favorites(grid: &Grid) -> Vec<(SharedString, bool)> {
+    shown_cards(grid)
+        .into_iter()
         .map(|card| (card.path, card.favorite))
         .collect()
 }
@@ -151,11 +158,52 @@ fn the_library_confirming_a_favorite_keeps_it() {
 fn a_new_name_shows_at_once_on_its_card() {
     let grid = grid(vec![named(on(21), "a.mp4"), named(on(21), "b.mp4")]);
     grid.set_title("b.mp4", "Triple save");
-    let titles: Vec<SharedString> = (0..grid.row_count())
-        .filter_map(|row| grid.row_data(row))
-        .flat_map(|row| row.cards.iter().collect::<Vec<_>>())
+    let titles: Vec<SharedString> = shown_cards(&grid)
+        .into_iter()
         .map(|card| card.title)
         .collect();
     assert_eq!(titles[1], "Triple save");
     assert_ne!(titles[0], "Triple save");
+}
+
+#[test]
+fn a_game_view_leaves_the_game_out_of_the_details() {
+    let mut clip = card(on(21));
+    clip.details = "12:00 · Game · 5 MB".into();
+    clip.details_in_game = "12:00 · 5 MB".into();
+    let grid = grid(vec![clip]);
+    assert_eq!(shown_cards(&grid)[0].details, "12:00 · Game · 5 MB");
+    grid.show(Shown::Game("Game".to_owned()));
+    assert_eq!(shown_cards(&grid)[0].details, "12:00 · 5 MB");
+}
+
+#[test]
+fn the_sticky_heading_is_the_day_of_the_top_row() {
+    let rows = [
+        Row::Day(on(21)),
+        Row::Cards(0..2),
+        Row::Cards(2..4),
+        Row::Day(on(20)),
+        Row::Cards(4..5),
+    ];
+    let days: Vec<_> = (0..7).map(|top| sticky_row(&rows, top)).collect();
+    assert_eq!(
+        days,
+        [
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(3),
+            Some(3),
+            Some(3)
+        ]
+    );
+    assert_eq!(sticky_row(&[], 0), None);
+}
+
+#[test]
+fn only_a_grid_with_clips_has_a_sticky_heading() {
+    assert_eq!(grid(Vec::new()).sticky().kind, CARD_ROW);
+    assert_eq!(grid(vec![card(on(21))]).sticky().kind, TODAY);
 }

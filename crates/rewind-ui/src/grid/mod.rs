@@ -30,6 +30,7 @@ pub struct Card {
     pub game: Option<String>,
     pub title: SharedString,
     pub details: SharedString,
+    pub details_in_game: SharedString,
     pub duration: SharedString,
     pub seconds: f32,
     pub favorite: bool,
@@ -42,11 +43,13 @@ impl Card {
     pub fn new(clip: &Clip, thumbnails_dir: &Path, local: Option<LocalTime>) -> Self {
         let Thumbnails { poster, strip } = clip.thumbnails(thumbnails_dir);
         let duration = clip.video.as_ref().map(|video| video.duration);
+        let size = size_text(clip.size);
         Self {
             clip: clip.path.clone(),
             game: clip.game.clone(),
             title: clip.name.as_str().into(),
-            details: details_text(local, clip.game.as_deref(), &size_text(clip.size)).into(),
+            details: details_text(local, clip.game.as_deref(), &size).into(),
+            details_in_game: details_text(local, None, &size).into(),
             duration: duration.map(duration_text).unwrap_or_default().into(),
             seconds: duration.map_or(0.0, |d| d.as_secs_f32()),
             favorite: clip.favorite,
@@ -89,6 +92,7 @@ pub struct Grid {
     rows: RefCell<Vec<Row>>,
     columns: Cell<usize>,
     today: Cell<Option<LocalTime>>,
+    top_row: Cell<usize>,
     pictures: Pictures,
     notify: ModelNotify,
 }
@@ -102,6 +106,7 @@ impl Grid {
             rows: RefCell::default(),
             columns: Cell::new(1),
             today: Cell::new(None),
+            top_row: Cell::new(0),
             pictures,
             notify: ModelNotify::default(),
         }
@@ -124,6 +129,21 @@ impl Grid {
         if self.columns.replace(columns) != columns {
             self.rebuild(false);
         }
+    }
+
+    /// The list says which row is at its top.
+    pub fn set_top_row(&self, row: usize) {
+        self.top_row.set(row);
+    }
+
+    /// The heading of the day at the top of the list, or a card row when there is none.
+    pub fn sticky(&self) -> GridRow {
+        sticky_row(&self.rows.borrow(), self.top_row.get())
+            .and_then(|row| self.row_data(row))
+            .unwrap_or(GridRow {
+                kind: CARD_ROW,
+                ..GridRow::default()
+            })
     }
 
     /// Marks a clip as a favorite or not right away, before the library has stored it.
@@ -196,6 +216,7 @@ impl Grid {
         let old_cards = self.cards.replace(cards);
         let old_rows = self.rows.replace(rows);
         if headings_changed || old_rows != *self.rows.borrow() {
+            self.top_row.set(0);
             self.notify.reset();
             return;
         }
@@ -237,7 +258,10 @@ impl Grid {
         ClipCard {
             path: card.clip.to_string_lossy().as_ref().into(),
             title: card.title.clone(),
-            details: card.details.clone(),
+            details: match *self.shown.borrow() {
+                Shown::Game(_) => card.details_in_game.clone(),
+                _ => card.details.clone(),
+            },
             duration: card.duration.clone(),
             seconds: card.seconds,
             favorite: card.favorite,
@@ -292,6 +316,19 @@ impl Model for Grid {
     fn as_any(&self) -> &dyn Any {
         self
     }
+}
+
+/// The day the row at the top of the list belongs to; while a day's own heading is at the top,
+/// the day before stays, so the heading is never shown twice.
+fn sticky_row(rows: &[Row], top: usize) -> Option<usize> {
+    let is_day = |row: &Row| matches!(row, Row::Day(_));
+    let top = top.min(rows.len().checked_sub(1)?);
+    let last = if top > 0 && is_day(&rows[top]) {
+        top - 1
+    } else {
+        top
+    };
+    rows[..=last].iter().rposition(is_day)
 }
 
 fn rows(cards: &[Card], columns: usize) -> Vec<Row> {

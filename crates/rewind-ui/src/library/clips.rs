@@ -2,13 +2,14 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
 
-use rewind_core::naming::{LocalTime, safe_name};
+use rewind_core::naming::{self, LocalTime, safe_name};
 use rewind_core::thumbnail::STRIP_FRAMES;
+use rewind_platform_windows::date_order;
 use slint::{ComponentHandle, Model, ModelRc};
 
 use super::Request;
 use crate::grid::{Card, Grid, Pictures, Shown};
-use crate::ui::{App, Section};
+use crate::ui::{App, DateOrder, Section};
 
 pub fn connect(app: &App, requests: Sender<Request>) {
     let weak = app.as_weak();
@@ -27,12 +28,17 @@ pub fn connect(app: &App, requests: Sender<Request>) {
         });
     }));
     app.set_strip_frames(i32::try_from(STRIP_FRAMES).unwrap_or(0));
+    app.set_date_order(match date_order() {
+        naming::DateOrder::DayMonth => DateOrder::DayMonth,
+        naming::DateOrder::MonthDay => DateOrder::MonthDay,
+        naming::DateOrder::YearFirst => DateOrder::YearFirst,
+    });
     app.set_rows(ModelRc::from(Rc::new(Grid::new(pictures))));
     app.on_section_changed({
         let app = app.as_weak();
         move || {
             if let Some(app) = app.upgrade() {
-                with_grid(&app, |grid| grid.show(shown(&app)));
+                change_grid(&app, |grid| grid.show(shown(&app)));
             }
         }
     });
@@ -40,7 +46,7 @@ pub fn connect(app: &App, requests: Sender<Request>) {
         let app = app.as_weak();
         move |columns| {
             if let Some(app) = app.upgrade() {
-                with_grid(&app, |grid| {
+                change_grid(&app, |grid| {
                     grid.set_columns(usize::try_from(columns).unwrap_or(1))
                 });
             }
@@ -51,7 +57,7 @@ pub fn connect(app: &App, requests: Sender<Request>) {
         let requests = requests.clone();
         move |clip, favorite| {
             let Some(app) = app.upgrade() else { return };
-            with_grid(&app, |grid| grid.set_favorite(&clip, favorite));
+            change_grid(&app, |grid| grid.set_favorite(&clip, favorite));
             let _ = requests.send(Request::Favorite(PathBuf::from(clip.as_str()), favorite));
         }
     });
@@ -65,6 +71,16 @@ pub fn connect(app: &App, requests: Sender<Request>) {
             let name = safe_name(&name);
             with_grid(&app, |grid| grid.set_title(&clip, &name));
             let _ = requests.send(Request::Rename(PathBuf::from(clip.as_str()), name));
+        }
+    });
+    app.on_top_row_changed({
+        let app = app.as_weak();
+        move |row| {
+            if let Some(app) = app.upgrade() {
+                change_grid(&app, |grid| {
+                    grid.set_top_row(usize::try_from(row).unwrap_or(0))
+                });
+            }
         }
     });
     app.on_hover_clip({
@@ -82,7 +98,7 @@ pub fn connect(app: &App, requests: Sender<Request>) {
 }
 
 pub fn show(app: &App, cards: Vec<Card>, today: LocalTime) {
-    with_grid(app, |grid| {
+    change_grid(app, |grid| {
         grid.show(shown(app));
         grid.set_columns(usize::try_from(app.get_grid_columns()).unwrap_or(1));
         grid.set_cards(cards, today);
@@ -102,6 +118,16 @@ fn shown(app: &App) -> Shown {
         Section::All => Shown::All,
         Section::Favorites => Shown::Favorites,
         Section::Game => Shown::Game(app.get_section_game().into()),
+    }
+}
+
+/// Changes the grid and then shows the day heading that is now at the top.
+fn change_grid(app: &App, change: impl FnOnce(&Grid)) {
+    if let Some(sticky) = with_grid(app, |grid| {
+        change(grid);
+        grid.sticky()
+    }) {
+        app.set_sticky_row(sticky);
     }
 }
 

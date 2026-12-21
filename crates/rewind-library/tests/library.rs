@@ -241,7 +241,7 @@ fn a_taken_name_gets_the_next_free_number() {
 }
 
 #[test]
-fn games_are_summed_and_sorted() {
+fn games_are_summed() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     clip(root, "rocket league/A.mp4");
@@ -271,19 +271,44 @@ fn games_are_summed_and_sorted() {
 }
 
 #[cfg(windows)]
-#[test]
-fn newest_clips_come_first() {
+fn clip_at(root: &Path, relative: &str, minutes: u64) -> PathBuf {
     use std::os::windows::fs::FileTimesExt;
 
+    let path = clip(root, relative);
+    let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + minutes * 60);
+    let file = File::options().write(true).open(&path).unwrap();
+    file.set_times(FileTimes::new().set_created(time).set_modified(time))
+        .unwrap();
+    path
+}
+
+#[cfg(windows)]
+#[test]
+fn games_with_the_newest_clip_come_first() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    clip_at(root, "Apex/A.mp4", 0);
+    clip_at(root, "Apex/B.mp4", 5);
+    clip_at(root, "Desktop/A.mp4", 20);
+    clip_at(root, "rocket league/A.mp4", 10);
+    let mut library = Library::in_memory(root).unwrap();
+    library.refresh().unwrap();
+    let games: Vec<String> = library
+        .games()
+        .unwrap()
+        .into_iter()
+        .map(|game| game.name)
+        .collect();
+    assert_eq!(games, ["Desktop", "rocket league", "Apex"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn newest_clips_come_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
     for (name, minutes) in [("Old", 0), ("Newest", 20), ("Middle", 10)] {
-        let path = clip(root, &format!("Game/{name}.mp4"));
-        let time = base + Duration::from_secs(minutes * 60);
-        let file = File::options().write(true).open(path).unwrap();
-        file.set_times(FileTimes::new().set_created(time).set_modified(time))
-            .unwrap();
+        clip_at(root, &format!("Game/{name}.mp4"), minutes);
     }
     let mut library = Library::in_memory(root).unwrap();
     library.refresh().unwrap();
