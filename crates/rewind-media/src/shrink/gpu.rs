@@ -20,7 +20,11 @@ pub(crate) fn cuda_available() -> bool {
 pub(crate) fn frames(
     codecpar: &ffi::AVCodecParameters,
 ) -> Option<(&'static CStr, AVHWFramesContext)> {
-    let decoder = cuda_decoder(codecpar.codec_id)?;
+    let decoder = hardware_decoder(
+        codecpar.codec_id,
+        ffi::AV_PIX_FMT_CUDA,
+        ffi::AV_CODEC_HW_CONFIG_METHOD_HW_FRAMES_CTX,
+    )?;
     let device = AVHWDeviceContext::create(ffi::AV_HWDEVICE_TYPE_CUDA, None, None, 0).ok()?;
     let mut frames = device.hwframe_ctx_alloc();
     let data = frames.data();
@@ -67,26 +71,28 @@ unsafe extern "C" fn prefer_cuda(
     }
 }
 
-fn cuda_decoder(id: ffi::AVCodecID) -> Option<&'static CStr> {
+/// A decoder for `id` that can decode into `pixel_format` frames set up through `method`.
+pub(crate) fn hardware_decoder(
+    id: ffi::AVCodecID,
+    pixel_format: ffi::AVPixelFormat,
+    method: i32,
+) -> Option<&'static CStr> {
     let mut opaque = std::ptr::null_mut();
     loop {
         let codec = unsafe { ffi::av_codec_iterate(&mut opaque).as_ref() }?;
         if codec.id == id
             && unsafe { ffi::av_codec_is_decoder(codec) } != 0
-            && decodes_on_cuda(codec)
+            && decodes_into(codec, pixel_format, method)
         {
             return Some(unsafe { CStr::from_ptr(codec.name) });
         }
     }
 }
 
-fn decodes_on_cuda(codec: &ffi::AVCodec) -> bool {
+fn decodes_into(codec: &ffi::AVCodec, pixel_format: ffi::AVPixelFormat, method: i32) -> bool {
     (0..)
         .map_while(|index| unsafe { ffi::avcodec_get_hw_config(codec, index).as_ref() })
-        .any(|config| {
-            config.pix_fmt == ffi::AV_PIX_FMT_CUDA
-                && config.methods & ffi::AV_CODEC_HW_CONFIG_METHOD_HW_FRAMES_CTX != 0
-        })
+        .any(|config| config.pix_fmt == pixel_format && config.methods & method != 0)
 }
 
 fn ten_bit(format: i32) -> bool {

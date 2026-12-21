@@ -14,6 +14,7 @@ pub mod paths;
 pub mod platform;
 pub mod shrink;
 pub mod status;
+pub mod thumbnail;
 pub mod time;
 pub mod tray;
 pub mod update;

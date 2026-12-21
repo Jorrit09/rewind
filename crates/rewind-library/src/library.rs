@@ -201,6 +201,7 @@ impl Library {
             name: entry.name,
             size: entry.size,
             recorded_ms: entry.recorded_ms,
+            modified_ms: entry.modified_ms,
             video: entry.video,
             favorite: entry.favorite,
         }

@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rewind_core::naming::CLIP_EXTENSION;
+use rewind_core::thumbnail::{millis, modified_ms};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskClip {
@@ -83,7 +83,7 @@ fn add(scan: &mut Scan, game: Option<&str>, file_name: &str, metadata: io::Resul
         return;
     };
     let Ok(metadata) = metadata else { return };
-    let modified_ms = millis(metadata.modified().ok());
+    let modified_ms = modified_ms(&metadata);
     let recorded_ms = match millis(metadata.created().ok()) {
         0 => modified_ms,
         created => created,
@@ -98,10 +98,4 @@ fn add(scan: &mut Scan, game: Option<&str>, file_name: &str, metadata: io::Resul
             recorded_ms,
         },
     );
-}
-
-fn millis(time: Option<SystemTime>) -> i64 {
-    time.and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .and_then(|since| i64::try_from(since.as_millis()).ok())
-        .unwrap_or(0)
 }
