@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { PressArea } from "press-area.slint";
 
 export component NavItem inherits Rectangle {
     in property <string> label;
@@ -39,7 +40,7 @@ export component NavItem inherits Rectangle {
         }
     }
 
-    area := TouchArea {
+    area := PressArea {
         clicked => { root.clicked(); }
     }
 }

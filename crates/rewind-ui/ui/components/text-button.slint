@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { PressArea } from "press-area.slint";
 
 export component TextButton inherits Rectangle {
     in property <string> text;
@@ -21,7 +22,7 @@ export component TextButton inherits Rectangle {
         font-weight: Theme.medium;
     }
 
-    area := TouchArea {
+    area := PressArea {
         clicked => { root.clicked(); }
     }
 }

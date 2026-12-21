@@ -1,0 +1,14 @@
+// Takes the keyboard focus on press, so a text field that is being edited elsewhere closes.
+export component PressArea inherits TouchArea {
+    sink := FocusScope {
+        width: 0;
+        height: 0;
+        focus-on-click: false;
+    }
+
+    pointer-event(event) => {
+        if event.kind == PointerEventKind.down {
+            sink.focus();
+        }
+    }
+}

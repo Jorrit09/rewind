@@ -5,6 +5,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use rewind_core::naming::LocalTime;
 use rewind_core::thumbnail::Thumbnails;
@@ -93,6 +94,8 @@ pub struct Grid {
     columns: Cell<usize>,
     today: Cell<Option<LocalTime>>,
     top_row: Cell<usize>,
+    /// The card models handed out per row, kept so a changed card updates in place.
+    row_cards: RefCell<Vec<Option<Rc<VecModel<ClipCard>>>>>,
     pictures: Pictures,
     notify: ModelNotify,
 }
@@ -107,6 +110,7 @@ impl Grid {
             columns: Cell::new(1),
             today: Cell::new(None),
             top_row: Cell::new(0),
+            row_cards: RefCell::default(),
             pictures,
             notify: ModelNotify::default(),
         }
@@ -114,13 +118,14 @@ impl Grid {
 
     pub fn set_cards(&self, cards: Vec<Card>, today: LocalTime) {
         *self.all.borrow_mut() = cards;
-        let new_day = self.today.replace(Some(today)) != Some(today);
+        let day_number = |day: Option<LocalTime>| day.map(|d| d.day_number());
+        let new_day = day_number(self.today.replace(Some(today))) != day_number(Some(today));
         self.rebuild(new_day);
     }
 
     pub fn show(&self, shown: Shown) {
         if self.shown.replace(shown.clone()) != shown {
-            self.rebuild(false);
+            self.rebuild(true);
         }
     }
 
@@ -170,8 +175,26 @@ impl Grid {
             }
             found
         });
-        if let Some(row) = shown.and_then(|index| self.row_of_card(index)) {
-            self.notify.row_changed(row);
+        if let Some(index) = shown {
+            self.refresh_card(index);
+        }
+    }
+
+    /// Updates a card in the model its row handed out; false when the row has none yet.
+    fn refresh_card(&self, index: usize) -> bool {
+        let Some(row) = self.row_of_card(index) else {
+            return false;
+        };
+        let Some(Row::Cards(range)) = self.rows.borrow().get(row).cloned() else {
+            return false;
+        };
+        let model = self.row_cards.borrow().get(row).cloned().flatten();
+        match (model, self.cards.borrow().get(index)) {
+            (Some(model), Some(card)) => {
+                model.set_row_data(index - range.start, self.card_data(card));
+                true
+            }
+            _ => false,
         }
     }
 
@@ -186,18 +209,18 @@ impl Grid {
     }
 
     pub fn picture_arrived(&self, file: PathBuf, decoded: Decoded) {
-        let row = self.row_of(&file);
+        let index = self.index_of(&file);
         self.pictures.arrived(file, decoded);
-        if let Some(row) = row {
-            self.notify.row_changed(row);
+        if let Some(index) = index {
+            self.refresh_card(index);
         }
     }
 
     /// Asks again for the pictures that were missing, as some may have been made since.
     pub fn retry_missing(&self) {
         for file in self.pictures.retry() {
-            if let Some(row) = self.row_of(&file) {
-                self.notify.row_changed(row);
+            if let Some(index) = self.index_of(&file) {
+                self.refresh_card(index);
             }
         }
     }
@@ -217,34 +240,30 @@ impl Grid {
         let old_rows = self.rows.replace(rows);
         if headings_changed || old_rows != *self.rows.borrow() {
             self.top_row.set(0);
+            self.row_cards.borrow_mut().clear();
             self.notify.reset();
             return;
         }
-        let cards = self.cards.borrow();
-        let changed: Vec<usize> = self
-            .rows
-            .borrow()
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| match row {
-                Row::Cards(range) => cards.get(range.clone()) != old_cards.get(range.clone()),
-                Row::Day(_) => false,
-            })
-            .map(|(index, _)| index)
-            .collect();
-        drop(cards);
-        for row in changed {
-            self.notify.row_changed(row);
+        let changed: Vec<usize> = {
+            let cards = self.cards.borrow();
+            (0..cards.len())
+                .filter(|&index| cards.get(index) != old_cards.get(index))
+                .collect()
+        };
+        for index in changed {
+            if !self.refresh_card(index)
+                && let Some(row) = self.row_of_card(index)
+            {
+                self.notify.row_changed(row);
+            }
         }
     }
 
-    fn row_of(&self, poster: &Path) -> Option<usize> {
-        let index = self
-            .cards
+    fn index_of(&self, poster: &Path) -> Option<usize> {
+        self.cards
             .borrow()
             .iter()
-            .position(|card| card.poster == poster)?;
-        self.row_of_card(index)
+            .position(|card| card.poster == poster)
     }
 
     fn row_of_card(&self, index: usize) -> Option<usize> {
@@ -252,6 +271,27 @@ impl Grid {
             .borrow()
             .iter()
             .position(|row| matches!(row, Row::Cards(range) if range.contains(&index)))
+    }
+
+    fn cards_of_row(&self, row: usize, range: Range<usize>) -> Rc<VecModel<ClipCard>> {
+        if let Some(model) = self.row_cards.borrow().get(row).cloned().flatten() {
+            return model;
+        }
+        let shown: Vec<ClipCard> = self
+            .cards
+            .borrow()
+            .get(range)
+            .unwrap_or_default()
+            .iter()
+            .map(|card| self.card_data(card))
+            .collect();
+        let model = Rc::new(VecModel::from(shown));
+        let mut models = self.row_cards.borrow_mut();
+        if models.len() <= row {
+            models.resize(row + 1, None);
+        }
+        models[row] = Some(model.clone());
+        model
     }
 
     fn card_data(&self, card: &Card) -> ClipCard {
@@ -277,8 +317,8 @@ impl Model for Grid {
         self.rows.borrow().len()
     }
 
-    fn row_data(&self, row: usize) -> Option<GridRow> {
-        let row = self.rows.borrow().get(row)?.clone();
+    fn row_data(&self, row_index: usize) -> Option<GridRow> {
+        let row = self.rows.borrow().get(row_index)?.clone();
         Some(match row {
             Row::Day(day) => {
                 let (kind, date) = heading(day, self.today.get());
@@ -290,22 +330,13 @@ impl Model for Grid {
                     cards: ModelRc::default(),
                 }
             }
-            Row::Cards(range) => {
-                let cards = self.cards.borrow();
-                let shown: Vec<ClipCard> = cards
-                    .get(range)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|card| self.card_data(card))
-                    .collect();
-                GridRow {
-                    kind: CARD_ROW,
-                    day: 0,
-                    month: 0,
-                    year: 0,
-                    cards: ModelRc::new(VecModel::from(shown)),
-                }
-            }
+            Row::Cards(range) => GridRow {
+                kind: CARD_ROW,
+                day: 0,
+                month: 0,
+                year: 0,
+                cards: ModelRc::from(self.cards_of_row(row_index, range)),
+            },
         })
     }
 

@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { PressArea } from "press-area.slint";
 import { OverlayButton } from "overlay-button.slint";
 import { Badge } from "badge.slint";
 import { IconButton } from "icon-button.slint";
@@ -90,7 +91,7 @@ export component ClipCardView inherits VerticalLayout {
             border-color: area.has-hover ? Theme.border : Theme.card-border;
         }
 
-        area := TouchArea {
+        area := PressArea {
             changed has-hover => {
                 root.hover(self.has-hover);
             }
@@ -106,7 +107,7 @@ export component ClipCardView inherits VerticalLayout {
         }
     }
 
-    info := TouchArea {
+    info := PressArea {
         double-clicked => { root.renaming = true; }
 
         VerticalLayout {
