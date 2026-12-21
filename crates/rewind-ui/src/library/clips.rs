@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
 
-use rewind_core::naming::LocalTime;
+use rewind_core::naming::{LocalTime, safe_name};
 use rewind_core::thumbnail::STRIP_FRAMES;
 use slint::{ComponentHandle, Model, ModelRc};
 
@@ -48,10 +48,23 @@ pub fn connect(app: &App, requests: Sender<Request>) {
     });
     app.on_set_favorite({
         let app = app.as_weak();
+        let requests = requests.clone();
         move |clip, favorite| {
             let Some(app) = app.upgrade() else { return };
             with_grid(&app, |grid| grid.set_favorite(&clip, favorite));
             let _ = requests.send(Request::Favorite(PathBuf::from(clip.as_str()), favorite));
+        }
+    });
+    app.on_rename_clip({
+        let app = app.as_weak();
+        move |clip, name| {
+            let Some(app) = app.upgrade() else { return };
+            if name.trim().is_empty() {
+                return;
+            }
+            let name = safe_name(&name);
+            with_grid(&app, |grid| grid.set_title(&clip, &name));
+            let _ = requests.send(Request::Rename(PathBuf::from(clip.as_str()), name));
         }
     });
     app.on_hover_clip({

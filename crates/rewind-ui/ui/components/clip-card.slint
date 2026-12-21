@@ -1,6 +1,8 @@
 import { Theme } from "../theme.slint";
 import { OverlayButton } from "overlay-button.slint";
 import { Badge } from "badge.slint";
+import { IconButton } from "icon-button.slint";
+import { RenameField } from "rename-field.slint";
 
 export struct ClipCard {
     path: string,
@@ -19,6 +21,9 @@ export component ClipCardView inherits VerticalLayout {
     in property <int> strip-frames;
     callback hover(bool);
     callback set-favorite(bool);
+    callback rename(string);
+
+    property <bool> renaming;
 
     pure function two-digits(value: int) -> string {
         (value < 10 ? "0" : "") + value
@@ -28,8 +33,6 @@ export component ClipCardView inherits VerticalLayout {
             ? Math.floor(seconds / 3600) + ":" + root.two-digits(Math.mod(Math.floor(seconds / 60), 60)) + ":" + root.two-digits(Math.mod(seconds, 60))
             : Math.floor(seconds / 60) + ":" + root.two-digits(Math.mod(seconds, 60))
     }
-
-    spacing: Theme.space-8;
 
     thumbnail := Rectangle {
         property <float> at: clamp(area.mouse-x / self.width, 0, 1);
@@ -103,22 +106,64 @@ export component ClipCardView inherits VerticalLayout {
         }
     }
 
-    VerticalLayout {
-        padding-left: Theme.space-2;
-        padding-right: Theme.space-2;
-        spacing: Theme.space-2;
+    info := TouchArea {
+        double-clicked => { root.renaming = true; }
 
-        Text {
-            text: root.card.title;
-            color: Theme.text;
-            font-weight: Theme.medium;
-            overflow: elide;
-        }
-        Text {
-            text: root.card.details;
-            color: Theme.faint;
-            font-size: Theme.caption-size;
-            overflow: elide;
+        VerticalLayout {
+            padding-top: Theme.space-8;
+            spacing: Theme.space-2;
+
+            Rectangle {
+                height: title-row.preferred-height;
+
+                title-row := HorizontalLayout {
+                    padding-left: Theme.space-2;
+                    padding-right: Theme.space-2;
+                    spacing: Theme.space-4;
+                    alignment: start;
+
+                    Text {
+                        text: root.card.title;
+                        color: Theme.text;
+                        font-weight: Theme.medium;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        opacity: root.renaming ? 0 : 1;
+                    }
+                    IconButton {
+                        size: Theme.inline-button-size;
+                        icon-size: Theme.small-icon-size;
+                        icon: @image-url("../icons/pencil.svg");
+                        label: @tr("Rename");
+                        visible: (area.has-hover || info.has-hover) && !root.renaming;
+                        clicked => { root.renaming = true; }
+                    }
+                }
+
+                if root.renaming: RenameField {
+                    width: parent.width;
+                    y: (parent.height - self.height) / 2;
+                    text: root.card.title;
+                    accepted(name) => {
+                        root.renaming = false;
+                        if name != root.card.title {
+                            root.rename(name);
+                        }
+                    }
+                    cancelled => { root.renaming = false; }
+                }
+            }
+            HorizontalLayout {
+                padding-left: Theme.space-2;
+                padding-right: Theme.space-2;
+
+                Text {
+                    text: root.card.details;
+                    color: Theme.faint;
+                    font-size: Theme.caption-size;
+                    overflow: elide;
+                }
+            }
         }
     }
 }

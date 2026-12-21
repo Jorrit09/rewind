@@ -1,0 +1,73 @@
+import { Theme } from "../theme.slint";
+
+// Edits a name in place: Enter or clicking away saves, Escape cancels.
+export component RenameField inherits Rectangle {
+    in property <string> text;
+    callback accepted(string);
+    callback cancelled();
+
+    property <bool> done;
+
+    function finish(save: bool) {
+        if root.done {
+            return;
+        }
+        root.done = true;
+        if save {
+            root.accepted(input.text);
+        } else {
+            root.cancelled();
+        }
+    }
+
+    height: Theme.field-height;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.field-focus-border;
+    background: Theme.hover;
+
+    Rectangle {
+        x: Theme.field-padding;
+        width: parent.width - 2 * Theme.field-padding;
+        clip: true;
+
+        input := TextInput {
+            x: 0;
+            width: max(parent.width, self.preferred-width);
+            height: parent.height;
+            text: root.text;
+            color: Theme.text;
+            font-weight: Theme.medium;
+            vertical-alignment: center;
+            single-line: true;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.text;
+            accessible-label: @tr("Clip name");
+
+            init => {
+                self.focus();
+                self.select-all();
+            }
+            cursor-position-changed(position) => {
+                if position.x + self.x < 0 {
+                    self.x = -position.x;
+                } else if position.x + self.x > parent.width - Theme.caret-room {
+                    self.x = parent.width - Theme.caret-room - position.x;
+                }
+            }
+            accepted => { root.finish(true); }
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.finish(false);
+                    return accept;
+                }
+                reject
+            }
+            changed has-focus => {
+                if !self.has-focus {
+                    root.finish(true);
+                }
+            }
+        }
+    }
+}

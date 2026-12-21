@@ -37,6 +37,7 @@ pub struct Feed {
 pub enum Request {
     Refresh,
     Favorite(PathBuf, bool),
+    Rename(PathBuf, String),
 }
 
 struct Snapshot {
@@ -135,19 +136,34 @@ fn feed(
             match request {
                 Request::Refresh => clips_changed = true,
                 Request::Favorite(clip, favorite) => {
-                    let stored = match &library {
-                        Some(library) => library
-                            .set_favorite(&clip, favorite)
-                            .map_err(|error| error.to_string()),
-                        None => Err("the library is not open".to_owned()),
-                    };
-                    if let Err(error) = stored {
-                        tracing::warn!(clip = %clip.display(), "cannot change the favorite: {error}");
-                    }
+                    change(library.as_ref(), &clip, "change the favorite", |library| {
+                        library.set_favorite(&clip, favorite)
+                    });
+                    clips_changed = true;
+                }
+                Request::Rename(clip, name) => {
+                    change(library.as_ref(), &clip, "rename the clip", |library| {
+                        library.rename(&clip, &name).map(|_| ())
+                    });
                     clips_changed = true;
                 }
             }
         }
+    }
+}
+
+fn change(
+    library: Option<&Library>,
+    clip: &Path,
+    what: &str,
+    act: impl FnOnce(&Library) -> Result<(), LibraryError>,
+) {
+    let done = match library {
+        Some(library) => act(library).map_err(|error| error.to_string()),
+        None => Err("the library is not open".to_owned()),
+    };
+    if let Err(error) = done {
+        tracing::warn!(clip = %clip.display(), "cannot {what}: {error}");
     }
 }
 

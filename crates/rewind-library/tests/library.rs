@@ -198,15 +198,12 @@ fn renaming_changes_the_file_and_keeps_the_favorite() {
     assert_eq!(clip.name, "Triple save in overtime");
     assert!(library.refresh().unwrap().is_empty());
 
-    assert!(matches!(
-        library.rename(&renamed, "B"),
-        Err(LibraryError::NameTaken(_))
-    ));
-    assert!(matches!(
-        library.rename(&renamed, "b"),
-        Err(LibraryError::NameTaken(_))
-    ));
-    assert!(b.exists());
+    let numbered = library.rename(&renamed, "B").unwrap();
+    assert_eq!(numbered, root.join("Game").join("B (2).mp4"));
+    assert!(b.exists() && numbered.exists());
+    let lower = library.rename(&numbered, "b").unwrap();
+    assert_eq!(lower.file_name().unwrap(), "b (2).mp4");
+    let renamed = library.rename(&lower, "Triple save in overtime").unwrap();
     assert_eq!(
         library.rename(&renamed, "Triple save in overtime").unwrap(),
         renamed
@@ -225,6 +222,22 @@ fn renaming_changes_the_file_and_keeps_the_favorite() {
         library.rename(&root.join("Game/Gone.mp4"), "X"),
         Err(LibraryError::NotInLibrary(_))
     ));
+}
+
+#[test]
+fn a_taken_name_gets_the_next_free_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let a = clip(root, "Game/A.mp4");
+    clip(root, "Game/Goal.mp4");
+    clip(root, "Game/Goal (2).mp4");
+    clip(root, "Other/Goal.mp4");
+    let mut library = Library::in_memory(root).unwrap();
+    library.refresh().unwrap();
+
+    let renamed = library.rename(&a, "Goal").unwrap();
+    assert_eq!(renamed, root.join("Game").join("Goal (3).mp4"));
+    assert_eq!(library.get(&renamed).unwrap().unwrap().name, "Goal (3)");
 }
 
 #[test]

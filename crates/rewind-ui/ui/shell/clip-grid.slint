@@ -28,6 +28,7 @@ export component ClipGrid inherits Rectangle {
     callback columns-changed(int);
     callback hover-clip(string);
     callback set-favorite(string, bool);
+    callback rename-clip(string, string);
 
     changed columns => {
         root.columns-changed(self.columns);
@@ -58,6 +59,7 @@ export component ClipGrid inherits Rectangle {
                     strip-frames: root.strip-frames;
                     strip: root.hover-path == card.path ? root.hover-strip : @image-url("");
                     set-favorite(favorite) => { root.set-favorite(card.path, favorite); }
+                    rename(name) => { root.rename-clip(card.path, name); }
                     hover(on) => {
                         if on {
                             root.hover-clip(card.path);

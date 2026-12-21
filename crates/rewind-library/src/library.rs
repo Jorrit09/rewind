@@ -14,6 +14,7 @@ use crate::scan::{DiskClip, Scan, clip_name, full_path, relative_path, scan};
 
 const MAX_PROBE_THREADS: usize = 8;
 const RETRY_NEXT_TIME: i64 = -1;
+const MAX_NAME_NUMBER: u32 = 999;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
@@ -164,34 +165,37 @@ impl Library {
         }
     }
 
-    /// Renames the clip's file and returns its new path. Never replaces another clip.
+    /// Renames the clip's file and returns its new path. Never replaces another clip: a name
+    /// that is taken gets a number, like "Name (2)".
     pub fn rename(&self, path: &Path, new_name: &str) -> Result<PathBuf, LibraryError> {
         let not_found = || LibraryError::NotInLibrary(path.to_owned());
         let relative = self.relative(path).ok_or_else(not_found)?;
         let entry = self.index.clip(&relative)?.ok_or_else(not_found)?;
-        let name = safe_name(new_name);
-        if name == entry.name {
-            return Ok(path.to_owned());
-        }
-        let file_name = format!("{name}.{CLIP_EXTENSION}");
-        let target_relative = relative_path(entry.game.as_deref(), &file_name);
-        let target = full_path(&self.root, &target_relative);
-        if name.to_lowercase() == entry.name.to_lowercase() {
-            fs::rename(path, &target)?;
-        } else {
-            match fs::hard_link(path, &target) {
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    return Err(LibraryError::NameTaken(name));
+        let wanted = safe_name(new_name);
+        for number in 1..=MAX_NAME_NUMBER {
+            let name = numbered(&wanted, number);
+            if name == entry.name {
+                return Ok(path.to_owned());
+            }
+            let file_name = format!("{name}.{CLIP_EXTENSION}");
+            let target_relative = relative_path(entry.game.as_deref(), &file_name);
+            let target = full_path(&self.root, &target_relative);
+            if name.to_lowercase() == entry.name.to_lowercase() {
+                fs::rename(path, &target)?;
+            } else {
+                match fs::hard_link(path, &target) {
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                    result => result?,
                 }
-                result => result?,
+                if let Err(error) = fs::remove_file(path) {
+                    let _ = fs::remove_file(&target);
+                    return Err(error.into());
+                }
             }
-            if let Err(error) = fs::remove_file(path) {
-                let _ = fs::remove_file(&target);
-                return Err(error.into());
-            }
+            self.index.move_clip(&relative, &target_relative, &name)?;
+            return Ok(target);
         }
-        self.index.move_clip(&relative, &target_relative, &name)?;
-        Ok(target)
+        Err(LibraryError::NameTaken(wanted))
     }
 
     fn clip(&self, entry: Entry) -> Clip {
@@ -221,6 +225,14 @@ impl Library {
             [game, file] => clip_name(file).map(|_| relative_path(Some(game), file)),
             _ => None,
         }
+    }
+}
+
+fn numbered(name: &str, number: u32) -> String {
+    if number == 1 {
+        name.to_owned()
+    } else {
+        format!("{name} ({number})")
     }
 }
 
