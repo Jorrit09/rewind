@@ -6,7 +6,7 @@ use rsmpeg::avutil::{AVDictionary, AVFrame, AVHWDeviceContext};
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
-use super::ThumbnailError;
+use super::PictureError;
 use crate::shrink::gpu;
 
 /// More threads only decode frames ahead that are thrown away after the next seek.
@@ -24,13 +24,13 @@ pub(super) struct Video {
 }
 
 impl Video {
-    pub fn open(input: &AVFormatContextInput, on_gpu: bool) -> Result<Self, ThumbnailError> {
+    pub fn open(input: &AVFormatContextInput, on_gpu: bool) -> Result<Self, PictureError> {
         let (index, stream) = input
             .streams()
             .iter()
             .enumerate()
             .find(|(_, stream)| stream.codecpar().codec_type == ffi::AVMEDIA_TYPE_VIDEO)
-            .ok_or(ThumbnailError::NoVideo)?;
+            .ok_or(PictureError::NoVideo)?;
         let codecpar = stream.codecpar();
         let codec = if on_gpu {
             gpu::hardware_decoder(
@@ -42,7 +42,7 @@ impl Video {
         } else {
             AVCodec::find_decoder(codecpar.codec_id)
         }
-        .ok_or(ThumbnailError::Missing("decoder"))?;
+        .ok_or(PictureError::Missing("decoder"))?;
         let mut decoder = AVCodecContext::new(&codec);
         decoder.apply_codecpar(&codecpar)?;
         decoder.set_pkt_timebase(stream.time_base);
@@ -66,7 +66,7 @@ impl Video {
         &mut self,
         input: &mut AVFormatContextInput,
         at_us: i64,
-    ) -> Result<Option<AVFrame>, ThumbnailError> {
+    ) -> Result<Option<AVFrame>, PictureError> {
         input.seek(-1, at_us, ffi::AVSEEK_FLAG_BACKWARD as i32)?;
         self.decoder.flush_buffers();
         while let Some(packet) = input.read_packet()? {
@@ -88,10 +88,10 @@ impl Video {
         }
     }
 
-    fn in_memory(&self, frame: AVFrame) -> Result<AVFrame, ThumbnailError> {
+    fn in_memory(&self, frame: AVFrame) -> Result<AVFrame, PictureError> {
         if frame.hw_frames_ctx.is_null() {
             if self.on_gpu {
-                return Err(ThumbnailError::Missing("decoding on the graphics card"));
+                return Err(PictureError::Missing("decoding on the graphics card"));
             }
             return Ok(frame);
         }
@@ -101,7 +101,7 @@ impl Video {
     }
 }
 
-fn device() -> Result<AVHWDeviceContext, ThumbnailError> {
+fn device() -> Result<AVHWDeviceContext, PictureError> {
     DEVICE.with_borrow_mut(|device| {
         if let Some(device) = device {
             return Ok(device.clone());

@@ -1,0 +1,203 @@
+import { Theme } from "../theme.slint";
+import { NavItem, NavIcon } from "../components/nav-item.slint";
+import { GameIcon } from "../components/game-icon.slint";
+import { IconButton } from "../components/icon-button.slint";
+
+export enum Section { all, favorites, game }
+
+export struct GameEntry {
+    folder: string,
+    name: string,
+    letter: string,
+    clips: string,
+    icon: image,
+    desktop: bool,
+}
+
+export component Sidebar inherits VerticalLayout {
+    in property <bool> compact;
+    in property <string> all-clips;
+    in property <string> favorites;
+    in property <[GameEntry]> games;
+    // Empty while the free space is unknown.
+    in property <string> storage-free;
+    in property <float> storage-used;
+    in property <bool> recorder-running: true;
+    in-out property <Section> section;
+    in-out property <string> section-game;
+    in-out property <string> section-name;
+    out property <string> title: root.section == Section.all ? @tr("All clips")
+        : root.section == Section.favorites ? @tr("Favorites")
+        : root.section-name;
+    callback open-settings();
+
+    padding-left: Theme.space-8;
+    padding-right: Theme.space-8;
+    padding-bottom: Theme.space-4;
+    spacing: Theme.space-2;
+
+    HorizontalLayout {
+        height: Theme.brand-height;
+        padding-left: root.compact ? 0 : Theme.brand-inset;
+        alignment: root.compact ? center : start;
+
+        VerticalLayout {
+            alignment: center;
+
+            if root.compact: Image {
+                source: @image-url("../icons/symbol.svg");
+                width: Theme.symbol-size;
+                height: Theme.symbol-size;
+            }
+            if !root.compact: Image {
+                source: @image-url("../icons/logo.svg");
+                width: Theme.logo-width;
+                height: Theme.logo-height;
+            }
+        }
+    }
+
+    all := NavItem {
+        label: @tr("All clips");
+        count: root.all-clips;
+        compact: root.compact;
+        selected: root.section == Section.all;
+        clicked => { root.section = Section.all; }
+
+        NavIcon {
+            source: @image-url("../icons/film.svg");
+            active: all.active;
+        }
+    }
+
+    favorites := NavItem {
+        label: @tr("Favorites");
+        count: root.favorites;
+        compact: root.compact;
+        selected: root.section == Section.favorites;
+        clicked => { root.section = Section.favorites; }
+
+        NavIcon {
+            source: @image-url("../icons/star.svg");
+            active: favorites.active;
+        }
+    }
+
+    Flickable {
+        vertical-stretch: 1;
+        viewport-height: games.preferred-height;
+
+        games := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            spacing: Theme.space-2;
+
+            if root.games.length > 0 && !root.compact: HorizontalLayout {
+                padding-top: Theme.space-16;
+                padding-bottom: Theme.space-6;
+                padding-left: Theme.brand-inset;
+
+                Text {
+                    text: @tr("Games");
+                    color: Theme.faint;
+                    font-size: Theme.caption-size;
+                    font-weight: Theme.medium;
+                }
+            }
+            if root.games.length > 0 && root.compact: Rectangle {
+                height: Theme.space-16;
+            }
+
+            for game in root.games: item := NavItem {
+                label: game.desktop ? @tr("Desktop") : game.name;
+                count: game.clips;
+                compact: root.compact;
+                selected: root.section == Section.game && root.section-game == game.folder;
+                clicked => {
+                    root.section = Section.game;
+                    root.section-game = game.folder;
+                    root.section-name = self.label;
+                }
+
+                if game.desktop: NavIcon {
+                    source: @image-url("../icons/monitor.svg");
+                    active: item.active;
+                }
+                if !game.desktop: GameIcon {
+                    icon: game.icon;
+                    letter: game.letter;
+                    active: item.active;
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        vertical-stretch: 0;
+        padding-top: Theme.space-8;
+        padding-left: root.compact ? 0 : Theme.brand-inset;
+        padding-right: root.compact ? 0 : Theme.space-4;
+        padding-bottom: Theme.space-6;
+        spacing: Theme.space-12;
+
+        if root.storage-free != "": VerticalLayout {
+            padding-right: root.compact ? 0 : Theme.space-6;
+            spacing: Theme.space-6;
+
+            Rectangle {
+                height: Theme.meter-height;
+                border-radius: Theme.radius-full;
+                background: Theme.selected;
+                clip: true;
+
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.storage-used, 0, 1);
+                    height: parent.height;
+                    border-radius: Theme.radius-full;
+                    background: Theme.meter;
+                }
+            }
+            if !root.compact: Text {
+                text: @tr("{} free", root.storage-free);
+                color: Theme.faint;
+                font-size: Theme.caption-size;
+            }
+        }
+
+        if !root.compact: HorizontalLayout {
+            spacing: Theme.space-8;
+
+            if !root.recorder-running: VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: Theme.status-dot-size;
+                    height: Theme.status-dot-size;
+                    border-radius: Theme.status-dot-size / 2;
+                    background: Theme.faint;
+                }
+            }
+            Text {
+                text: root.recorder-running ? "" : @tr("Not running");
+                color: Theme.muted;
+                font-size: Theme.caption-size;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: @image-url("../icons/settings.svg");
+                clicked => { root.open-settings(); }
+            }
+        }
+        if root.compact: HorizontalLayout {
+            alignment: center;
+
+            IconButton {
+                icon: @image-url("../icons/settings.svg");
+                clicked => { root.open-settings(); }
+            }
+        }
+    }
+}

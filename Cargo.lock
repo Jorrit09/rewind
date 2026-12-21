@@ -3834,6 +3834,7 @@ version = "0.4.1"
 dependencies = [
  "rewind-build",
  "rewind-core",
+ "rewind-library",
  "rewind-platform-windows",
  "slint",
  "slint-build",

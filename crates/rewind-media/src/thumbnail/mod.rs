@@ -1,4 +1,4 @@
-mod jpeg;
+pub(crate) mod encode;
 mod picture;
 mod video;
 
@@ -19,7 +19,7 @@ use picture::Canvas;
 use video::Video;
 
 #[derive(Debug, thiserror::Error)]
-pub enum ThumbnailError {
+pub enum PictureError {
     #[error("the path is not valid UTF-8 or contains a NUL")]
     Path,
     #[error("the clip has no video")]
@@ -34,12 +34,12 @@ pub enum ThumbnailError {
 
 /// Makes the poster and the hover preview of `clip`, decoding on the graphics card when it
 /// can. Each picture is written next to its final name first, so a reader never sees half of one.
-pub fn make_thumbnails(clip: &Path, thumbnails: &Thumbnails) -> Result<(), ThumbnailError> {
+pub fn make_thumbnails(clip: &Path, thumbnails: &Thumbnails) -> Result<(), PictureError> {
     make(clip, thumbnails, true)
 }
 
-fn make(clip: &Path, thumbnails: &Thumbnails, on_gpu: bool) -> Result<(), ThumbnailError> {
-    let path = c_path(clip).map_err(|_| ThumbnailError::Path)?;
+fn make(clip: &Path, thumbnails: &Thumbnails, on_gpu: bool) -> Result<(), PictureError> {
+    let path = c_path(clip).map_err(|_| PictureError::Path)?;
     let mut input = AVFormatContextInput::open(&path)?;
     let mut video = match Video::open(&input, on_gpu) {
         Err(_) if on_gpu => Video::open(&input, false)?,
@@ -70,13 +70,13 @@ fn make(clip: &Path, thumbnails: &Thumbnails, on_gpu: bool) -> Result<(), Thumbn
         }
     }
     if !poster.drawn() {
-        return Err(ThumbnailError::NoVideo);
+        return Err(PictureError::NoVideo);
     }
     if let Some(dir) = thumbnails.poster.parent() {
         fs::create_dir_all(dir)?;
     }
-    write(&thumbnails.strip, &jpeg::encode(strip.frame())?)?;
-    write(&thumbnails.poster, &jpeg::encode(poster.frame())?)
+    write(&thumbnails.strip, &encode::jpeg(strip.frame())?)?;
+    write(&thumbnails.poster, &encode::jpeg(poster.frame())?)
 }
 
 fn slot_time(duration_us: i64, slot: u32) -> i64 {
@@ -84,7 +84,7 @@ fn slot_time(duration_us: i64, slot: u32) -> i64 {
     (duration_us as f64 * fraction) as i64
 }
 
-fn write(file: &Path, data: &[u8]) -> Result<(), ThumbnailError> {
+pub(crate) fn write(file: &Path, data: &[u8]) -> Result<(), PictureError> {
     static WRITES: AtomicU64 = AtomicU64::new(0);
     let mut temporary = file.as_os_str().to_owned();
     temporary.push(format!(

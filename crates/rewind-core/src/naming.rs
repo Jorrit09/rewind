@@ -10,7 +10,7 @@ pub struct LocalTime {
 
 pub const CLIP_EXTENSION: &str = "mp4";
 const FALLBACK: &str = "Clip";
-const NO_GAME: &str = "Desktop";
+pub const NO_GAME_FOLDER: &str = "Desktop";
 const MAX_PREFIX_CHARS: usize = 80;
 
 pub fn clip_stem(prefix: &str, time: LocalTime) -> String {
@@ -30,7 +30,7 @@ fn stamped(name: &str, time: LocalTime) -> String {
 }
 
 pub fn clip_place(game: Option<&str>, time: LocalTime) -> (String, String) {
-    let folder = safe_name(game.unwrap_or(NO_GAME));
+    let folder = safe_name(game.unwrap_or(NO_GAME_FOLDER));
     let stem = stamped(&folder, time);
     (folder, stem)
 }

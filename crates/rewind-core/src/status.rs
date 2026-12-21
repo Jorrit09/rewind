@@ -1,3 +1,5 @@
+pub const RECORDER_INSTANCE: &str = "Rewind.Recorder";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecorderStatus {
     Recording,
