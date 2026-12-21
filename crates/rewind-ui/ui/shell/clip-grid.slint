@@ -27,6 +27,7 @@ export component ClipGrid inherits Rectangle {
     property <length> card-width: (self.room - (self.columns - 1) * Theme.grid-gap) / self.columns;
     callback columns-changed(int);
     callback hover-clip(string);
+    callback set-favorite(string, bool);
 
     changed columns => {
         root.columns-changed(self.columns);
@@ -56,6 +57,7 @@ export component ClipGrid inherits Rectangle {
                     card: card;
                     strip-frames: root.strip-frames;
                     strip: root.hover-path == card.path ? root.hover-strip : @image-url("");
+                    set-favorite(favorite) => { root.set-favorite(card.path, favorite); }
                     hover(on) => {
                         if on {
                             root.hover-clip(card.path);

@@ -30,7 +30,13 @@ const KEEP_UNKNOWN_PICTURES: Duration = Duration::from_secs(3600);
 pub struct Feed {
     _clips_watch: Option<FileWatch>,
     _pictures_watch: Option<FileWatch>,
-    _changed: Sender<()>,
+    _requests: Sender<Request>,
+}
+
+/// What the library thread is asked to do.
+pub enum Request {
+    Refresh,
+    Favorite(PathBuf, bool),
 }
 
 struct Snapshot {
@@ -40,16 +46,16 @@ struct Snapshot {
 }
 
 pub fn start(app: &App, clips: PathBuf) -> Feed {
+    let (requests, received) = mpsc::channel();
     sidebar::connect(app);
-    clips::connect(app);
-    let (changed, changes) = mpsc::channel();
+    clips::connect(app, requests.clone());
     if let Err(error) = fs::create_dir_all(&clips) {
         tracing::warn!(folder = %clips.display(), "cannot create the clips folder: {error}");
     }
     let watch = FileWatch::folder(&clips, {
-        let changed = changed.clone();
+        let requests = requests.clone();
         Box::new(move || {
-            let _ = changed.send(());
+            let _ = requests.send(Request::Refresh);
         })
     })
     .inspect_err(|error| tracing::warn!("cannot watch the clips folder: {error}"))
@@ -59,14 +65,14 @@ pub fn start(app: &App, clips: PathBuf) -> Feed {
     let app = app.as_weak();
     let spawned = thread::Builder::new()
         .name(FEED_THREAD.to_owned())
-        .spawn(move || feed(&app, &clips, &changes, missing.as_ref()));
+        .spawn(move || feed(&app, &clips, &received, missing.as_ref()));
     if let Err(error) = spawned {
         tracing::error!("cannot start the library thread: {error}");
     }
     Feed {
         _clips_watch: watch,
         _pictures_watch: pictures_watch,
-        _changed: changed,
+        _requests: requests,
     }
 }
 
@@ -89,7 +95,7 @@ fn watch_pictures(app: &App) -> Option<FileWatch> {
 fn feed(
     app: &Weak<App>,
     root: &Path,
-    changes: &Receiver<()>,
+    requests: &Receiver<Request>,
     missing: Option<&Sender<Vec<Missing>>>,
 ) {
     let mut library = None;
@@ -119,13 +125,28 @@ fn feed(
             shown = Some(status);
             show(app, snapshot, status);
         }
-        match changes.recv_timeout(CHECK_EVERY) {
-            Ok(()) => {
-                while changes.try_recv().is_ok() {}
-                clips_changed = true;
-            }
-            Err(RecvTimeoutError::Timeout) => clips_changed = false,
+        clips_changed = false;
+        let first = match requests.recv_timeout(CHECK_EVERY) {
+            Ok(request) => request,
+            Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
+        };
+        for request in std::iter::once(first).chain(requests.try_iter()) {
+            match request {
+                Request::Refresh => clips_changed = true,
+                Request::Favorite(clip, favorite) => {
+                    let stored = match &library {
+                        Some(library) => library
+                            .set_favorite(&clip, favorite)
+                            .map_err(|error| error.to_string()),
+                        None => Err("the library is not open".to_owned()),
+                    };
+                    if let Err(error) = stored {
+                        tracing::warn!(clip = %clip.display(), "cannot change the favorite: {error}");
+                    }
+                    clips_changed = true;
+                }
+            }
         }
     }
 }

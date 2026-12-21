@@ -1,13 +1,16 @@
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc::Sender;
 
 use rewind_core::naming::LocalTime;
 use rewind_core::thumbnail::STRIP_FRAMES;
 use slint::{ComponentHandle, Model, ModelRc};
 
+use super::Request;
 use crate::grid::{Card, Grid, Pictures, Shown};
 use crate::ui::{App, Section};
 
-pub fn connect(app: &App) {
+pub fn connect(app: &App, requests: Sender<Request>) {
     let weak = app.as_weak();
     let pictures = Pictures::start(Box::new(move |file, decoded| {
         let _ = weak.upgrade_in_event_loop(move |app| {
@@ -41,6 +44,14 @@ pub fn connect(app: &App) {
                     grid.set_columns(usize::try_from(columns).unwrap_or(1))
                 });
             }
+        }
+    });
+    app.on_set_favorite({
+        let app = app.as_weak();
+        move |clip, favorite| {
+            let Some(app) = app.upgrade() else { return };
+            with_grid(&app, |grid| grid.set_favorite(&clip, favorite));
+            let _ = requests.send(Request::Favorite(PathBuf::from(clip.as_str()), favorite));
         }
     });
     app.on_hover_clip({
