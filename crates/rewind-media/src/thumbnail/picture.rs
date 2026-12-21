@@ -2,7 +2,7 @@ use rsmpeg::avutil::AVFrame;
 use rsmpeg::ffi;
 use rsmpeg::swscale::SwsContext;
 
-use super::ThumbnailError;
+use super::PictureError;
 
 const BLACK_LUMA: u8 = 0;
 const NEUTRAL_CHROMA: u8 = 128;
@@ -18,11 +18,10 @@ pub(super) struct Canvas {
 }
 
 impl Canvas {
-    pub fn new(tile_width: u32, tile_height: u32, count: u32) -> Result<Self, ThumbnailError> {
-        let tile_width = i32::try_from(tile_width).map_err(|_| ThumbnailError::Missing("size"))?;
-        let tile_height =
-            i32::try_from(tile_height).map_err(|_| ThumbnailError::Missing("size"))?;
-        let tiles = i32::try_from(count).map_err(|_| ThumbnailError::Missing("size"))?;
+    pub fn new(tile_width: u32, tile_height: u32, count: u32) -> Result<Self, PictureError> {
+        let tile_width = i32::try_from(tile_width).map_err(|_| PictureError::Missing("size"))?;
+        let tile_height = i32::try_from(tile_height).map_err(|_| PictureError::Missing("size"))?;
+        let tiles = i32::try_from(count).map_err(|_| PictureError::Missing("size"))?;
         let mut frame = AVFrame::new();
         frame.set_format(ffi::AV_PIX_FMT_YUV420P);
         frame.set_width(tile_width * tiles);
@@ -49,12 +48,12 @@ impl Canvas {
     }
 
     /// Scales the middle of `source` that has this canvas's tile shape into tile `slot`.
-    pub fn draw(&mut self, source: &AVFrame, slot: u32) -> Result<(), ThumbnailError> {
+    pub fn draw(&mut self, source: &AVFrame, slot: u32) -> Result<(), PictureError> {
         if slot >= self.tiles {
-            return Err(ThumbnailError::Missing("tile"));
+            return Err(PictureError::Missing("tile"));
         }
         if source.width < 2 || source.height < 2 {
-            return Err(ThumbnailError::NoVideo);
+            return Err(PictureError::NoVideo);
         }
         let (x, y, width, height) = crop(
             source.width,
@@ -77,15 +76,15 @@ impl Canvas {
                 None,
                 None,
             )
-            .ok_or(ThumbnailError::Missing("pixel format conversion"))?;
+            .ok_or(PictureError::Missing("pixel format conversion"))?;
             to_full_range(&scaler, full_range);
             self.scaler = Some((shape, scaler));
         }
         let Some((_, scaler)) = self.scaler.as_mut() else {
-            return Err(ThumbnailError::Missing("pixel format conversion"));
+            return Err(PictureError::Missing("pixel format conversion"));
         };
         let source_planes = planes_at(source, x, y)?;
-        let tile = i32::try_from(slot).map_err(|_| ThumbnailError::Missing("tile"))?;
+        let tile = i32::try_from(slot).map_err(|_| PictureError::Missing("tile"))?;
         let target_planes = planes_at(&self.frame, tile * self.tile_width, 0)?;
         unsafe {
             scaler.scale(
@@ -134,9 +133,9 @@ fn crop(width: i32, height: i32, shape_width: i32, shape_height: i32) -> (i32, i
 }
 
 /// Pointers to the pixel at (`x`, `y`) in every plane of `frame`.
-fn planes_at(frame: &AVFrame, x: i32, y: i32) -> Result<[*mut u8; 4], ThumbnailError> {
+fn planes_at(frame: &AVFrame, x: i32, y: i32) -> Result<[*mut u8; 4], PictureError> {
     let description = unsafe { ffi::av_pix_fmt_desc_get(frame.format).as_ref() }
-        .ok_or(ThumbnailError::Missing("pixel format"))?;
+        .ok_or(PictureError::Missing("pixel format"))?;
     let mut planes: [*mut u8; 4] = [std::ptr::null_mut(); 4];
     for component in &description.comp[..usize::from(description.nb_components)] {
         let plane = usize::try_from(component.plane).unwrap_or(0);
@@ -156,7 +155,7 @@ fn planes_at(frame: &AVFrame, x: i32, y: i32) -> Result<[*mut u8; 4], ThumbnailE
             i64::from(py) * i64::from(frame.linesize[plane])
                 + i64::from(px) * i64::from(component.step),
         )
-        .map_err(|_| ThumbnailError::Missing("pixel offset"))?;
+        .map_err(|_| PictureError::Missing("pixel offset"))?;
         planes[plane] = unsafe { frame.data[plane].offset(offset) };
     }
     Ok(planes)

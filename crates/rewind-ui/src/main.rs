@@ -1,11 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod format;
 #[cfg(windows)]
 mod frame;
+#[cfg(windows)]
+mod sidebar;
 
 use std::process::ExitCode;
 
-use rewind_core::{log, paths};
+use rewind_core::{config, log, paths};
 use slint::ComponentHandle;
 
 mod ui {
@@ -55,6 +58,11 @@ fn run() -> Result<(), slint::PlatformError> {
     app.on_close_window(|| {
         let _ = slint::quit_event_loop();
     });
+    #[cfg(windows)]
+    let _sidebar = sidebar::start(
+        &app,
+        config::load_or_default(&paths::config_file()).0.output_dir,
+    );
     app.show()?;
     #[cfg(windows)]
     let _frame = frame::attach_when_shown(&app);

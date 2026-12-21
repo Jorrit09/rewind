@@ -34,7 +34,7 @@ use rewind_media::{EncoderSettings, Saver};
 use rewind_platform_windows::{
     Banner, FileWatch, InfoLines, SystemEvents, Tray, TrayHandler, WasapiAudio, WinGameDetector,
     WinHotkeys, encoder_gpu, enter_background_mode, now, on_console_stop, open_file, open_folder,
-    running_as_admin, single_instance, stop_finished,
+    open_settings, running_as_admin, single_instance, stop_finished,
 };
 
 use pipeline::{Ended, Input, Settings};
@@ -43,7 +43,7 @@ use shrinker::Shrinker;
 use sound::Microphone;
 use update::Updates;
 
-pub(crate) const INSTANCE: &str = "Rewind.Recorder";
+pub(crate) use rewind_core::status::RECORDER_INSTANCE as INSTANCE;
 const WAIT_AFTER_CRASH: Duration = Duration::from_secs(30);
 const ENDING_REASON: &str = "Saving a clip";
 
@@ -400,10 +400,7 @@ fn tray_handler(inputs: Sender<Input>, clips: PathBuf, settings: PathBuf) -> Tra
             }
         }
         TrayCommand::OpenSettings => {
-            let opened = config::create_if_missing(&settings)
-                .map_err(|e| e.to_string())
-                .and_then(|()| open_file(&settings).map_err(|e| e.to_string()));
-            if let Err(error) = opened {
+            if let Err(error) = open_settings(&settings) {
                 tracing::warn!("{error}");
             }
         }

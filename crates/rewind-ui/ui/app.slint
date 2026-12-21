@@ -1,16 +1,27 @@
 import "fonts/InterVariable.ttf";
 import { Theme } from "theme.slint";
 import { CaptionButtons } from "shell/caption-buttons.slint";
+import { Sidebar, Section, GameEntry } from "shell/sidebar.slint";
 
-export { Theme }
+export { Theme, Section, GameEntry }
 
 export component App inherits Window {
     in property <bool> acrylic;
     in property <bool> window-maximized;
     in property <bool> maximize-hovered;
     in property <bool> maximize-pressed;
+    in property <string> all-clips;
+    in property <string> favorites;
+    in property <[GameEntry]> games;
+    in property <string> storage-free;
+    in property <float> storage-used;
+    in property <bool> recorder-running: true;
+    in-out property <Section> section;
+    in-out property <string> section-game;
+    out property <bool> compact: self.width < Theme.compact-window-width;
     callback minimize-window();
     callback close-window();
+    callback open-settings();
 
     title: @tr("Rewind");
     no-frame: true;
@@ -30,28 +41,18 @@ export component App inherits Window {
         padding-right: Theme.space-8;
         padding-bottom: Theme.space-8;
 
-        sidebar := VerticalLayout {
-            width: Theme.sidebar-width;
-            padding-left: Theme.space-8;
-            padding-right: Theme.space-8;
-
-            HorizontalLayout {
-                height: Theme.brand-height;
-                padding-left: Theme.brand-inset;
-                alignment: start;
-
-                VerticalLayout {
-                    alignment: center;
-
-                    Image {
-                        source: @image-url("icons/logo.svg");
-                        width: Theme.logo-width;
-                        height: Theme.logo-height;
-                    }
-                }
-            }
-
-            Rectangle { }
+        sidebar := Sidebar {
+            width: root.compact ? Theme.sidebar-compact-width : Theme.sidebar-width;
+            compact: root.compact;
+            all-clips: root.all-clips;
+            favorites: root.favorites;
+            games: root.games;
+            storage-free: root.storage-free;
+            storage-used: root.storage-used;
+            recorder-running: root.recorder-running;
+            section <=> root.section;
+            section-game <=> root.section-game;
+            open-settings => { root.open-settings(); }
         }
 
         VerticalLayout {
@@ -73,7 +74,7 @@ export component App inherits Window {
                     alignment: start;
 
                     Text {
-                        text: @tr("All clips");
+                        text: sidebar.title;
                         color: Theme.text;
                         font-size: Theme.title-size;
                         font-weight: Theme.semibold;

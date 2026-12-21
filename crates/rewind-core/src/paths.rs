@@ -9,6 +9,9 @@ const LOGS_DIR: &str = "logs";
 const SHRINK_QUEUE_FILE: &str = "shrink-queue.toml";
 const LIBRARY_FILE: &str = "library.sqlite";
 const THUMBNAILS_DIR: &str = "thumbnails";
+const GAME_ICONS_DIR: &str = "game-icons";
+const GAME_ICON_EXTENSION: &str = "png";
+pub const GAME_ICON_SIZE: u16 = 32;
 
 pub fn local_data_dir() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(std::env::temp_dir)
@@ -36,6 +39,13 @@ pub fn library_file() -> PathBuf {
 
 pub fn thumbnails_dir() -> PathBuf {
     app_data_dir().join(THUMBNAILS_DIR)
+}
+
+/// The icon of the game whose clips are in `game_folder`.
+pub fn game_icon_file(game_folder: &str) -> PathBuf {
+    app_data_dir()
+        .join(GAME_ICONS_DIR)
+        .join(format!("{game_folder}.{GAME_ICON_EXTENSION}"))
 }
 
 pub fn default_output_dir() -> PathBuf {

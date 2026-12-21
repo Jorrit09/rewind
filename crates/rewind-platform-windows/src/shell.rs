@@ -22,6 +22,12 @@ pub fn open_file(path: &Path) -> io::Result<()> {
         .map_err(|code| cannot_open(path, code))
 }
 
+/// Opens the settings file, writing the defaults first when there is none yet.
+pub fn open_settings(file: &Path) -> Result<(), String> {
+    rewind_core::config::create_if_missing(file).map_err(|e| e.to_string())?;
+    open_file(file).map_err(|e| e.to_string())
+}
+
 fn shell_open(target: &HSTRING, arguments: Option<&HSTRING>) -> Result<(), isize> {
     let arguments = arguments.map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr()));
     let result = unsafe { ShellExecuteW(None, w!("open"), target, arguments, None, SW_SHOWNORMAL) };
