@@ -1,11 +1,11 @@
 import "fonts/InterVariable.ttf";
 import { Theme } from "theme.slint";
 import { CaptionButtons } from "shell/caption-buttons.slint";
-import { Sidebar, Section, GameEntry } from "shell/sidebar.slint";
+import { Sidebar, Section, GameEntry, StorageLevel } from "shell/sidebar.slint";
 import { ClipGrid, ClipCard, GridRow } from "shell/clip-grid.slint";
 import { FavoritesEmpty } from "shell/favorites-empty.slint";
 
-export { Theme, Section, GameEntry, ClipCard, GridRow }
+export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow }
 
 export component App inherits Window {
     in property <bool> acrylic;
@@ -17,6 +17,7 @@ export component App inherits Window {
     in property <[GameEntry]> games;
     in property <string> storage-free;
     in property <float> storage-used;
+    in property <StorageLevel> storage-level;
     in property <bool> recorder-running: true;
     in-out property <Section> section;
     in-out property <string> section-game;
@@ -67,6 +68,7 @@ export component App inherits Window {
             games: root.games;
             storage-free: root.storage-free;
             storage-used: root.storage-used;
+            storage-level: root.storage-level;
             recorder-running: root.recorder-running;
             section <=> root.section;
             section-game <=> root.section-game;
