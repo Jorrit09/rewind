@@ -14,6 +14,7 @@ publish = false
 rewind-core = { path = "crates/rewind-core" }
 rewind-media = { path = "crates/rewind-media" }
 rewind-platform-windows = { path = "crates/rewind-platform-windows" }
+rewind-build = { path = "crates/rewind-build" }
 
 dirs = "7"
 embed-resource = "3"

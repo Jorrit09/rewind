@@ -1,0 +1,57 @@
+import { Theme } from "../theme.slint";
+
+component CaptionButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> hovered;
+    in property <bool> pressed;
+    in property <bool> close;
+    callback clicked();
+
+    width: Theme.caption-button-width;
+    height: Theme.caption-button-height;
+    background: !self.hovered ? transparent
+        : self.close ? (self.pressed ? Theme.close-pressed : Theme.close-hover)
+        : self.pressed ? Theme.caption-pressed : Theme.caption-hover;
+    animate background { duration: Theme.hover-duration; }
+
+    Image {
+        source: root.icon;
+        width: Theme.caption-icon-size;
+        height: Theme.caption-icon-size;
+        colorize: root.close && root.hovered ? Theme.on-close : Theme.text;
+    }
+}
+
+export component CaptionButtons inherits HorizontalLayout {
+    width: 3 * Theme.caption-button-width;
+    height: Theme.caption-button-height;
+    in property <bool> maximized;
+    // The maximize button is hit-tested by Windows for Snap Layouts, so its state comes from outside.
+    in property <bool> maximize-hovered;
+    in property <bool> maximize-pressed;
+    callback minimize();
+    callback close();
+
+    minimize := CaptionButton {
+        icon: @image-url("../icons/minimize.svg");
+        hovered: minimize-area.has-hover;
+        pressed: minimize-area.pressed;
+        minimize-area := TouchArea {
+            clicked => { root.minimize(); }
+        }
+    }
+    CaptionButton {
+        icon: root.maximized ? @image-url("../icons/restore.svg") : @image-url("../icons/maximize.svg");
+        hovered: root.maximize-hovered;
+        pressed: root.maximize-pressed;
+    }
+    CaptionButton {
+        icon: @image-url("../icons/close.svg");
+        close: true;
+        hovered: close-area.has-hover;
+        pressed: close-area.pressed;
+        close-area := TouchArea {
+            clicked => { root.close(); }
+        }
+    }
+}
