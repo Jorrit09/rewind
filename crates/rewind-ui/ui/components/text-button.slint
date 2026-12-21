@@ -1,0 +1,27 @@
+import { Theme } from "../theme.slint";
+
+export component TextButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+
+    width: label.preferred-width + 2 * Theme.button-padding-x;
+    height: label.preferred-height + 2 * Theme.button-padding-y;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: area.pressed ? Theme.selected : area.has-hover ? Theme.button-hover : Theme.selected;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    label := Text {
+        text: root.text;
+        color: Theme.text;
+        font-weight: Theme.medium;
+    }
+
+    area := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}

@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 import { CaptionButtons } from "shell/caption-buttons.slint";
 import { Sidebar, Section, GameEntry } from "shell/sidebar.slint";
 import { ClipGrid, ClipCard, GridRow } from "shell/clip-grid.slint";
+import { FavoritesEmpty } from "shell/favorites-empty.slint";
 
 export { Theme, Section, GameEntry, ClipCard, GridRow }
 
@@ -31,6 +32,7 @@ export component App inherits Window {
     callback section-changed();
     callback columns-changed(int);
     callback hover-clip(string);
+    callback set-favorite(string, bool);
 
     changed section => {
         root.section-changed();
@@ -96,21 +98,34 @@ export component App inherits Window {
                         vertical-stretch: 0;
                     }
 
-                    if root.rows.length == 0: Text {
-                        text: @tr("No clips here yet");
-                        color: Theme.faint;
-                        vertical-alignment: top;
-                    }
-
-                    clip-grid := ClipGrid {
-                        visible: root.rows.length > 0;
+                    Rectangle {
                         vertical-stretch: 1;
-                        rows: root.rows;
-                        hover-path: root.hover-path;
-                        hover-strip: root.hover-strip;
-                        strip-frames: root.strip-frames;
-                        columns-changed(columns) => { root.columns-changed(columns); }
-                        hover-clip(clip) => { root.hover-clip(clip); }
+
+                        clip-grid := ClipGrid {
+                            width: parent.width;
+                            height: parent.height;
+                            visible: root.rows.length > 0;
+                            rows: root.rows;
+                            hover-path: root.hover-path;
+                            hover-strip: root.hover-strip;
+                            strip-frames: root.strip-frames;
+                            columns-changed(columns) => { root.columns-changed(columns); }
+                            hover-clip(clip) => { root.hover-clip(clip); }
+                            set-favorite(clip, favorite) => { root.set-favorite(clip, favorite); }
+                        }
+
+                        if root.rows.length == 0 && root.section == Section.favorites: FavoritesEmpty {
+                            width: parent.width;
+                            height: parent.height;
+                            browse-all => { root.section = Section.all; }
+                        }
+
+                        if root.rows.length == 0 && root.section != Section.favorites: Text {
+                            x: 0;
+                            y: 0;
+                            text: @tr("No clips here yet");
+                            color: Theme.faint;
+                        }
                     }
                 }
             }

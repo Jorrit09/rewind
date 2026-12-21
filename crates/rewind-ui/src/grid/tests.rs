@@ -14,8 +14,12 @@ fn on(day: u8) -> Option<LocalTime> {
 }
 
 fn card(day: Option<LocalTime>) -> Card {
+    named(day, "clip.mp4")
+}
+
+fn named(day: Option<LocalTime>, clip: &str) -> Card {
     Card {
-        clip: PathBuf::from("clip.mp4"),
+        clip: PathBuf::from(clip),
         game: Some("Game".to_owned()),
         title: "clip".into(),
         details: SharedString::default(),
@@ -91,4 +95,54 @@ fn shown_picks_the_cards_of_a_section() {
     assert_eq!(count(Shown::Favorites), 1);
     assert_eq!(count(Shown::Game("Game".to_owned())), 2);
     assert_eq!(count(Shown::Game("Other".to_owned())), 0);
+}
+
+fn grid(cards: Vec<Card>) -> Grid {
+    let grid = Grid::new(Pictures::start(Box::new(|_, _| {})));
+    grid.set_columns(2);
+    grid.set_cards(cards, NOON);
+    grid
+}
+
+fn favorites(grid: &Grid) -> Vec<(SharedString, bool)> {
+    (0..grid.row_count())
+        .filter_map(|row| grid.row_data(row))
+        .flat_map(|row| row.cards.iter().collect::<Vec<_>>())
+        .map(|card| (card.path, card.favorite))
+        .collect()
+}
+
+#[test]
+fn a_favorite_shows_at_once_on_its_card() {
+    let grid = grid(vec![named(on(21), "a.mp4"), named(on(21), "b.mp4")]);
+    grid.set_favorite("b.mp4", true);
+    assert_eq!(
+        favorites(&grid),
+        vec![("a.mp4".into(), false), ("b.mp4".into(), true)]
+    );
+    grid.set_favorite("missing.mp4", true);
+    assert_eq!(favorites(&grid).len(), 2);
+}
+
+#[test]
+fn removing_a_favorite_in_favorites_takes_its_card_away() {
+    let mut first = named(on(21), "a.mp4");
+    first.favorite = true;
+    let grid = grid(vec![first, named(on(21), "b.mp4")]);
+    grid.show(Shown::Favorites);
+    assert_eq!(favorites(&grid), vec![("a.mp4".into(), true)]);
+    grid.set_favorite("a.mp4", false);
+    assert_eq!(grid.row_count(), 0);
+    grid.show(Shown::All);
+    assert_eq!(favorites(&grid).len(), 2);
+}
+
+#[test]
+fn the_library_confirming_a_favorite_keeps_it() {
+    let grid = grid(vec![named(on(21), "a.mp4")]);
+    grid.set_favorite("a.mp4", true);
+    let mut stored = named(on(21), "a.mp4");
+    stored.favorite = true;
+    grid.set_cards(vec![stored], NOON);
+    assert_eq!(favorites(&grid), vec![("a.mp4".into(), true)]);
 }

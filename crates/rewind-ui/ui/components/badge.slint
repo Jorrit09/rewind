@@ -1,0 +1,17 @@
+import { Theme } from "../theme.slint";
+
+// A short label on top of a picture, such as a clip's length.
+export component Badge inherits Rectangle {
+    in property <string> text;
+
+    width: label.preferred-width + 2 * Theme.space-6;
+    height: label.preferred-height + 2 * Theme.space-2;
+    border-radius: Theme.radius-sm;
+    background: Theme.overlay;
+
+    label := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.caption-size;
+    }
+}

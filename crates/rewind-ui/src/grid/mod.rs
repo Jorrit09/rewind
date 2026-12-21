@@ -24,7 +24,7 @@ const EARLIER_YEAR: i32 = 3;
 const UNKNOWN_DAY: i32 = 4;
 
 /// What a card shows, worked out away from the UI thread.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Card {
     pub clip: PathBuf,
     pub game: Option<String>,
@@ -109,20 +109,42 @@ impl Grid {
 
     pub fn set_cards(&self, cards: Vec<Card>, today: LocalTime) {
         *self.all.borrow_mut() = cards;
-        self.today.set(Some(today));
-        self.rebuild();
+        let new_day = self.today.replace(Some(today)) != Some(today);
+        self.rebuild(new_day);
     }
 
     pub fn show(&self, shown: Shown) {
         if self.shown.replace(shown.clone()) != shown {
-            self.rebuild();
+            self.rebuild(false);
         }
     }
 
     pub fn set_columns(&self, columns: usize) {
         let columns = columns.max(1);
         if self.columns.replace(columns) != columns {
-            self.rebuild();
+            self.rebuild(false);
+        }
+    }
+
+    /// Marks a clip as a favorite or not right away, before the library has stored it.
+    pub fn set_favorite(&self, clip: &str, favorite: bool) {
+        let is_clip = |card: &&mut Card| card.clip.as_os_str() == clip;
+        if let Some(card) = self.all.borrow_mut().iter_mut().find(is_clip) {
+            card.favorite = favorite;
+        }
+        if *self.shown.borrow() == Shown::Favorites {
+            self.rebuild(false);
+            return;
+        }
+        let shown = self.cards.borrow_mut().iter_mut().position(|card| {
+            let found = card.clip.as_os_str() == clip;
+            if found {
+                card.favorite = favorite;
+            }
+            found
+        });
+        if let Some(row) = shown.and_then(|index| self.row_of_card(index)) {
+            self.notify.row_changed(row);
         }
     }
 
@@ -153,7 +175,8 @@ impl Grid {
         }
     }
 
-    fn rebuild(&self) {
+    /// Builds the rows again; unless `headings_changed`, only rows whose cards changed are redrawn.
+    fn rebuild(&self, headings_changed: bool) {
         let shown = self.shown.borrow();
         let cards: Vec<Card> = self
             .all
@@ -162,9 +185,29 @@ impl Grid {
             .filter(|card| shown.includes(card))
             .cloned()
             .collect();
-        *self.rows.borrow_mut() = rows(&cards, self.columns.get());
-        *self.cards.borrow_mut() = cards;
-        self.notify.reset();
+        let rows = rows(&cards, self.columns.get());
+        let old_cards = self.cards.replace(cards);
+        let old_rows = self.rows.replace(rows);
+        if headings_changed || old_rows != *self.rows.borrow() {
+            self.notify.reset();
+            return;
+        }
+        let cards = self.cards.borrow();
+        let changed: Vec<usize> = self
+            .rows
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| match row {
+                Row::Cards(range) => cards.get(range.clone()) != old_cards.get(range.clone()),
+                Row::Day(_) => false,
+            })
+            .map(|(index, _)| index)
+            .collect();
+        drop(cards);
+        for row in changed {
+            self.notify.row_changed(row);
+        }
     }
 
     fn row_of(&self, poster: &Path) -> Option<usize> {
@@ -173,6 +216,10 @@ impl Grid {
             .borrow()
             .iter()
             .position(|card| card.poster == poster)?;
+        self.row_of_card(index)
+    }
+
+    fn row_of_card(&self, index: usize) -> Option<usize> {
         self.rows
             .borrow()
             .iter()
