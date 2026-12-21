@@ -3,6 +3,8 @@ import { NavItem, NavIcon } from "../components/nav-item.slint";
 import { GameIcon } from "../components/game-icon.slint";
 import { IconButton } from "../components/icon-button.slint";
 
+export enum StorageLevel { normal, low, critical }
+
 export enum Section { all, favorites, game }
 
 export struct GameEntry {
@@ -22,6 +24,10 @@ export component Sidebar inherits VerticalLayout {
     // Empty while the free space is unknown.
     in property <string> storage-free;
     in property <float> storage-used;
+    in property <StorageLevel> storage-level;
+    property <color> storage-color: root.storage-level == StorageLevel.critical ? Theme.danger
+        : root.storage-level == StorageLevel.low ? Theme.warning
+        : Theme.meter;
     in property <bool> recorder-running: true;
     in-out property <Section> section;
     in-out property <string> section-game;
@@ -155,13 +161,19 @@ export component Sidebar inherits VerticalLayout {
                     width: parent.width * clamp(root.storage-used, 0, 1);
                     height: parent.height;
                     border-radius: Theme.radius-full;
-                    background: Theme.meter;
+                    background: root.storage-color;
                 }
             }
             if !root.compact: Text {
                 text: @tr("{} free", root.storage-free);
-                color: Theme.faint;
+                color: root.storage-level == StorageLevel.normal ? Theme.faint : root.storage-color;
                 font-size: Theme.caption-size;
+            }
+            if !root.compact && root.storage-level == StorageLevel.critical: Text {
+                text: @tr("Free up space to keep saving clips.");
+                color: Theme.muted;
+                font-size: Theme.caption-size;
+                wrap: word-wrap;
             }
         }
 

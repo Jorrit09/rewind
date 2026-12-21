@@ -6,6 +6,8 @@ mod frame;
 mod grid;
 #[cfg(windows)]
 mod library;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod storage;
 
 use std::process::ExitCode;
 

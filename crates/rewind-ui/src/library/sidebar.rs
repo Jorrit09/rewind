@@ -5,6 +5,7 @@ use rewind_platform_windows::open_settings;
 use slint::{Image, ModelRc, VecModel};
 
 use crate::format::size_text;
+use crate::storage::storage_level;
 use crate::ui::{App, GameEntry, Section};
 
 pub struct SidebarClips {
@@ -46,6 +47,7 @@ pub fn show_status(app: &App, status: Status) {
         Some((free, total)) if total > 0 => {
             app.set_storage_free(size_text(free).into());
             app.set_storage_used((1.0 - free as f64 / total as f64) as f32);
+            app.set_storage_level(storage_level(free));
         }
         _ => app.set_storage_free("".into()),
     }
