@@ -15,7 +15,8 @@ use slint::{Image, Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecM
 use crate::format::size_text;
 use crate::ui::{ClipCard, GridRow};
 pub use pictures::{Decoded, Pictures};
-use text::{details_text, duration_text};
+use text::details_text;
+pub use text::duration_text;
 
 const CARD_ROW: i32 = -1;
 const TODAY: i32 = 0;

@@ -42,6 +42,11 @@ pub fn open_file(path: &Path) -> io::Result<()> {
         .map_err(|code| cannot_open(path, code))
 }
 
+/// Opens a web address in the default browser.
+pub fn open_link(address: &str) -> io::Result<()> {
+    shell_open(&HSTRING::from(address), None).map_err(|code| cannot_open(Path::new(address), code))
+}
+
 /// Opens the app that is next to this program. From a recorder with admin rights it goes
 /// through Explorer, so the app itself runs without them.
 pub fn open_app() -> io::Result<()> {

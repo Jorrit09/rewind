@@ -51,7 +51,7 @@ export component PanelHeader inherits HorizontalLayout {
             overflow: elide;
         }
         Text {
-            text: root.size == "" ? root.clips-text : @tr("{0} · {1}", root.clips-text, root.size);
+            text: root.size == "" || root.clips == 0 ? root.clips-text : @tr("{0} · {1}", root.clips-text, root.size);
             color: Theme.faint;
             font-size: Theme.caption-size;
         }

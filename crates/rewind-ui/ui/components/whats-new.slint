@@ -1,0 +1,149 @@
+import { Theme } from "../theme.slint";
+import { Glass } from "glass.slint";
+import { PressArea } from "press-area.slint";
+import { TextButton } from "text-button.slint";
+import { ThinScrollBar } from "scroll-bar.slint";
+
+export struct ChangeEntry {
+    title: string,
+    text: string,
+}
+
+// What changed in this version. Covers the window, so a click anywhere else closes it.
+export component WhatsNew inherits Rectangle {
+    in property <string> version;
+    in property <[ChangeEntry]> changes;
+    in-out property <bool> shown;
+    callback open-release-notes();
+
+    property <float> presence: root.shown ? 1 : 0;
+    animate presence { duration: Theme.toast-duration; easing: ease-out; }
+
+    background: Theme.scrim;
+    visible: root.presence > 0;
+    opacity: root.presence;
+
+    changed shown => {
+        if root.shown {
+            keys.focus();
+        }
+    }
+
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.shown = false;
+            }
+        }
+        scroll-event(event) => { accept }
+    }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape || event.text == Key.Return {
+                root.shown = false;
+            }
+            accept
+        }
+
+        surface := Glass {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: Theme.dialog-width;
+            height: content.preferred-height;
+            accessible-role: groupbox;
+            accessible-label: title.text;
+
+            TouchArea { }
+
+            content := VerticalLayout {
+                width: parent.width;
+                padding: Theme.space-24;
+                padding-bottom: Theme.space-20;
+                spacing: Theme.space-24;
+
+                header := VerticalLayout {
+                    spacing: Theme.space-4;
+
+                    title := Text {
+                        text: @tr("What's new");
+                        color: Theme.text;
+                        font-size: Theme.title-size;
+                        font-weight: Theme.semibold;
+                    }
+                    Text {
+                        text: @tr("Version {}", root.version);
+                        color: Theme.glass-muted;
+                        font-size: Theme.caption-size;
+                    }
+                }
+
+                Rectangle {
+                    property <length> room: root.height - 2 * Theme.title-bar-height - header.preferred-height - footer.preferred-height - 3 * Theme.space-24 - Theme.space-20;
+
+                    height: min(list.preferred-height, self.room);
+
+                    view := Flickable {
+                        width: parent.width;
+                        height: parent.height;
+                        content-height: list.preferred-height;
+
+                        list := VerticalLayout {
+                            width: parent.width;
+                            spacing: Theme.space-16;
+
+                            for change in root.changes: VerticalLayout {
+                                spacing: Theme.space-2;
+
+                                if change.title != "": Text {
+                                    text: change.title;
+                                    color: Theme.text;
+                                    font-weight: Theme.medium;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: change.text;
+                                    color: Theme.glass-muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    ThinScrollBar {
+                        x: parent.width + (Theme.space-24 - self.width) / 2;
+                        height: parent.height;
+                        visible-length: view.height;
+                        content-length: view.content-height;
+                        offset <=> view.content-y;
+                    }
+                }
+
+                footer := HorizontalLayout {
+                    alignment: space-between;
+
+                    link := Text {
+                        text: @tr("All release notes");
+                        color: link-area.has-hover ? Theme.text : Theme.glass-muted;
+                        font-weight: Theme.medium;
+                        vertical-alignment: center;
+                        animate color { duration: Theme.hover-duration; }
+                        accessible-role: button;
+                        accessible-label: self.text;
+                        accessible-action-default => { root.open-release-notes(); }
+
+                        link-area := PressArea {
+                            clicked => { root.open-release-notes(); }
+                        }
+                    }
+                    TextButton {
+                        text: @tr("Got it");
+                        primary: true;
+                        clicked => { root.shown = false; }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -8,6 +8,7 @@ const CONFIG_FILE: &str = "config.toml";
 const LOGS_DIR: &str = "logs";
 const SHRINK_QUEUE_FILE: &str = "shrink-queue.toml";
 const LIBRARY_FILE: &str = "library.sqlite";
+const SEEN_VERSION_FILE: &str = "seen-version";
 const THUMBNAILS_DIR: &str = "thumbnails";
 const GAME_ICONS_DIR: &str = "game-icons";
 const GAME_ICON_EXTENSION: &str = "png";
@@ -35,6 +36,11 @@ pub fn shrink_queue_file() -> PathBuf {
 
 pub fn library_file() -> PathBuf {
     app_data_dir().join(LIBRARY_FILE)
+}
+
+/// The last version whose changes were shown.
+pub fn seen_version_file() -> PathBuf {
+    app_data_dir().join(SEEN_VERSION_FILE)
 }
 
 pub fn thumbnails_dir() -> PathBuf {

@@ -4,18 +4,22 @@ import { CaptionButtons } from "shell/caption-buttons.slint";
 import { Sidebar, Section, GameEntry, StorageLevel } from "shell/sidebar.slint";
 import { ClipGrid, ClipCard, GridRow, DateOrder } from "shell/clip-grid.slint";
 import { FavoritesEmpty } from "shell/favorites-empty.slint";
+import { ClipsEmpty, CaptureInfo } from "shell/clips-empty.slint";
 import { PanelHeader } from "shell/panel-header.slint";
 import { ClipMenu } from "components/clip-menu.slint";
 import { RecorderState } from "components/recorder-status.slint";
+import { WhatsNew, ChangeEntry } from "components/whats-new.slint";
 import { Toast, ToastInfo, ToastKind } from "components/toast.slint";
 
-export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, DateOrder, ToastInfo, ToastKind, RecorderState }
+export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, DateOrder, ToastInfo, ToastKind, RecorderState, ChangeEntry, CaptureInfo }
 
 export component App inherits Window {
     in property <bool> acrylic;
     in property <bool> window-maximized;
     in property <bool> maximize-hovered;
     in property <bool> maximize-pressed;
+    // False until the clips have been read, so no empty screen shows before that.
+    in property <bool> clips-known;
     in property <int> all-clips;
     in property <string> all-size;
     in property <int> favorites;
@@ -35,8 +39,12 @@ export component App inherits Window {
     in property <int> strip-frames;
     in property <DateOrder> date-order;
     in property <GridRow> sticky-row;
+    in property <CaptureInfo> capture;
     in-out property <ToastInfo> toast;
     in-out property <bool> toast-shown;
+    in property <string> app-version;
+    in property <[ChangeEntry]> changes;
+    in-out property <bool> whats-new-shown;
     property <string> menu-clip;
     property <Point> menu-anchor;
     out property <int> grid-columns: clip-grid.columns;
@@ -55,6 +63,7 @@ export component App inherits Window {
     callback trash-clip(string);
     callback restore-clip(string);
     callback top-row-changed(int);
+    callback open-release-notes();
 
     changed section => {
         root.section-changed();
@@ -160,17 +169,16 @@ export component App inherits Window {
                             top-row-changed(row) => { root.top-row-changed(row); }
                         }
 
-                        if root.rows.length == 0 && root.section == Section.favorites: FavoritesEmpty {
+                        if root.clips-known && root.rows.length == 0 && root.section == Section.favorites: FavoritesEmpty {
                             width: parent.width;
                             height: parent.height;
-                            browse-all => { root.section = Section.all; }
+                            clicked => { root.section = Section.all; }
                         }
 
-                        if root.rows.length == 0 && root.section != Section.favorites: Text {
-                            x: 0;
-                            y: 0;
-                            text: @tr("No clips here yet");
-                            color: Theme.faint;
+                        if root.clips-known && root.rows.length == 0 && root.section == Section.all: ClipsEmpty {
+                            width: parent.width;
+                            height: parent.height;
+                            capture: root.capture;
                         }
                     }
                 }
@@ -184,6 +192,15 @@ export component App inherits Window {
                 }
             }
         }
+    }
+
+    WhatsNew {
+        width: root.width;
+        height: root.height;
+        version: root.app-version;
+        changes: root.changes;
+        shown <=> root.whats-new-shown;
+        open-release-notes => { root.open-release-notes(); }
     }
 
     CaptionButtons {

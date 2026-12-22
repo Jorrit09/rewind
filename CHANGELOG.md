@@ -2,6 +2,13 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.5.0
+
+- **All your clips in one place** Browse them by day or game, and hover a clip to preview it.
+- **Rename and star clips** Give a clip a name and keep the best ones in Favorites.
+- **Undo a delete** Clips go to the trash first, so you can bring one back.
+- **Update when you want** Click Restart to update as soon as a new version is ready.
+
 ## 0.4.2
 
 - Fixes Rewind 0.4.0 and 0.4.1 not starting after installing or updating, because a file was missing from the installer. Those versions cannot update themselves: download `Rewind.App-win-Setup.exe` from the GitHub release page and run it once. Your clips and settings stay as they are.

@@ -14,6 +14,7 @@ use crate::storage::storage_level;
 use crate::ui::{App, GameEntry, RecorderState, Section};
 
 use super::Request;
+use super::capture::{self, Capture};
 use super::update::Update;
 
 pub struct SidebarClips {
@@ -26,6 +27,7 @@ pub struct Status {
     pub recorder: RecorderState,
     pub space: Option<(u64, u64)>,
     pub update: Option<Update>,
+    pub capture: Capture,
 }
 
 pub fn connect(app: &App, requests: Sender<Request>) {
@@ -64,6 +66,7 @@ pub fn read(library: &Library) -> Result<SidebarClips, LibraryError> {
 
 pub fn show_status(app: &App, status: Status) {
     app.set_recorder(status.recorder);
+    capture::show(app, &status.capture);
     app.set_update_installing(
         status
             .update
@@ -88,6 +91,7 @@ pub fn show_status(app: &App, status: Status) {
 }
 
 pub fn show_clips(app: &App, clips: SidebarClips) {
+    app.set_clips_known(true);
     app.set_all_clips(count(clips.totals.clips));
     app.set_all_size(size_text(clips.totals.bytes).into());
     app.set_favorites(count(clips.totals.favorites));

@@ -1,0 +1,98 @@
+import { Theme } from "../theme.slint";
+import { Badge } from "badge.slint";
+import { TextButton } from "text-button.slint";
+
+// Fills a grid without clips: a drawn card with what belongs on it, a short explanation and
+// an optional button.
+export component EmptyState inherits VerticalLayout {
+    in property <string> title;
+    in property <string> text;
+    in property <string> button;
+    // Empty for a card without a length on it.
+    in property <string> duration: "0:45";
+    in property <length> below-card;
+    // Where the card is, to place the children on it.
+    out property <length> card-top: card.y;
+    out property <length> card-center: card.x + card.width / 2;
+    out property <length> card-right: card.x + card.width;
+    out property <length> card-bottom: card.y + card.height;
+    callback clicked();
+
+    alignment: center;
+    padding-bottom: Theme.empty-lift;
+    spacing: Theme.space-24;
+
+    HorizontalLayout {
+        alignment: center;
+
+        Rectangle {
+            width: Theme.hint-width;
+            height: Theme.hint-height + root.below-card;
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 0;
+                width: Theme.hint-back-width;
+                height: Theme.hint-back-height;
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: Theme.border;
+                background: Theme.hover;
+                opacity: Theme.hint-back-opacity;
+            }
+
+            card := Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: Theme.space-8;
+                width: Theme.hint-card-width;
+                height: Theme.hint-card-height;
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: Theme.border;
+                background: @linear-gradient(135deg, Theme.hint-poster-start 0%, Theme.hint-poster-end 100%);
+
+                if root.duration != "": Badge {
+                    x: parent.width - self.width - Theme.space-8;
+                    y: parent.height - self.height - Theme.space-8;
+                    text: root.duration;
+                }
+            }
+
+            @children
+        }
+    }
+
+    VerticalLayout {
+        spacing: Theme.space-6;
+        alignment: center;
+
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.heading-size;
+            font-weight: Theme.semibold;
+            horizontal-alignment: center;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+
+            Text {
+                width: Theme.empty-text-width;
+                text: root.text;
+                color: Theme.muted;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    if root.button != "": HorizontalLayout {
+        alignment: center;
+
+        TextButton {
+            text: root.button;
+            clicked => { root.clicked(); }
+        }
+    }
+}

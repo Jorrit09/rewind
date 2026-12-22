@@ -4,7 +4,7 @@ use std::time::Duration;
 use rewind_core::autostart::{self, AutostartChange, StartMode};
 use rewind_core::platform::Autostart;
 use rewind_core::status::APP_INSTANCE;
-use rewind_core::{config, paths};
+use rewind_core::{config, paths, whats_new};
 use rewind_platform_windows::{
     StartupListAutostart, TaskSchedulerAutostart, ask_app_to_quit, ask_running_to_quit,
     instance_running, remove_later, single_instance,
@@ -44,6 +44,10 @@ pub fn run_hooks() -> bool {
         .on_first_run(|version| {
             tracing::info!(%version, "first start after installing");
             first_run = true;
+            let version = version.to_string();
+            if let Err(error) = whats_new::mark_seen(&paths::seen_version_file(), &version) {
+                tracing::warn!("cannot remember the installed version: {error}");
+            }
         })
         .run();
     first_run

@@ -8,6 +8,8 @@ mod grid;
 mod library;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod storage;
+#[cfg(windows)]
+mod whats_new;
 
 use std::process::ExitCode;
 #[cfg(windows)]
@@ -84,6 +86,8 @@ fn run() -> Result<(), slint::PlatformError> {
         &app,
         config::load_or_default(&paths::config_file()).0.output_dir,
     );
+    #[cfg(windows)]
+    whats_new::start(&app);
     app.show()?;
     #[cfg(windows)]
     let _frame = frame::attach_when_shown(&app);
