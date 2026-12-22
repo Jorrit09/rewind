@@ -1,5 +1,4 @@
 mod client;
-mod com;
 mod devices;
 mod stream;
 mod watch;
@@ -9,6 +8,8 @@ use rewind_core::platform::{
 };
 
 use stream::Stream;
+
+use crate::com::Apartment;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AudioError {
@@ -33,7 +34,7 @@ impl AudioSource for WasapiAudio {
     type Error = AudioError;
 
     fn devices(&self, kind: AudioSourceKind) -> Result<Vec<AudioDeviceInfo>, Self::Error> {
-        let _com = com::Apartment::enter()?;
+        let _com = Apartment::multi_threaded()?;
         devices::list(&devices::enumerator()?, kind)
     }
 

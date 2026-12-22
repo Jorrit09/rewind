@@ -167,6 +167,16 @@ fn a_new_name_shows_at_once_on_its_card() {
 }
 
 #[test]
+fn a_removed_clip_leaves_at_once_with_its_title() {
+    let grid = grid(vec![named(on(21), "a.mp4"), named(on(20), "b.mp4")]);
+    let (title, _) = grid.remove("a.mp4").unwrap();
+    assert_eq!(title, "clip");
+    assert_eq!(shown_cards(&grid).len(), 1);
+    assert_eq!(grid.row_count(), 2);
+    assert!(grid.remove("a.mp4").is_none());
+}
+
+#[test]
 fn a_changed_card_updates_in_the_model_its_row_handed_out() {
     let grid = grid(vec![named(on(21), "a.mp4"), named(on(21), "b.mp4")]);
     let cards = grid.row_data(1).unwrap().cards;

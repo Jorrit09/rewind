@@ -5,8 +5,10 @@ import { Sidebar, Section, GameEntry, StorageLevel } from "shell/sidebar.slint";
 import { ClipGrid, ClipCard, GridRow, DateOrder } from "shell/clip-grid.slint";
 import { FavoritesEmpty } from "shell/favorites-empty.slint";
 import { PanelHeader } from "shell/panel-header.slint";
+import { ClipMenu } from "components/clip-menu.slint";
+import { Toast, ToastInfo, ToastKind } from "components/toast.slint";
 
-export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, DateOrder }
+export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, DateOrder, ToastInfo, ToastKind }
 
 export component App inherits Window {
     in property <bool> acrylic;
@@ -30,6 +32,10 @@ export component App inherits Window {
     in property <int> strip-frames;
     in property <DateOrder> date-order;
     in property <GridRow> sticky-row;
+    in-out property <ToastInfo> toast;
+    in-out property <bool> toast-shown;
+    property <string> menu-clip;
+    property <Point> menu-anchor;
     out property <int> grid-columns: clip-grid.columns;
     out property <bool> compact: self.width < Theme.compact-window-width;
     callback minimize-window();
@@ -40,6 +46,9 @@ export component App inherits Window {
     callback hover-clip(string);
     callback set-favorite(string, bool);
     callback rename-clip(string, string);
+    callback show-in-folder(string);
+    callback trash-clip(string);
+    callback restore-clip(string);
     callback top-row-changed(int);
 
     changed section => {
@@ -130,10 +139,15 @@ export component App inherits Window {
                             strip-frames: root.strip-frames;
                             date-order: root.date-order;
                             sticky: root.sticky-row;
+                            menu-clip: root.menu-clip;
                             columns-changed(columns) => { root.columns-changed(columns); }
                             hover-clip(clip) => { root.hover-clip(clip); }
                             set-favorite(clip, favorite) => { root.set-favorite(clip, favorite); }
                             rename-clip(clip, name) => { root.rename-clip(clip, name); }
+                            open-menu(clip, corner) => {
+                                root.menu-anchor = corner;
+                                root.menu-clip = clip;
+                            }
                             top-row-changed(row) => { root.top-row-changed(row); }
                         }
 
@@ -151,6 +165,14 @@ export component App inherits Window {
                         }
                     }
                 }
+
+                Toast {
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - self.height - Theme.space-24 + self.slide;
+                    info: root.toast;
+                    shown <=> root.toast-shown;
+                    undo(clip) => { root.restore-clip(clip); }
+                }
             }
         }
     }
@@ -163,5 +185,15 @@ export component App inherits Window {
         maximize-pressed: root.maximize-pressed;
         minimize => { root.minimize-window(); }
         close => { root.close-window(); }
+    }
+
+    if root.menu-clip != "": ClipMenu {
+        width: root.width;
+        height: root.height;
+        anchor: root.menu-anchor;
+        rename => { clip-grid.renaming = root.menu-clip; }
+        show-in-folder => { root.show-in-folder(root.menu-clip); }
+        trash => { root.trash-clip(root.menu-clip); }
+        close => { root.menu-clip = ""; }
     }
 }

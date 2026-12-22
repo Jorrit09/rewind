@@ -1,9 +1,13 @@
 use std::io;
 use std::path::Path;
 
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{
+    ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, ShellExecuteW,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
+
+use crate::com::Apartment;
 
 const SHELL_ERROR_LIMIT: isize = 32;
 const NOTEPAD: &str = "notepad.exe";
@@ -12,6 +16,18 @@ const NOTEPAD: &str = "notepad.exe";
 pub fn open_folder(path: &Path) -> io::Result<()> {
     std::fs::create_dir_all(path)?;
     shell_open(&HSTRING::from(path), None).map_err(|code| cannot_open(path, code))
+}
+
+/// Opens the folder a file is in, with the file selected.
+pub fn show_in_folder(file: &Path) -> io::Result<()> {
+    let _com = Apartment::single_threaded()?;
+    let item = unsafe { ILCreateFromPathW(&HSTRING::from(std::path::absolute(file)?.as_path())) };
+    if item.is_null() {
+        return Err(io::Error::from(io::ErrorKind::NotFound));
+    }
+    let shown = unsafe { SHOpenFolderAndSelectItems(item, None, 0) };
+    unsafe { ILFree(Some(item)) };
+    Ok(shown?)
 }
 
 /// Opens a file in the app Windows has for it, or in Notepad when there is none.
@@ -59,6 +75,11 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
         assert!(open_folder(&file.join("inside")).is_err());
         let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn a_missing_file_cannot_be_shown() {
+        assert!(show_in_folder(&tempfile_path().join("gone.mp4")).is_err());
     }
 
     fn tempfile_path() -> std::path::PathBuf {

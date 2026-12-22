@@ -23,6 +23,8 @@ export component ClipGrid inherits Rectangle {
     in property <DateOrder> date-order;
     // The heading of the day at the top of the list; a card row when there is none.
     in property <GridRow> sticky;
+    in property <string> menu-clip;
+    in-out property <string> renaming;
     property <length> room: self.width;
     out property <int> columns: Math.clamp(Math.floor((self.room + Theme.grid-gap) / (Theme.card-min-width + Theme.grid-gap)), 1, Theme.max-columns);
     property <length> card-width: (self.room - (self.columns - 1) * Theme.grid-gap) / self.columns;
@@ -30,6 +32,7 @@ export component ClipGrid inherits Rectangle {
     callback hover-clip(string);
     callback set-favorite(string, bool);
     callback rename-clip(string, string);
+    callback open-menu(string, Point);
     callback top-row-changed(int);
 
     property <length> strip-height: strip-probe.preferred-height + Theme.space-12;
@@ -101,7 +104,7 @@ export component ClipGrid inherits Rectangle {
                 }
 
                 padding-top: row.kind >= 0 && index > 0 ? Theme.space-8 : 0;
-                padding-bottom: row.kind >= 0 && index == 0 ? 0 : row.kind >= 0 ? Theme.space-12 : Theme.grid-gap;
+                padding-bottom: row.kind >= 0 && index == 0 ? Theme.hidden-row-height : row.kind >= 0 ? Theme.space-12 : Theme.grid-gap;
 
                 if row.kind >= 0 && index > 0: DayHeading {
                     kind: row.kind;
@@ -120,6 +123,11 @@ export component ClipGrid inherits Rectangle {
                         strip-frames: root.strip-frames;
                         strip: root.hover-path == card.path ? root.hover-strip : @image-url("");
                         set-favorite(favorite) => { root.set-favorite(card.path, favorite); }
+                        renaming: root.renaming == card.path;
+                        menu-open: root.menu-clip == card.path;
+                        start-rename => { root.renaming = card.path; }
+                        end-rename => { root.renaming = ""; }
+                        open-menu(corner) => { root.open-menu(card.path, corner); }
                         rename(name) => { root.rename-clip(card.path, name); }
                         hover(on) => {
                             if on {

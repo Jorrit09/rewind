@@ -22,6 +22,9 @@ export global Theme {
     out property <color> close-pressed: #b3271a;
     out property <color> on-close: #ffffff;
     out property <color> meter: #8e8e98cc;
+    out property <color> glass: #0e0e1073;
+    out property <color> glass-muted: #ffffffa6;
+    out property <color> glass-shadow: #00000040;
     out property <color> overlay: #00000099;
     out property <color> overlay-hover: #29292ed9;
     out property <color> card-border: #ffffff0f;
@@ -72,9 +75,16 @@ export global Theme {
     out property <length> small-icon-size: 14px;
     out property <length> card-min-width: 300px;
     out property <length> grid-gap: 16px;
+    // The first day's row, drawn by the sticky heading; a list loses its place on a row without height.
+    out property <length> hidden-row-height: 1px;
     out property <length> scroll-bar-width: 6px;
     out property <length> scroll-thumb-min: 32px;
     out property <length> scroll-fade-length: 32px;
+    out property <length> glass-blur: 24px;
+    out property <length> menu-width: 200px;
+    out property <length> menu-item-height: 30px;
+    out property <length> toast-poster-width: 64px;
+    out property <length> toast-text-width: 280px;
     out property <length> hint-width: 260px;
     out property <length> hint-height: 150px;
     out property <length> hint-card-width: 220px;
@@ -105,4 +115,6 @@ export global Theme {
     out property <length> symbol-size: 16.5px;
 
     out property <duration> hover-duration: 120ms;
+    out property <duration> toast-duration: 180ms;
+    out property <duration> toast-time: 6s;
 }

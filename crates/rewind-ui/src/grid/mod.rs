@@ -163,6 +163,18 @@ impl Grid {
         self.change_card(clip, |card| card.title = title.into());
     }
 
+    /// Takes a clip out right away, before its file is gone, and returns its title and picture.
+    pub fn remove(&self, clip: &str) -> Option<(SharedString, Image)> {
+        let index = self
+            .all
+            .borrow()
+            .iter()
+            .position(|card| card.clip.as_os_str() == clip)?;
+        let card = self.all.borrow_mut().remove(index);
+        self.rebuild(false);
+        Some((card.title, self.pictures.get(&card.poster)))
+    }
+
     fn change_card(&self, clip: &str, change: impl Fn(&mut Card)) {
         let is_clip = |card: &&mut Card| card.clip.as_os_str() == clip;
         if let Some(card) = self.all.borrow_mut().iter_mut().find(is_clip) {
