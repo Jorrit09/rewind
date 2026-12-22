@@ -167,6 +167,19 @@ fn a_new_name_shows_at_once_on_its_card() {
 }
 
 #[test]
+fn a_changed_card_updates_in_the_model_its_row_handed_out() {
+    let grid = grid(vec![named(on(21), "a.mp4"), named(on(21), "b.mp4")]);
+    let cards = grid.row_data(1).unwrap().cards;
+    grid.set_title("b.mp4", "Triple save");
+    let mut renamed = named(on(21), "b (2).mp4");
+    renamed.title = "b (2)".into();
+    let later = LocalTime { minute: 5, ..NOON };
+    grid.set_cards(vec![named(on(21), "a.mp4"), renamed], later);
+    assert_eq!(grid.row_data(1).unwrap().cards, cards);
+    assert_eq!(cards.row_data(1).unwrap().title, "b (2)");
+}
+
+#[test]
 fn a_game_view_leaves_the_game_out_of_the_details() {
     let mut clip = card(on(21));
     clip.details = "12:00 · Game · 5 MB".into();

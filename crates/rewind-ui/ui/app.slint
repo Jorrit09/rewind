@@ -59,6 +59,9 @@ export component App inherits Window {
     default-font-family: Theme.font-family;
     default-font-size: Theme.body-size;
 
+    // Takes the focus on clicks that land on empty space, so a text field there stops editing.
+    FocusScope { }
+
     if root.acrylic: Rectangle {
         background: Theme.acrylic-tint;
     }
