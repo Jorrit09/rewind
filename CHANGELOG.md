@@ -2,6 +2,10 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.4.2
+
+- Fixes Rewind 0.4.0 and 0.4.1 not starting after installing or updating, because a file was missing from the installer. Those versions cannot update themselves: download `Rewind.App-win-Setup.exe` from the GitHub release page and run it once. Your clips and settings stay as they are.
+
 ## 0.4.1
 
 - Uses much less memory while recording: about 260 MB less on a 3440x1440 screen, mostly because the NVIDIA encoder no longer uses B-frames. Clips can be slightly larger before they are shrunk.
