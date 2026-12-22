@@ -24,6 +24,8 @@ export component App inherits Window {
     in property <float> storage-used;
     in property <StorageLevel> storage-level;
     in property <RecorderState> recorder;
+    in property <string> update-version;
+    in property <bool> update-installing;
     in-out property <Section> section;
     in-out property <string> section-game;
     in-out property <GameEntry> section-entry;
@@ -43,6 +45,7 @@ export component App inherits Window {
     callback close-window();
     callback open-settings();
     callback set-paused(bool);
+    callback install-update();
     callback section-changed();
     callback columns-changed(int);
     callback hover-clip(string);
@@ -96,11 +99,14 @@ export component App inherits Window {
             storage-used: root.storage-used;
             storage-level: root.storage-level;
             recorder: root.recorder;
+            update-version: root.update-version;
+            update-installing: root.update-installing;
             section <=> root.section;
             section-game <=> root.section-game;
             section-entry <=> root.section-entry;
             open-settings => { root.open-settings(); }
             set-paused(paused) => { root.set-paused(paused); }
+            install-update => { root.install-update(); }
         }
 
         VerticalLayout {

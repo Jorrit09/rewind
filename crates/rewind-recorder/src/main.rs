@@ -32,9 +32,9 @@ use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
 
 use rewind_platform_windows::{
-    Banner, FileWatch, InfoLines, SystemEvents, Tray, TrayHandler, WasapiAudio, WinGameDetector,
-    WinHotkeys, encoder_gpu, enter_background_mode, now, on_console_stop, open_file, open_folder,
-    open_settings, running_as_admin, single_instance, stop_finished,
+    Banner, FileWatch, InfoLines, SystemEvents, Tray, TrayHandler, TrayUpdates, WasapiAudio,
+    WinGameDetector, WinHotkeys, encoder_gpu, enter_background_mode, now, on_console_stop,
+    open_file, open_folder, open_settings, running_as_admin, single_instance, stop_finished,
 };
 
 use pipeline::{Ended, Input, Settings};
@@ -247,6 +247,7 @@ fn run(
     let mut tray = Tray::start(
         tray_handler(inputs.clone(), config.output_dir.clone(), path.to_owned()),
         info_lines(updates.clone(), shrinker.clone()),
+        tray_updates(updates.clone(), inputs.clone()),
     )
     .inspect_err(|error| tracing::warn!("running without a tray icon: {error}"))
     .ok();
@@ -387,6 +388,21 @@ fn info_lines(updates: Updates, shrinker: Shrinker) -> InfoLines {
         let version = tray::version_label(env!("CARGO_PKG_VERSION"), updates.ready().as_deref());
         shrinker.label().into_iter().chain([version]).collect()
     })
+}
+
+fn tray_updates(updates: Updates, inputs: Sender<Input>) -> TrayUpdates {
+    let ready = updates.clone();
+    TrayUpdates {
+        ready: Box::new(move || ready.ready()),
+        install: Box::new(move || {
+            let started = updates.install();
+            if started {
+                QUIT_REQUESTED.store(true, Ordering::SeqCst);
+                let _ = inputs.send(Input::Stop(None));
+            }
+            started
+        }),
+    }
 }
 
 fn tray_handler(inputs: Sender<Input>, clips: PathBuf, settings: PathBuf) -> TrayHandler {

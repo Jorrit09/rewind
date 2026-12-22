@@ -3,27 +3,30 @@ mod clips;
 mod sidebar;
 mod toast;
 mod trash;
+mod update;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rewind_core::naming::LocalTime;
 use rewind_core::paths;
 use rewind_core::thumbnail;
 use rewind_library::{Filter, Library, LibraryError};
 use rewind_platform_windows::{
-    FileWatch, StatusListener, disk_space, local_time, local_time_at, show_in_folder,
+    FileWatch, StatusListener, disk_space, install_recorder_update, local_time, local_time_at,
+    recorder_update, show_in_folder,
 };
 use slint::{ComponentHandle, Weak};
 
 use crate::grid::Card;
-use crate::ui::{App, ToastKind};
+use crate::ui::{App, RecorderState, ToastKind};
 use backfill::Missing;
 use sidebar::{SidebarClips, Status};
 use trash::Trash;
+use update::UpdateProgress;
 
 const CHECK_EVERY: Duration = Duration::from_secs(5);
 const FEED_THREAD: &str = "library";
@@ -42,6 +45,7 @@ pub struct Feed {
 pub enum Request {
     Refresh,
     CheckRecorder,
+    InstallUpdate,
     Favorite(PathBuf, bool),
     Rename(PathBuf, String),
     ShowInFolder(PathBuf),
@@ -57,7 +61,7 @@ struct Snapshot {
 
 pub fn start(app: &App, clips: PathBuf) -> Feed {
     let (requests, received) = mpsc::channel();
-    sidebar::connect(app);
+    sidebar::connect(app, requests.clone());
     clips::connect(app, requests.clone());
     if let Err(error) = fs::create_dir_all(&clips) {
         tracing::warn!(folder = %clips.display(), "cannot create the clips folder: {error}");
@@ -119,6 +123,7 @@ fn feed(
 ) {
     let mut library = None;
     let mut trash = Trash::default();
+    let mut progress = UpdateProgress::default();
     let mut clips_changed = true;
     let mut shown = None;
     let mut today = None;
@@ -137,12 +142,17 @@ fn feed(
                 .ok(),
             _ => None,
         };
+        // Asked before the status, so a recorder that quits in between counts as gone.
+        let ready = recorder_update();
+        let recorder = sidebar::recorder_state();
+        let answers = !matches!(recorder, RecorderState::Unknown | RecorderState::Stopped);
         let status = Status {
-            recorder: sidebar::recorder_state(),
+            recorder,
+            update: progress.follow(answers, ready, Instant::now()),
             space: disk_space(root).ok().map(|space| (space.free, space.total)),
         };
-        if snapshot.is_some() || shown != Some(status) {
-            shown = Some(status);
+        if snapshot.is_some() || shown.as_ref() != Some(&status) {
+            shown = Some(status.clone());
             show(app, snapshot, status);
         }
         clips_changed = false;
@@ -152,7 +162,7 @@ fn feed(
             Err(RecvTimeoutError::Disconnected) => return,
         };
         for request in std::iter::once(first).chain(requests.try_iter()) {
-            clips_changed |= handle(app, &mut library, &mut trash, request);
+            clips_changed |= handle(app, &mut library, &mut trash, &mut progress, request);
         }
     }
 }
@@ -162,11 +172,16 @@ fn handle(
     app: &Weak<App>,
     library: &mut Option<Library>,
     trash: &mut Trash,
+    progress: &mut UpdateProgress,
     request: Request,
 ) -> bool {
     match request {
         Request::Refresh => {}
         Request::CheckRecorder => return false,
+        Request::InstallUpdate => {
+            install_update(progress);
+            return false;
+        }
         Request::Favorite(clip, favorite) => {
             change(library.as_ref(), &clip, "change the favorite", |library| {
                 library.set_favorite(&clip, favorite)
@@ -197,6 +212,20 @@ fn handle(
         }
     }
     true
+}
+
+fn install_update(progress: &mut UpdateProgress) {
+    if progress.installing() {
+        return;
+    }
+    let Some(version) = recorder_update() else {
+        return;
+    };
+    if install_recorder_update() {
+        progress.begin(version, Instant::now());
+    } else {
+        tracing::warn!(version, "the recorder cannot install the update");
+    }
 }
 
 fn change(
