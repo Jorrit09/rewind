@@ -10,7 +10,11 @@ mod library;
 mod storage;
 
 use std::process::ExitCode;
+#[cfg(windows)]
+use std::time::Duration;
 
+#[cfg(windows)]
+use rewind_core::status::APP_INSTANCE;
 use rewind_core::{config, log, paths};
 use slint::ComponentHandle;
 
@@ -39,6 +43,19 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), slint::PlatformError> {
+    #[cfg(windows)]
+    let _instance = match rewind_platform_windows::single_instance(APP_INSTANCE, Duration::ZERO) {
+        Ok(None) => {
+            tracing::info!("the app is already open");
+            rewind_platform_windows::show_running_app();
+            return Ok(());
+        }
+        Ok(lock) => lock,
+        Err(error) => {
+            tracing::warn!("cannot check for another app: {error}");
+            None
+        }
+    };
     rewind_media::quiet_ffmpeg_logs();
     slint::BackendSelector::new()
         .with_winit_window_attributes_hook(|attributes| {

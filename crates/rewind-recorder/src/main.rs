@@ -34,7 +34,8 @@ use rewind_media::{EncoderSettings, Saver};
 use rewind_platform_windows::{
     Banner, FileWatch, InfoLines, SystemEvents, Tray, TrayHandler, TrayUpdates, WasapiAudio,
     WinGameDetector, WinHotkeys, encoder_gpu, enter_background_mode, now, on_console_stop,
-    open_file, open_folder, open_settings, running_as_admin, single_instance, stop_finished,
+    open_app, open_file, open_folder, open_settings, running_as_admin, single_instance,
+    stop_finished,
 };
 
 use pipeline::{Ended, Input, Settings};
@@ -66,6 +67,7 @@ fn main() -> ExitCode {
         restarts,
         "recorder starting"
     );
+    let opens_app = rewind_core::autostart::opens_app(std::env::args(), running_as_admin());
     let wait = if restarts > 0 {
         WAIT_AFTER_CRASH
     } else {
@@ -79,6 +81,9 @@ fn main() -> ExitCode {
         }
         Ok(None) => {
             tracing::info!("Rewind is already running");
+            if opens_app {
+                show_app();
+            }
             return ExitCode::SUCCESS;
         }
         Err(error) => {
@@ -87,6 +92,9 @@ fn main() -> ExitCode {
         }
     };
     crash::install(restarts);
+    if opens_app {
+        show_app();
+    }
     let result = run_until_quit(first_run);
     stop_finished();
     match result {
@@ -98,6 +106,12 @@ fn main() -> ExitCode {
             tracing::error!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn show_app() {
+    if let Err(error) = open_app() {
+        tracing::warn!("cannot open the app: {error}");
     }
 }
 
@@ -407,6 +421,7 @@ fn tray_updates(updates: Updates, inputs: Sender<Input>) -> TrayUpdates {
 
 fn tray_handler(inputs: Sender<Input>, clips: PathBuf, settings: PathBuf) -> TrayHandler {
     Box::new(move |command| match command {
+        TrayCommand::OpenApp => show_app(),
         TrayCommand::SetPaused(paused) => {
             let _ = inputs.send(Input::SetPaused(paused));
         }

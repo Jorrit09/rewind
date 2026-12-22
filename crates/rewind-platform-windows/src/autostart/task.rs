@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use rewind_core::autostart::BACKGROUND_ARG;
+
 const START_DELAY: &str = "PT10S";
 
 /// The Task Scheduler definition: start `program` when `user` signs in, with the
@@ -46,6 +48,7 @@ pub fn definition(program: &Path, user: &str) -> String {
   <Actions Context="Author">
     <Exec>
       <Command>{program}</Command>
+      <Arguments>{BACKGROUND_ARG}</Arguments>
     </Exec>
   </Actions>
 </Task>
@@ -99,6 +102,7 @@ mod tests {
     fn starts_elevated_at_sign_in_without_a_time_limit() {
         let xml = definition(Path::new(r"C:\Rewind.exe"), r"PC\A");
         assert!(xml.contains("<LogonTrigger>"));
+        assert!(xml.contains("<Arguments>--background</Arguments>"));
         assert!(xml.contains("<RunLevel>HighestAvailable</RunLevel>"));
         assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
         assert!(xml.contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"));

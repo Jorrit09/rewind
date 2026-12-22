@@ -7,10 +7,14 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
 
+use rewind_core::status::APP_EXE;
+
 use crate::com::Apartment;
+use crate::elevation::running_as_admin;
 
 const SHELL_ERROR_LIMIT: isize = 32;
 const NOTEPAD: &str = "notepad.exe";
+const EXPLORER: &str = "explorer.exe";
 
 /// Opens a folder in Explorer, creating it first so a fresh install opens an empty folder.
 pub fn open_folder(path: &Path) -> io::Result<()> {
@@ -36,6 +40,24 @@ pub fn open_file(path: &Path) -> io::Result<()> {
     shell_open(&file, None)
         .or_else(|_| shell_open(&HSTRING::from(NOTEPAD), Some(&quoted(path))))
         .map_err(|code| cannot_open(path, code))
+}
+
+/// Opens the app that is next to this program. From a recorder with admin rights it goes
+/// through Explorer, so the app itself runs without them.
+pub fn open_app() -> io::Result<()> {
+    let app = std::env::current_exe()?.with_file_name(APP_EXE);
+    if !app.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{} is missing", app.display()),
+        ));
+    }
+    let opened = if running_as_admin() {
+        shell_open(&HSTRING::from(EXPLORER), Some(&quoted(&app)))
+    } else {
+        shell_open(&HSTRING::from(app.as_path()), None)
+    };
+    opened.map_err(|code| cannot_open(&app, code))
 }
 
 /// Opens the settings file, writing the defaults first when there is none yet.

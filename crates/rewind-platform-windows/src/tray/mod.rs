@@ -49,7 +49,8 @@ pub struct TrayUpdates {
     pub install: Box<dyn Fn() -> bool + Send>,
 }
 
-/// The notification area icon: shows whether Rewind records and offers pause, the clips folder and quit.
+/// The notification area icon: shows whether Rewind records. A click opens the app, a right
+/// click offers pause, the clips folder, the settings and quit.
 pub struct Tray {
     thread: MessageThread,
     poster: TrayPoster,
@@ -184,8 +185,12 @@ unsafe extern "system" fn window_proc(
     match message {
         WM_TRAY => {
             let event = (lparam.0 & 0xFFFF) as u32;
-            if matches!(event, WM_CONTEXTMENU | NIN_SELECT | NIN_KEYSELECT) {
-                open_menu(window, anchor(wparam));
+            match event {
+                WM_CONTEXTMENU => open_menu(window, anchor(wparam)),
+                NIN_SELECT | NIN_KEYSELECT => {
+                    with_state(|state| (state.handler)(TrayCommand::OpenApp));
+                }
+                _ => {}
             }
             LRESULT(0)
         }
