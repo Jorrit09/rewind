@@ -1,0 +1,29 @@
+import { Theme } from "../theme.slint";
+
+export enum DateOrder { day-month, month-day, year-first }
+
+// A day heading above the clips of that day; `kind` says how the day is named.
+export component DayHeading inherits Text {
+    in property <int> kind;
+    in property <int> day;
+    in property <int> month;
+    in property <int> year;
+    in property <DateOrder> date-order;
+    property <[string]> months: [
+        @tr("January"), @tr("February"), @tr("March"), @tr("April"), @tr("May"), @tr("June"),
+        @tr("July"), @tr("August"), @tr("September"), @tr("October"), @tr("November"), @tr("December"),
+    ];
+    property <string> month-name: root.month >= 1 && root.month <= 12 ? root.months[root.month - 1] : "";
+
+    text: root.kind == 0 ? @tr("Today")
+        : root.kind == 1 ? @tr("Yesterday")
+        : root.kind == 2 && root.date-order == DateOrder.day-month ? @tr("day heading: 0 day, 1 month" => "{0} {1}", root.day, root.month-name)
+        : root.kind == 2 ? @tr("day heading: 0 day, 1 month" => "{1} {0}", root.day, root.month-name)
+        : root.kind == 3 && root.date-order == DateOrder.day-month ? @tr("day heading: 0 day, 1 month, 2 year" => "{0} {1} {2}", root.day, root.month-name, root.year)
+        : root.kind == 3 && root.date-order == DateOrder.month-day ? @tr("day heading: 0 day, 1 month, 2 year" => "{1} {0}, {2}", root.day, root.month-name, root.year)
+        : root.kind == 3 ? @tr("day heading: 0 day, 1 month, 2 year" => "{2} {1} {0}", root.day, root.month-name, root.year)
+        : @tr("Unknown date");
+    color: Theme.faint;
+    font-size: Theme.caption-size;
+    font-weight: Theme.medium;
+}

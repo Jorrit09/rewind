@@ -1,0 +1,59 @@
+import { Theme } from "../theme.slint";
+import { GameIcon } from "../components/game-icon.slint";
+import { Section, GameEntry } from "sidebar.slint";
+
+export component PanelHeader inherits HorizontalLayout {
+    in property <Section> section;
+    in property <GameEntry> game;
+    in property <string> title;
+    in property <int> clips;
+    in property <string> size;
+    property <string> clips-text: @tr("{n} clip" | "{n} clips" % root.clips);
+    property <bool> line-icon: root.section != Section.game || root.game.desktop;
+
+    spacing: Theme.space-12;
+
+    Rectangle {
+        width: Theme.header-tile-size;
+        height: Theme.header-tile-size;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.selected;
+
+        if root.line-icon: Image {
+            width: Theme.header-icon-size;
+            height: Theme.header-icon-size;
+            colorize: Theme.text;
+            source: root.section == Section.all ? @image-url("../icons/film.svg")
+                : root.section == Section.favorites ? @image-url("../icons/star.svg")
+                : @image-url("../icons/monitor.svg");
+        }
+        if !root.line-icon: GameIcon {
+            width: Theme.header-icon-size;
+            height: Theme.header-icon-size;
+            icon: root.game.icon;
+            letter: root.game.letter;
+            letter-size: Theme.header-monogram-size;
+            active: true;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: Theme.space-2;
+
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.title-size;
+            font-weight: Theme.semibold;
+            overflow: elide;
+        }
+        Text {
+            text: root.size == "" || root.clips == 0 ? root.clips-text : @tr("{0} · {1}", root.clips-text, root.size);
+            color: Theme.faint;
+            font-size: Theme.caption-size;
+        }
+    }
+}

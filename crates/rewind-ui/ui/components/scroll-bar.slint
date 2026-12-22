@@ -1,0 +1,40 @@
+import { Theme } from "../theme.slint";
+
+// A thin scroll bar for a list whose own bar is turned off; `offset` is the list's content-y.
+export component ThinScrollBar inherits Rectangle {
+    in property <length> visible-length;
+    in property <length> content-length;
+    in-out property <length> offset;
+    property <length> maximum: max(0px, root.content-length - root.visible-length);
+    property <length> thumb-length: root.maximum > 0 ? max(Theme.scroll-thumb-min, root.height * root.visible-length / root.content-length) : root.height;
+    property <length> travel: max(1px, root.height - root.thumb-length);
+    property <length> pressed-offset;
+
+    width: Theme.scroll-bar-width;
+    visible: root.maximum > 0;
+
+    thumb := Rectangle {
+        y: Math.clamp(-root.offset / max(1px, root.maximum), 0, 1) * root.travel;
+        width: parent.width;
+        height: root.thumb-length;
+        border-radius: Theme.radius-full;
+        background: area.pressed || area.has-hover ? Theme.scroll-thumb-hover : Theme.scroll-thumb;
+        animate background { duration: Theme.hover-duration; }
+    }
+
+    area := TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                if self.mouse-y < thumb.y || self.mouse-y > thumb.y + thumb.height {
+                    root.offset = -Math.clamp((self.mouse-y - root.thumb-length / 2) / root.travel, 0, 1) * root.maximum;
+                }
+                root.pressed-offset = -root.offset;
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.offset = -Math.clamp(root.pressed-offset + (self.mouse-y - self.pressed-y) * root.maximum / root.travel, 0px, root.maximum);
+            }
+        }
+    }
+}

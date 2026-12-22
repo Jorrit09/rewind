@@ -4,17 +4,15 @@ use std::time::Duration;
 
 use rewind_core::platform::SystemEvent;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, PBT_APMRESUMEAUTOMATIC, RegisterClassW,
-    WINDOW_EX_STYLE, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION, WNDCLASSW,
-    WS_OVERLAPPED,
+    DefWindowProcW, DestroyWindow, PBT_APMRESUMEAUTOMATIC, WINDOW_EX_STYLE, WM_ENDSESSION,
+    WM_POWERBROADCAST, WM_QUERYENDSESSION, WS_OVERLAPPED,
 };
 use windows::core::{HSTRING, w};
 
 use crate::shutdown::wait_until_finished;
-use crate::win::MessageThread;
+use crate::win::{MessageThread, hidden_window};
 
 const ENDING_GRACE: Duration = Duration::from_secs(30);
 
@@ -32,7 +30,13 @@ impl SystemEvents {
         MessageThread::start(
             "system-events",
             move || {
-                let window = create_window().map_err(|e| e.message())?;
+                let window = hidden_window(
+                    w!("RewindSystemEvents"),
+                    window_proc,
+                    WINDOW_EX_STYLE::default(),
+                    WS_OVERLAPPED,
+                )
+                .map_err(|e| e.message())?;
                 HANDLER.set(Some((on_event, reason)));
                 Ok(window)
             },
@@ -48,34 +52,6 @@ impl SystemEvents {
 
     pub fn stop(&mut self) {
         self.0.stop();
-    }
-}
-
-fn create_window() -> windows::core::Result<HWND> {
-    let instance = unsafe { GetModuleHandleW(None) }?;
-    let class = w!("RewindSystemEvents");
-    let description = WNDCLASSW {
-        lpfnWndProc: Some(window_proc),
-        hInstance: instance.into(),
-        lpszClassName: class,
-        ..Default::default()
-    };
-    unsafe { RegisterClassW(&description) };
-    unsafe {
-        CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            class,
-            w!("Rewind"),
-            WS_OVERLAPPED,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(instance.into()),
-            None,
-        )
     }
 }
 

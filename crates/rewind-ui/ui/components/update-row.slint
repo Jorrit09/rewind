@@ -1,0 +1,67 @@
+import { Theme } from "../theme.slint";
+import { PressArea } from "press-area.slint";
+
+// Shown while an update is ready or being installed. A click installs it.
+export component UpdateRow inherits Rectangle {
+    in property <string> version;
+    in property <bool> installing;
+    in property <bool> compact;
+    callback install();
+
+    property <color> tint: root.installing ? Theme.muted : Theme.accent;
+    property <string> label: root.installing ? @tr("Updating…") : @tr("Restart to update");
+
+    height: Theme.nav-item-height;
+    border-radius: Theme.radius-md;
+    background: root.installing ? Theme.hover
+        : area.has-hover && !area.pressed ? Theme.accent-hover
+        : Theme.accent-soft;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: button;
+    accessible-enabled: !root.installing;
+    accessible-label: root.label;
+    accessible-description: root.version;
+    accessible-action-default => { root.start(); }
+
+    HorizontalLayout {
+        padding-left: root.compact ? 0 : Theme.space-8;
+        padding-right: root.compact ? 0 : Theme.space-8;
+        spacing: Theme.space-8;
+        alignment: root.compact ? center : stretch;
+
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                source: @image-url("../icons/download.svg");
+                width: Theme.icon-size;
+                height: Theme.icon-size;
+                colorize: root.tint;
+            }
+        }
+        if !root.compact: Text {
+            text: root.label;
+            color: root.tint;
+            font-weight: Theme.medium;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if !root.compact: Text {
+            text: root.version;
+            color: root.installing ? Theme.faint : Theme.accent-muted;
+            font-size: Theme.caption-size;
+            vertical-alignment: center;
+        }
+    }
+
+    area := PressArea {
+        clicked => { root.start(); }
+    }
+
+    function start() {
+        if !root.installing {
+            root.install();
+        }
+    }
+}

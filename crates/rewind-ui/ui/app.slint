@@ -1,0 +1,225 @@
+import "fonts/InterVariable.ttf";
+import { Theme } from "theme.slint";
+import { CaptionButtons } from "shell/caption-buttons.slint";
+import { Sidebar, Section, GameEntry, StorageLevel } from "shell/sidebar.slint";
+import { ClipGrid, ClipCard, GridRow, DateOrder } from "shell/clip-grid.slint";
+import { FavoritesEmpty } from "shell/favorites-empty.slint";
+import { ClipsEmpty, CaptureInfo } from "shell/clips-empty.slint";
+import { PanelHeader } from "shell/panel-header.slint";
+import { ClipMenu } from "components/clip-menu.slint";
+import { RecorderState } from "components/recorder-status.slint";
+import { WhatsNew, ChangeEntry } from "components/whats-new.slint";
+import { Toast, ToastInfo, ToastKind } from "components/toast.slint";
+
+export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, DateOrder, ToastInfo, ToastKind, RecorderState, ChangeEntry, CaptureInfo }
+
+export component App inherits Window {
+    in property <bool> acrylic;
+    in property <bool> window-maximized;
+    in property <bool> maximize-hovered;
+    in property <bool> maximize-pressed;
+    // False until the clips have been read, so no empty screen shows before that.
+    in property <bool> clips-known;
+    in property <int> all-clips;
+    in property <string> all-size;
+    in property <int> favorites;
+    in property <[GameEntry]> games;
+    in property <string> storage-free;
+    in property <float> storage-used;
+    in property <StorageLevel> storage-level;
+    in property <RecorderState> recorder;
+    in property <string> update-version;
+    in property <bool> update-installing;
+    in-out property <Section> section;
+    in-out property <string> section-game;
+    in-out property <GameEntry> section-entry;
+    in property <[GridRow]> rows;
+    in property <string> hover-path;
+    in property <image> hover-strip;
+    in property <int> strip-frames;
+    in property <DateOrder> date-order;
+    in property <GridRow> sticky-row;
+    in property <CaptureInfo> capture;
+    in-out property <ToastInfo> toast;
+    in-out property <bool> toast-shown;
+    in property <string> app-version;
+    in property <[ChangeEntry]> changes;
+    in-out property <bool> whats-new-shown;
+    property <string> menu-clip;
+    property <Point> menu-anchor;
+    out property <int> grid-columns: clip-grid.columns;
+    out property <bool> compact: self.width < Theme.compact-window-width;
+    callback minimize-window();
+    callback close-window();
+    callback open-settings();
+    callback set-paused(bool);
+    callback install-update();
+    callback section-changed();
+    callback columns-changed(int);
+    callback hover-clip(string);
+    callback set-favorite(string, bool);
+    callback rename-clip(string, string);
+    callback show-in-folder(string);
+    callback trash-clip(string);
+    callback restore-clip(string);
+    callback top-row-changed(int);
+    callback open-release-notes();
+
+    changed section => {
+        root.section-changed();
+    }
+    changed section-game => {
+        root.section-changed();
+    }
+
+    title: @tr("Rewind");
+    no-frame: true;
+    background: root.acrylic ? transparent : Theme.window;
+    min-width: Theme.window-min-width;
+    min-height: Theme.window-min-height;
+    preferred-width: Theme.window-width;
+    preferred-height: Theme.window-height;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.body-size;
+
+    // Takes the focus on clicks that land on empty space, so a text field there stops editing.
+    FocusScope { }
+
+    if root.acrylic: Rectangle {
+        background: Theme.acrylic-tint;
+    }
+
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        padding-right: Theme.space-8;
+        padding-bottom: Theme.space-8;
+
+        sidebar := Sidebar {
+            width: root.compact ? Theme.sidebar-compact-width : Theme.sidebar-width;
+            compact: root.compact;
+            all-clips: root.all-clips;
+            all-size: root.all-size;
+            favorites: root.favorites;
+            games: root.games;
+            storage-free: root.storage-free;
+            storage-used: root.storage-used;
+            storage-level: root.storage-level;
+            recorder: root.recorder;
+            update-version: root.update-version;
+            update-installing: root.update-installing;
+            section <=> root.section;
+            section-game <=> root.section-game;
+            section-entry <=> root.section-entry;
+            open-settings => { root.open-settings(); }
+            set-paused(paused) => { root.set-paused(paused); }
+            install-update => { root.install-update(); }
+        }
+
+        VerticalLayout {
+            Rectangle {
+                height: Theme.title-bar-height;
+            }
+
+            panel := Rectangle {
+                background: Theme.panel;
+                border-color: Theme.border;
+                border-width: 1px;
+                border-radius: Theme.radius-lg;
+
+                VerticalLayout {
+                    padding-top: Theme.space-20;
+                    padding-left: Theme.space-24;
+                    padding-right: Theme.space-24;
+                    spacing: Theme.space-16;
+
+                    PanelHeader {
+                        vertical-stretch: 0;
+                        section: root.section;
+                        game: root.section-entry;
+                        title: sidebar.title;
+                        clips: sidebar.shown-clips;
+                        size: sidebar.shown-size;
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+
+                        clip-grid := ClipGrid {
+                            width: parent.width;
+                            height: parent.height;
+                            visible: root.rows.length > 0;
+                            rows: root.rows;
+                            hover-path: root.hover-path;
+                            hover-strip: root.hover-strip;
+                            strip-frames: root.strip-frames;
+                            date-order: root.date-order;
+                            sticky: root.sticky-row;
+                            menu-clip: root.menu-clip;
+                            columns-changed(columns) => { root.columns-changed(columns); }
+                            hover-clip(clip) => { root.hover-clip(clip); }
+                            set-favorite(clip, favorite) => { root.set-favorite(clip, favorite); }
+                            rename-clip(clip, name) => { root.rename-clip(clip, name); }
+                            open-menu(clip, corner) => {
+                                root.menu-anchor = corner;
+                                root.menu-clip = clip;
+                            }
+                            top-row-changed(row) => { root.top-row-changed(row); }
+                        }
+
+                        if root.clips-known && root.rows.length == 0 && root.section == Section.favorites: FavoritesEmpty {
+                            width: parent.width;
+                            height: parent.height;
+                            clicked => { root.section = Section.all; }
+                        }
+
+                        if root.clips-known && root.rows.length == 0 && root.section == Section.all: ClipsEmpty {
+                            width: parent.width;
+                            height: parent.height;
+                            capture: root.capture;
+                        }
+                    }
+                }
+
+                Toast {
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - self.height - Theme.space-24 + self.slide;
+                    info: root.toast;
+                    shown <=> root.toast-shown;
+                    undo(clip) => { root.restore-clip(clip); }
+                }
+            }
+        }
+    }
+
+    WhatsNew {
+        width: root.width;
+        height: root.height;
+        version: root.app-version;
+        changes: root.changes;
+        shown <=> root.whats-new-shown;
+        open-release-notes => { root.open-release-notes(); }
+    }
+
+    CaptionButtons {
+        x: parent.width - self.width;
+        y: 0;
+        maximized: root.window-maximized;
+        maximize-hovered: root.maximize-hovered;
+        maximize-pressed: root.maximize-pressed;
+        minimize => { root.minimize-window(); }
+        close => { root.close-window(); }
+    }
+
+    if root.menu-clip != "": ClipMenu {
+        width: root.width;
+        height: root.height;
+        anchor: root.menu-anchor;
+        rename => { clip-grid.renaming = root.menu-clip; }
+        show-in-folder => { root.show-in-folder(root.menu-clip); }
+        trash => { root.trash-clip(root.menu-clip); }
+        close => { root.menu-clip = ""; }
+    }
+}

@@ -1,0 +1,55 @@
+import { Theme } from "../theme.slint";
+import { PressArea } from "press-area.slint";
+
+export component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> count;
+    in property <bool> selected;
+    in property <bool> compact;
+    out property <bool> active: self.selected || area.has-hover;
+    callback clicked();
+
+    height: Theme.nav-item-height;
+    border-radius: Theme.radius-md;
+    background: root.selected ? Theme.selected : area.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.hover-duration; }
+
+    HorizontalLayout {
+        padding-left: root.compact ? 0 : Theme.space-8;
+        padding-right: root.compact ? 0 : Theme.space-8;
+        spacing: Theme.space-8;
+        alignment: root.compact ? center : stretch;
+
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+        if !root.compact: Text {
+            text: root.label;
+            color: root.active ? Theme.text : Theme.muted;
+            font-weight: Theme.medium;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if !root.compact: Text {
+            text: root.count;
+            color: Theme.faint;
+            font-size: Theme.caption-size;
+            vertical-alignment: center;
+        }
+    }
+
+    area := PressArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// A line icon in a nav item, colored like the item's text.
+export component NavIcon inherits Image {
+    in property <bool> active;
+
+    width: Theme.icon-size;
+    height: Theme.icon-size;
+    colorize: root.active ? Theme.text : Theme.muted;
+}

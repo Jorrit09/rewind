@@ -32,9 +32,10 @@ use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
 
 use rewind_platform_windows::{
-    Banner, FileWatch, InfoLines, SystemEvents, Tray, TrayHandler, WasapiAudio, WinGameDetector,
-    WinHotkeys, encoder_gpu, enter_background_mode, now, on_console_stop, open_file, open_folder,
-    running_as_admin, single_instance, stop_finished,
+    Banner, FileWatch, InfoLines, SystemEvents, Tray, TrayHandler, TrayUpdates, WasapiAudio,
+    WinGameDetector, WinHotkeys, encoder_gpu, enter_background_mode, now, on_console_stop,
+    open_app, open_file, open_folder, open_settings, running_as_admin, single_instance,
+    stop_finished,
 };
 
 use pipeline::{Ended, Input, Settings};
@@ -43,7 +44,7 @@ use shrinker::Shrinker;
 use sound::Microphone;
 use update::Updates;
 
-pub(crate) const INSTANCE: &str = "Rewind.Recorder";
+pub(crate) use rewind_core::status::RECORDER_INSTANCE as INSTANCE;
 const WAIT_AFTER_CRASH: Duration = Duration::from_secs(30);
 const ENDING_REASON: &str = "Saving a clip";
 
@@ -66,6 +67,7 @@ fn main() -> ExitCode {
         restarts,
         "recorder starting"
     );
+    let opens_app = rewind_core::autostart::opens_app(std::env::args(), running_as_admin());
     let wait = if restarts > 0 {
         WAIT_AFTER_CRASH
     } else {
@@ -79,6 +81,9 @@ fn main() -> ExitCode {
         }
         Ok(None) => {
             tracing::info!("Rewind is already running");
+            if opens_app {
+                show_app();
+            }
             return ExitCode::SUCCESS;
         }
         Err(error) => {
@@ -87,6 +92,9 @@ fn main() -> ExitCode {
         }
     };
     crash::install(restarts);
+    if opens_app {
+        show_app();
+    }
     let result = run_until_quit(first_run);
     stop_finished();
     match result {
@@ -98,6 +106,12 @@ fn main() -> ExitCode {
             tracing::error!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn show_app() {
+    if let Err(error) = open_app() {
+        tracing::warn!("cannot open the app: {error}");
     }
 }
 
@@ -247,6 +261,7 @@ fn run(
     let mut tray = Tray::start(
         tray_handler(inputs.clone(), config.output_dir.clone(), path.to_owned()),
         info_lines(updates.clone(), shrinker.clone()),
+        tray_updates(updates.clone(), inputs.clone()),
     )
     .inspect_err(|error| tracing::warn!("running without a tray icon: {error}"))
     .ok();
@@ -389,10 +404,26 @@ fn info_lines(updates: Updates, shrinker: Shrinker) -> InfoLines {
     })
 }
 
+fn tray_updates(updates: Updates, inputs: Sender<Input>) -> TrayUpdates {
+    let ready = updates.clone();
+    TrayUpdates {
+        ready: Box::new(move || ready.ready()),
+        install: Box::new(move || {
+            let started = updates.install();
+            if started {
+                QUIT_REQUESTED.store(true, Ordering::SeqCst);
+                let _ = inputs.send(Input::Stop(None));
+            }
+            started
+        }),
+    }
+}
+
 fn tray_handler(inputs: Sender<Input>, clips: PathBuf, settings: PathBuf) -> TrayHandler {
     Box::new(move |command| match command {
-        TrayCommand::TogglePause => {
-            let _ = inputs.send(Input::TogglePause);
+        TrayCommand::OpenApp => show_app(),
+        TrayCommand::SetPaused(paused) => {
+            let _ = inputs.send(Input::SetPaused(paused));
         }
         TrayCommand::OpenFolder => {
             if let Err(error) = open_folder(&clips) {
@@ -400,10 +431,7 @@ fn tray_handler(inputs: Sender<Input>, clips: PathBuf, settings: PathBuf) -> Tra
             }
         }
         TrayCommand::OpenSettings => {
-            let opened = config::create_if_missing(&settings)
-                .map_err(|e| e.to_string())
-                .and_then(|()| open_file(&settings).map_err(|e| e.to_string()));
-            if let Err(error) = opened {
+            if let Err(error) = open_settings(&settings) {
                 tracing::warn!("{error}");
             }
         }

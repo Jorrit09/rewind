@@ -1,7 +1,7 @@
 mod audio;
 mod encoder;
 mod frame_limit;
-mod gpu;
+pub(crate) mod gpu;
 mod output;
 mod verify;
 mod video;

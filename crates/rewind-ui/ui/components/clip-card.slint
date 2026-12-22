@@ -1,0 +1,186 @@
+import { Theme } from "../theme.slint";
+import { PressArea } from "press-area.slint";
+import { OverlayButton } from "overlay-button.slint";
+import { Badge } from "badge.slint";
+import { IconButton } from "icon-button.slint";
+import { RenameField } from "rename-field.slint";
+
+export struct ClipCard {
+    path: string,
+    title: string,
+    details: string,
+    duration: string,
+    seconds: float,
+    favorite: bool,
+    poster: image,
+}
+
+export component ClipCardView inherits VerticalLayout {
+    in property <ClipCard> card;
+    // The clip's preview strip while the pointer is on this card.
+    in property <image> strip;
+    in property <int> strip-frames;
+    in property <bool> renaming;
+    in property <bool> menu-open;
+    callback hover(bool);
+    callback set-favorite(bool);
+    callback start-rename();
+    callback end-rename();
+    callback rename(string);
+    // Asks for the clip's menu at the bottom right corner of the button.
+    callback open-menu(Point);
+
+    pure function two-digits(value: int) -> string {
+        (value < 10 ? "0" : "") + value
+    }
+    pure function clock(seconds: int) -> string {
+        seconds >= 3600
+            ? Math.floor(seconds / 3600) + ":" + root.two-digits(Math.mod(Math.floor(seconds / 60), 60)) + ":" + root.two-digits(Math.mod(seconds, 60))
+            : Math.floor(seconds / 60) + ":" + root.two-digits(Math.mod(seconds, 60))
+    }
+
+    thumbnail := Rectangle {
+        property <float> at: clamp(area.mouse-x / self.width, 0, 1);
+        property <bool> scrubbing: area.has-hover && root.card.seconds > 0 && root.strip.width > 0 && root.strip-frames > 0;
+        property <int> slot: Math.min(Math.floor(self.at * root.strip-frames), root.strip-frames - 1);
+        property <int> tile-width: Math.floor(root.strip.width / root.strip-frames);
+        property <int> second: Math.floor(self.at * root.card.seconds);
+
+        height: self.width * 9 / 16;
+        border-radius: Theme.radius-md;
+        background: Theme.selected;
+        clip: true;
+
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.card.poster;
+            image-fit: cover;
+            visible: !thumbnail.scrubbing;
+        }
+        if thumbnail.scrubbing: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.strip;
+            source-clip-x: thumbnail.slot * thumbnail.tile-width;
+            source-clip-y: 0;
+            source-clip-width: thumbnail.tile-width;
+            source-clip-height: root.strip.height;
+            image-fit: cover;
+        }
+
+        if root.card.duration != "": Badge {
+            x: parent.width - self.width - Theme.space-8;
+            y: parent.height - self.height - Theme.space-8;
+            text: thumbnail.scrubbing ? root.clock(thumbnail.second) + " / " + root.card.duration : root.card.duration;
+        }
+
+        if thumbnail.scrubbing: Rectangle {
+            x: 0;
+            y: parent.height - self.height;
+            width: parent.width * thumbnail.at;
+            height: Theme.progress-height;
+            background: Theme.accent;
+        }
+        if thumbnail.scrubbing: Rectangle {
+            x: parent.width * thumbnail.at;
+            width: 1px;
+            height: parent.height;
+            background: Theme.scrub-line;
+        }
+
+        Rectangle {
+            border-radius: parent.border-radius;
+            border-width: 1px;
+            border-color: area.has-hover ? Theme.border : Theme.card-border;
+        }
+
+        area := PressArea {
+            changed has-hover => {
+                root.hover(self.has-hover);
+            }
+
+            if area.has-hover || root.menu-open: OverlayButton {
+                x: parent.width - 2 * self.width - Theme.space-8 - Theme.space-4;
+                y: Theme.space-8;
+                icon: @image-url("../icons/more.svg");
+                label: @tr("More");
+                clicked => {
+                    root.open-menu({
+                        x: self.absolute-position.x + self.width,
+                        y: self.absolute-position.y + self.height,
+                    });
+                }
+            }
+            if root.card.favorite || area.has-hover || root.menu-open: OverlayButton {
+                x: parent.width - self.width - Theme.space-8;
+                y: Theme.space-8;
+                icon: root.card.favorite ? @image-url("../icons/star-fill.svg") : @image-url("../icons/star.svg");
+                icon-color: root.card.favorite ? Theme.favorite : Theme.text;
+                label: root.card.favorite ? @tr("Remove from favorites") : @tr("Add to favorites");
+                clicked => { root.set-favorite(!root.card.favorite); }
+            }
+        }
+    }
+
+    info := PressArea {
+        double-clicked => { root.start-rename(); }
+
+        VerticalLayout {
+            padding-top: Theme.space-8;
+            spacing: Theme.space-2;
+
+            Rectangle {
+                height: title-row.preferred-height;
+
+                title-row := HorizontalLayout {
+                    padding-left: Theme.space-2;
+                    padding-right: Theme.space-2;
+                    spacing: Theme.space-4;
+                    alignment: start;
+
+                    Text {
+                        text: root.card.title;
+                        color: Theme.text;
+                        font-weight: Theme.medium;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        opacity: root.renaming ? 0 : 1;
+                    }
+                    IconButton {
+                        size: Theme.inline-button-size;
+                        icon-size: Theme.small-icon-size;
+                        icon: @image-url("../icons/pencil.svg");
+                        label: @tr("Rename");
+                        visible: (area.has-hover || info.has-hover) && !root.renaming;
+                        clicked => { root.start-rename(); }
+                    }
+                }
+
+                if root.renaming: RenameField {
+                    width: parent.width;
+                    y: (parent.height - self.height) / 2;
+                    text: root.card.title;
+                    accepted(name) => {
+                        root.end-rename();
+                        if name != root.card.title {
+                            root.rename(name);
+                        }
+                    }
+                    cancelled => { root.end-rename(); }
+                }
+            }
+            HorizontalLayout {
+                padding-left: Theme.space-2;
+                padding-right: Theme.space-2;
+
+                Text {
+                    text: root.card.details;
+                    color: Theme.faint;
+                    font-size: Theme.caption-size;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

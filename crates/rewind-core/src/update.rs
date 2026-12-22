@@ -21,9 +21,39 @@ pub fn next_check(first: bool, spread: f64) -> Duration {
     base.mul_f64(factor)
 }
 
+/// A release version as one number, to pass between processes; 0 never stands for a release.
+pub fn version_code(version: &str) -> Option<u64> {
+    let mut parts = version.split('.').map(str::parse::<u16>);
+    let (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch)), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let code = u64::from(major) << 32 | u64::from(minor) << 16 | u64::from(patch);
+    (code != 0).then_some(code)
+}
+
+pub fn version_from_code(code: u64) -> Option<String> {
+    let part = |shift: u32| (code >> shift) & 0xFFFF;
+    (code != 0 && code >> 48 == 0).then(|| format!("{}.{}.{}", part(32), part(16), part(0)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_survives_the_trip_between_processes() {
+        for version in ["0.0.1", "0.5.1", "1.0.0", "12.34.65535"] {
+            let code = version_code(version).unwrap();
+            assert_eq!(version_from_code(code).as_deref(), Some(version));
+        }
+        for version in ["", "0.5", "0.5.1.2", "0.5.1-beta", "0.5.65536", "0.0.0"] {
+            assert_eq!(version_code(version), None);
+        }
+        assert_eq!(version_from_code(0), None);
+        assert_eq!(version_from_code(1 << 48), None);
+    }
 
     #[test]
     fn checks_soon_after_start_then_every_few_hours() {

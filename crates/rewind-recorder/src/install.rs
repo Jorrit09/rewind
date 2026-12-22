@@ -1,12 +1,14 @@
 use std::path::PathBuf;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rewind_core::autostart::{self, AutostartChange, StartMode};
 use rewind_core::platform::Autostart;
-use rewind_core::{config, paths};
+use rewind_core::status::APP_INSTANCE;
+use rewind_core::{config, paths, whats_new};
 use rewind_platform_windows::{
-    StartupListAutostart, TaskSchedulerAutostart, ask_running_to_quit, instance_running,
-    remove_later, single_instance,
+    StartupListAutostart, TaskSchedulerAutostart, ask_app_to_quit, ask_running_to_quit,
+    instance_running, remove_later, single_instance,
 };
 use velopack::VelopackApp;
 use velopack::locator::{LocationContext, auto_locate_app_manifest};
@@ -17,6 +19,9 @@ pub const APP_ID: &str = "Rewind.App";
 const UNINSTALL_HOOK: &str = "--veloapp-uninstall";
 const UPDATE_HOOK: &str = "--veloapp-obsolete";
 const WAIT_FOR_QUIT: Duration = Duration::from_secs(12);
+const WAIT_FOR_APP: Duration = Duration::from_secs(3);
+const WAIT_FOR_FILES: Duration = Duration::from_secs(5);
+const RETRY_FILES: Duration = Duration::from_millis(100);
 const INSTALLER_DIR: &str = "velopack";
 const SHARED_SETUP_LOG: &str = "velopack.log";
 
@@ -29,11 +34,11 @@ pub fn is_uninstalling() -> bool {
 pub fn run_hooks() -> bool {
     match std::env::args().nth(1).as_deref() {
         Some(UNINSTALL_HOOK) => {
-            stop_running_recorder();
+            stop_running();
             remove_everything_but_clips();
             remove_autostart();
         }
-        Some(UPDATE_HOOK) => stop_running_recorder(),
+        Some(UPDATE_HOOK) => stop_running(),
         _ => {}
     }
     let mut first_run = false;
@@ -42,6 +47,10 @@ pub fn run_hooks() -> bool {
         .on_first_run(|version| {
             tracing::info!(%version, "first start after installing");
             first_run = true;
+            let version = version.to_string();
+            if let Err(error) = whats_new::mark_seen(&paths::seen_version_file(), &version) {
+                tracing::warn!("cannot remember the installed version: {error}");
+            }
         })
         .run();
     first_run
@@ -60,7 +69,7 @@ fn installed_program() -> Option<PathBuf> {
 /// Sets up how Rewind starts at sign-in, on its own thread because the admin prompt
 /// waits for the user.
 pub fn sync_autostart(mode: StartMode, may_ask: bool) {
-    let spawned = std::thread::Builder::new()
+    let spawned = thread::Builder::new()
         .name("autostart".to_owned())
         .spawn(move || {
             let program = installed_program();
@@ -106,21 +115,32 @@ fn remove_autostart() {
     }
 }
 
-fn stop_running_recorder() {
-    if !ask_running_to_quit() {
-        return;
+fn stop_running() {
+    if ask_app_to_quit() {
+        wait_for_quit(APP_INSTANCE, WAIT_FOR_APP);
     }
-    match single_instance(INSTANCE, WAIT_FOR_QUIT) {
-        Ok(Some(_stopped)) => tracing::info!("the running recorder quit"),
-        Ok(None) => tracing::warn!("the running recorder did not quit in time"),
-        Err(error) => tracing::warn!("cannot wait for the running recorder: {error}"),
+    if ask_running_to_quit() {
+        wait_for_quit(INSTANCE, WAIT_FOR_QUIT);
+    }
+}
+
+fn wait_for_quit(instance: &str, wait: Duration) {
+    match single_instance(instance, wait) {
+        Ok(Some(_stopped)) => tracing::info!(instance, "quit"),
+        Ok(None) => tracing::warn!(instance, "did not quit in time"),
+        Err(error) => tracing::warn!(instance, "cannot wait until it quits: {error}"),
     }
 }
 
 fn remove_everything_but_clips() {
     let (config, _) = config::load_or_default(&paths::config_file());
     let default_clips = paths::default_output_dir();
-    let _ = paths::remove_user_data(&[&config.output_dir, &default_clips]);
+    let keep = [config.output_dir.as_path(), default_clips.as_path()];
+    // The installer may have just ended the app, which holds its files a moment longer.
+    let give_up = Instant::now() + WAIT_FOR_FILES;
+    while paths::remove_user_data(&keep).is_err() && Instant::now() < give_up {
+        thread::sleep(RETRY_FILES);
+    }
     let installer_dir = paths::local_data_dir().join(INSTALLER_DIR);
     let _ = remove_later(&installer_logs(&installer_dir), &installer_dir);
 }

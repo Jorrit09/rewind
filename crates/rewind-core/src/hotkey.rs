@@ -184,6 +184,22 @@ impl Hotkey {
     pub fn key(self) -> Key {
         self.key
     }
+
+    /// The name of every key to press, in the order they are written.
+    pub fn names(self) -> Vec<String> {
+        let m = self.modifiers;
+        [
+            (m.ctrl, "Ctrl"),
+            (m.alt, "Alt"),
+            (m.shift, "Shift"),
+            (m.win, "Win"),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| name.to_owned())
+        .chain([self.key.to_string()])
+        .collect()
+    }
 }
 
 impl FromStr for Hotkey {
@@ -229,18 +245,7 @@ impl FromStr for Hotkey {
 
 impl fmt::Display for Hotkey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let m = self.modifiers;
-        for (on, name) in [
-            (m.ctrl, "Ctrl"),
-            (m.alt, "Alt"),
-            (m.shift, "Shift"),
-            (m.win, "Win"),
-        ] {
-            if on {
-                write!(f, "{name}+")?;
-            }
-        }
-        write!(f, "{}", self.key)
+        f.write_str(&self.names().join("+"))
     }
 }
 

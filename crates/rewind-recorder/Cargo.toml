@@ -21,4 +21,4 @@ tempfile.workspace = true
 workspace = true
 
 [build-dependencies]
-embed-resource.workspace = true
+rewind-build.workspace = true

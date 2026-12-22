@@ -1,12 +1,12 @@
 use rewind_core::status::RecorderStatus;
-use rewind_core::tray::{OPEN_FOLDER, OPEN_SETTINGS, QUIT, TrayCommand, pause_label};
+use rewind_core::tray::{OPEN_APP, OPEN_FOLDER, OPEN_SETTINGS, QUIT, TrayCommand, pause_label};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetSystemMetrics, HMENU, MENU_ITEM_FLAGS, MF_GRAYED,
     MF_SEPARATOR, MF_STRING, PostMessageW, SM_MENUDROPALIGNMENT, SetForegroundWindow,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON,
-    TrackPopupMenuEx, WM_NULL,
+    SetMenuDefaultItem, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_NULL,
 };
 use windows::core::{HSTRING, PCSTR, w};
 
@@ -16,6 +16,7 @@ const OPEN: usize = 3;
 const EXIT: usize = 4;
 const SETTINGS: usize = 5;
 const INFO: usize = 6;
+const APP: usize = 7;
 const FORCE_DARK: i32 = 2;
 
 struct Menu(HMENU);
@@ -36,6 +37,7 @@ pub(super) fn show(
     let top = [
         (MF_STRING | MF_GRAYED, STATUS, status.summary()),
         (MF_SEPARATOR, 0, ""),
+        (MF_STRING, APP, OPEN_APP),
         (MF_STRING, PAUSE, pause_label(status)),
         (MF_STRING, OPEN, OPEN_FOLDER),
         (MF_STRING, SETTINGS, OPEN_SETTINGS),
@@ -51,6 +53,7 @@ pub(super) fn show(
     for (flags, id, text) in items {
         append(&menu, flags, id, text).ok()?;
     }
+    let _ = unsafe { SetMenuDefaultItem(menu.0, APP as u32, 0) };
     let horizontal = if unsafe { GetSystemMetrics(SM_MENUDROPALIGNMENT) } != 0 {
         TPM_RIGHTALIGN
     } else {
@@ -69,7 +72,8 @@ pub(super) fn show(
     };
     let _ = unsafe { PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0)) };
     match usize::try_from(chosen.0).ok()? {
-        PAUSE => Some(TrayCommand::TogglePause),
+        APP => Some(TrayCommand::OpenApp),
+        PAUSE => Some(TrayCommand::SetPaused(status != RecorderStatus::Paused)),
         OPEN => Some(TrayCommand::OpenFolder),
         SETTINGS => Some(TrayCommand::OpenSettings),
         EXIT => Some(TrayCommand::Quit),

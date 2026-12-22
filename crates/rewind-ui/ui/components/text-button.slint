@@ -1,0 +1,31 @@
+import { Theme } from "../theme.slint";
+import { PressArea } from "press-area.slint";
+
+export component TextButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    callback clicked();
+
+    width: label.preferred-width + 2 * Theme.button-padding-x;
+    height: label.preferred-height + 2 * Theme.button-padding-y;
+    border-radius: Theme.radius-md;
+    border-width: root.primary ? 0 : 1px;
+    border-color: Theme.border;
+    background: area.has-hover && !area.pressed ? (root.primary ? Theme.accent-hover : Theme.button-hover)
+        : root.primary ? Theme.accent-soft
+        : Theme.selected;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    label := Text {
+        text: root.text;
+        color: root.primary ? Theme.accent : Theme.text;
+        font-weight: Theme.medium;
+    }
+
+    area := PressArea {
+        clicked => { root.clicked(); }
+    }
+}

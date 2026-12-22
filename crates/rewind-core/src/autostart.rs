@@ -1,6 +1,20 @@
 use std::path::Path;
 
+use crate::crash::RESTARTS_ARG;
 use crate::platform::Autostart;
+
+/// Given at sign-in, when Rewind should record without opening the app.
+pub const BACKGROUND_ARG: &str = "--background";
+/// Given after an update that was started from the app, to open it again.
+pub const OPEN_APP_ARG: &str = "--open-app";
+
+/// Whether starting the recorder also opens the app, as from the Start menu. A start with
+/// admin rights comes from the sign-in task, which older versions set up without an argument.
+pub fn opens_app(args: impl IntoIterator<Item = String>, as_admin: bool) -> bool {
+    let args: Vec<String> = args.into_iter().collect();
+    let has = |wanted: &str| args.iter().any(|arg| arg == wanted);
+    has(OPEN_APP_ARG) || !(as_admin || has(BACKGROUND_ARG) || has(RESTARTS_ARG))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartMode {
@@ -94,6 +108,18 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    #[test]
+    fn only_a_start_by_the_user_opens_the_app() {
+        let opens =
+            |args: &str, as_admin| opens_app(args.split_whitespace().map(str::to_owned), as_admin);
+        assert!(opens("rewind.exe", false));
+        assert!(!opens("rewind.exe", true));
+        assert!(!opens("rewind.exe --background", false));
+        assert!(!opens("rewind.exe --restarts 1", false));
+        assert!(opens("rewind.exe --open-app", true));
+        assert!(opens("rewind.exe --background --open-app", false));
+    }
 
     #[derive(Default)]
     struct FakeScheduler {

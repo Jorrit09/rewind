@@ -1,0 +1,27 @@
+import { Theme } from "../theme.slint";
+
+// A game's own icon, or the first letter of its name when it has none.
+export component GameIcon inherits Rectangle {
+    in property <image> icon;
+    in property <string> letter;
+    in property <bool> active;
+    in property <length> letter-size: Theme.monogram-size;
+
+    width: Theme.icon-size;
+    height: Theme.icon-size;
+    border-radius: Theme.radius-xs;
+    clip: true;
+    background: root.icon.width > 0 ? transparent : Theme.selected;
+
+    if root.icon.width > 0: Image {
+        source: root.icon;
+        width: parent.width;
+        height: parent.height;
+    }
+    if root.icon.width == 0: Text {
+        text: root.letter;
+        color: root.active ? Theme.text : Theme.muted;
+        font-size: root.letter-size;
+        font-weight: Theme.semibold;
+    }
+}

@@ -1,0 +1,29 @@
+[package]
+name = "rewind-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rewind-core.workspace = true
+rewind-library.workspace = true
+rewind-media.workspace = true
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "unstable-winit-030"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+rewind-platform-windows.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[build-dependencies]
+rewind-build.workspace = true
+slint-build = "1.19.1"
+
+[lints]
+workspace = true

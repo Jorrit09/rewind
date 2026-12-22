@@ -1,0 +1,32 @@
+import { Theme } from "../theme.slint";
+
+// A key as it is on a keyboard, with a darker edge at the bottom.
+export component KeyCap inherits Rectangle {
+    in property <string> text;
+
+    width: max(label.preferred-width + 2 * Theme.button-padding-x, self.height);
+    height: label.preferred-height + 2 * Theme.space-8;
+
+    Rectangle {
+        y: Theme.key-depth;
+        border-radius: Theme.radius-md;
+        background: Theme.key-edge;
+        drop-shadow-color: Theme.glass-shadow;
+        drop-shadow-blur: Theme.space-16;
+        drop-shadow-offset-y: Theme.space-8;
+    }
+
+    Rectangle {
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.key;
+
+        label := Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.heading-size;
+            font-weight: Theme.semibold;
+        }
+    }
+}

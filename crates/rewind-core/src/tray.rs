@@ -3,6 +3,7 @@ use crate::status::RecorderStatus;
 const APP: &str = "Rewind";
 const PAUSE: &str = "Pause recording";
 const RESUME: &str = "Resume recording";
+pub const OPEN_APP: &str = "Open Rewind";
 pub const OPEN_FOLDER: &str = "Open clips folder";
 pub const OPEN_SETTINGS: &str = "Settings";
 pub const QUIT: &str = "Quit Rewind";
@@ -16,7 +17,8 @@ const CLIPS_WAITING: &str = "clips waiting to shrink";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
-    TogglePause,
+    OpenApp,
+    SetPaused(bool),
     OpenFolder,
     OpenSettings,
     Quit,

@@ -5,6 +5,7 @@ mod games;
 mod gpu;
 mod hotkeys;
 mod system;
+mod window;
 
 pub use audio::{
     AudioChunk, AudioDevice, AudioDeviceInfo, AudioEvent, AudioSink, AudioSource, AudioSourceKind,
@@ -17,3 +18,4 @@ pub use games::GameDetector;
 pub use gpu::{GpuInfo, GpuSurface, GpuVendor};
 pub use hotkeys::{HotkeyRegisterError, Hotkeys};
 pub use system::SystemEvent;
+pub use window::{Backdrop, Edge, FrameEvent, FrameHit, FrameLayout, FramePoint, hit_test};

@@ -8,9 +8,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use rewind_core::status::RecorderStatus;
 use rewind_core::tray::{TrayCommand, tooltip};
+use rewind_core::update::version_code;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
@@ -19,19 +19,21 @@ use windows::Win32::UI::Shell::{
     NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW,
-    MSGFLT_ALLOW, PostMessageW, RegisterClassW, RegisterWindowMessageW, WM_APP, WM_CLOSE,
-    WM_CONTEXTMENU, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    ChangeWindowMessageFilterEx, DefWindowProcW, DestroyWindow, MSGFLT_ALLOW, PostMessageW,
+    RegisterWindowMessageW, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_SETTINGCHANGE, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::w;
 
-use crate::win::MessageThread;
+use crate::remote::{
+    RECORDER_CLASS, WM_ASK_STATUS, WM_ASK_UPDATE, WM_INSTALL_UPDATE, WM_SET_PAUSED, announce_status,
+};
+use crate::win::{MessageThread, hidden_window};
 use icons::{Icon, Taskbar};
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_STATUS: u32 = WM_APP + 2;
 const ICON_ID: u32 = 1;
-const CLASS: PCWSTR = w!("RewindTray");
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -40,7 +42,15 @@ pub type TrayHandler = Box<dyn FnMut(TrayCommand) + Send>;
 /// Grayed lines near the bottom of the menu, such as the version, read each time it opens.
 pub type InfoLines = Box<dyn Fn() -> Vec<String> + Send>;
 
-/// The notification area icon: shows whether Rewind records and offers pause, the clips folder and quit.
+/// What the app can ask about updates: the version that is ready, and to install it.
+/// `install` returns whether the installer started.
+pub struct TrayUpdates {
+    pub ready: Box<dyn Fn() -> Option<String> + Send>,
+    pub install: Box<dyn Fn() -> bool + Send>,
+}
+
+/// The notification area icon: shows whether Rewind records. A click opens the app, a right
+/// click offers pause, the clips folder, the settings and quit.
 pub struct Tray {
     thread: MessageThread,
     poster: TrayPoster,
@@ -60,6 +70,7 @@ struct State {
     statuses: Receiver<RecorderStatus>,
     handler: TrayHandler,
     info: InfoLines,
+    updates: TrayUpdates,
 }
 
 thread_local! {
@@ -67,7 +78,7 @@ thread_local! {
 }
 
 impl Tray {
-    pub fn start(handler: TrayHandler, info: InfoLines) -> io::Result<Self> {
+    pub fn start(handler: TrayHandler, info: InfoLines, updates: TrayUpdates) -> io::Result<Self> {
         let (statuses, queue) = channel();
         let (created, window) = channel();
         let thread = MessageThread::start(
@@ -94,9 +105,11 @@ impl Tray {
                     statuses: queue,
                     handler,
                     info,
+                    updates,
                 };
                 state.add();
                 STATE.set(Some(state));
+                announce_status();
                 Ok((window, com))
             },
             |_| {},
@@ -105,6 +118,7 @@ impl Tray {
                     state.remove();
                 }
                 let _ = unsafe { DestroyWindow(window) };
+                announce_status();
                 if com {
                     unsafe { CoUninitialize() };
                 }
@@ -139,48 +153,19 @@ impl TrayPoster {
     }
 }
 
-/// Asks a running Rewind to quit as its tray menu does, also when it runs as admin.
-/// Returns false when no Rewind is running.
-pub fn ask_running_to_quit() -> bool {
-    let Ok(window) = (unsafe { FindWindowW(CLASS, PCWSTR::null()) }) else {
-        return false;
-    };
-    unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok()
-}
-
 fn create_window() -> windows::core::Result<HWND> {
-    let instance = unsafe { GetModuleHandleW(None) }?;
-    let class = CLASS;
-    let description = WNDCLASSW {
-        lpfnWndProc: Some(window_proc),
-        hInstance: instance.into(),
-        lpszClassName: class,
-        ..Default::default()
-    };
-    unsafe { RegisterClassW(&description) };
     TASKBAR_CREATED.store(
         unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
         Ordering::Relaxed,
     );
-    let window = unsafe {
-        CreateWindowExW(
-            WS_EX_TOOLWINDOW,
-            class,
-            w!("Rewind"),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(instance.into()),
-            None,
-        )
-    }?;
+    let window = hidden_window(RECORDER_CLASS, window_proc, WS_EX_TOOLWINDOW, WS_POPUP)?;
     for message in [
         WM_TRAY,
         WM_CLOSE,
+        WM_ASK_STATUS,
+        WM_SET_PAUSED,
+        WM_ASK_UPDATE,
+        WM_INSTALL_UPDATE,
         WM_SETTINGCHANGE,
         TASKBAR_CREATED.load(Ordering::Relaxed),
     ] {
@@ -200,14 +185,35 @@ unsafe extern "system" fn window_proc(
     match message {
         WM_TRAY => {
             let event = (lparam.0 & 0xFFFF) as u32;
-            if matches!(event, WM_CONTEXTMENU | NIN_SELECT | NIN_KEYSELECT) {
-                open_menu(window, anchor(wparam));
+            match event {
+                WM_CONTEXTMENU => open_menu(window, anchor(wparam)),
+                NIN_SELECT | NIN_KEYSELECT => {
+                    with_state(|state| (state.handler)(TrayCommand::OpenApp));
+                }
+                _ => {}
             }
             LRESULT(0)
         }
         WM_STATUS => {
             with_state(State::take_status);
             LRESULT(0)
+        }
+        WM_ASK_STATUS => {
+            let status = with_state(|state| state.status.code()).unwrap_or_default();
+            LRESULT(status as isize)
+        }
+        WM_SET_PAUSED => {
+            with_state(|state| (state.handler)(TrayCommand::SetPaused(wparam.0 != 0)));
+            LRESULT(0)
+        }
+        WM_ASK_UPDATE => {
+            let ready = with_state(|state| (state.updates.ready)()).flatten();
+            let code = ready.and_then(|version| version_code(&version));
+            LRESULT(code.unwrap_or_default() as isize)
+        }
+        WM_INSTALL_UPDATE => {
+            let started = with_state(|state| (state.updates.install)()).unwrap_or_default();
+            LRESULT(isize::from(started))
         }
         WM_CLOSE => {
             with_state(|state| (state.handler)(TrayCommand::Quit));
@@ -255,6 +261,7 @@ impl State {
         {
             self.status = status;
             self.refresh();
+            announce_status();
         }
     }
 
@@ -317,7 +324,17 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+    use crate::remote::{ask_status, ask_update, install_update};
+
+    fn no_updates() -> TrayUpdates {
+        TrayUpdates {
+            ready: Box::new(|| None),
+            install: Box::new(|| false),
+        }
+    }
 
     #[test]
     fn the_menu_opens_at_the_icon() {
@@ -329,7 +346,7 @@ mod tests {
 
     #[test]
     fn starts_changes_status_and_stops() {
-        let mut tray = Tray::start(Box::new(|_| {}), Box::new(Vec::new)).unwrap();
+        let mut tray = Tray::start(Box::new(|_| {}), Box::new(Vec::new), no_updates()).unwrap();
         let poster = tray.poster();
         for status in [
             RecorderStatus::Paused,
@@ -340,5 +357,55 @@ mod tests {
         }
         tray.stop();
         poster.set_status(RecorderStatus::Paused);
+    }
+
+    #[test]
+    fn another_process_can_ask_the_status_and_pause() {
+        let (sent, commands) = channel();
+        let mut tray = Tray::start(
+            Box::new(move |command| sent.send(command).unwrap()),
+            Box::new(Vec::new),
+            no_updates(),
+        )
+        .unwrap();
+        let window = HWND(tray.poster.window as *mut _);
+        assert_eq!(ask_status(window), Some(RecorderStatus::Recording));
+        tray.poster().set_status(RecorderStatus::Paused);
+        for paused in [1, 0] {
+            unsafe { PostMessageW(Some(window), WM_SET_PAUSED, WPARAM(paused), LPARAM(0)) }
+                .unwrap();
+            let command = commands.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(command, TrayCommand::SetPaused(paused != 0));
+        }
+        assert_eq!(ask_status(window), Some(RecorderStatus::Paused));
+        tray.stop();
+        assert_eq!(ask_status(window), None);
+    }
+
+    #[test]
+    fn another_process_can_install_an_update() {
+        let (sent, installs) = channel();
+        let mut tray = Tray::start(
+            Box::new(|_| {}),
+            Box::new(Vec::new),
+            TrayUpdates {
+                ready: Box::new(|| Some("0.5.1".to_owned())),
+                install: Box::new(move || sent.send(()).is_ok()),
+            },
+        )
+        .unwrap();
+        let window = HWND(tray.poster.window as *mut _);
+        assert_eq!(ask_update(window).as_deref(), Some("0.5.1"));
+        assert!(install_update(window));
+        installs.try_recv().unwrap();
+        tray.stop();
+        assert_eq!(ask_update(window), None);
+        assert!(!install_update(window));
+
+        let mut tray = Tray::start(Box::new(|_| {}), Box::new(Vec::new), no_updates()).unwrap();
+        let window = HWND(tray.poster.window as *mut _);
+        assert_eq!(ask_update(window), None);
+        assert!(!install_update(window));
+        tray.stop();
     }
 }

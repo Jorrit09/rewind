@@ -7,6 +7,12 @@ const APP_DIR: &str = "Rewind";
 const CONFIG_FILE: &str = "config.toml";
 const LOGS_DIR: &str = "logs";
 const SHRINK_QUEUE_FILE: &str = "shrink-queue.toml";
+const LIBRARY_FILE: &str = "library.sqlite";
+const SEEN_VERSION_FILE: &str = "seen-version";
+const THUMBNAILS_DIR: &str = "thumbnails";
+const GAME_ICONS_DIR: &str = "game-icons";
+const GAME_ICON_EXTENSION: &str = "png";
+pub const GAME_ICON_SIZE: u16 = 32;
 
 pub fn local_data_dir() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(std::env::temp_dir)
@@ -26,6 +32,26 @@ pub fn logs_dir() -> PathBuf {
 
 pub fn shrink_queue_file() -> PathBuf {
     app_data_dir().join(SHRINK_QUEUE_FILE)
+}
+
+pub fn library_file() -> PathBuf {
+    app_data_dir().join(LIBRARY_FILE)
+}
+
+/// The last version whose changes were shown.
+pub fn seen_version_file() -> PathBuf {
+    app_data_dir().join(SEEN_VERSION_FILE)
+}
+
+pub fn thumbnails_dir() -> PathBuf {
+    app_data_dir().join(THUMBNAILS_DIR)
+}
+
+/// The icon of the game whose clips are in `game_folder`.
+pub fn game_icon_file(game_folder: &str) -> PathBuf {
+    app_data_dir()
+        .join(GAME_ICONS_DIR)
+        .join(format!("{game_folder}.{GAME_ICON_EXTENSION}"))
 }
 
 pub fn default_output_dir() -> PathBuf {
@@ -48,23 +74,31 @@ fn remove_user_data_in(dir: &Path, keep: &[&Path]) -> io::Result<()> {
         Err(e) => return Err(e),
     };
     let keep: Vec<PathBuf> = keep.iter().filter_map(|k| k.canonicalize().ok()).collect();
+    let mut result = Ok(());
     for entry in entries {
-        let path = entry?.path();
-        let canonical = path.canonicalize()?;
-        if keep.iter().any(|kept| kept.starts_with(&canonical)) {
-            continue;
-        }
-        if path.is_dir() {
-            if !holds_clips(&path) {
-                std::fs::remove_dir_all(&path)?;
-            }
-        } else if !is_clip(&path) {
-            std::fs::remove_file(&path)?;
-        }
+        result = result.and(remove_unless_kept(&entry?.path(), &keep));
     }
+    result?;
     match std::fs::remove_dir(dir) {
         Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty => Ok(()),
         other => other,
+    }
+}
+
+fn remove_unless_kept(path: &Path, keep: &[PathBuf]) -> io::Result<()> {
+    let canonical = path.canonicalize()?;
+    if keep.iter().any(|kept| kept.starts_with(&canonical)) {
+        return Ok(());
+    }
+    if path.is_dir() {
+        if holds_clips(path) {
+            return Ok(());
+        }
+        std::fs::remove_dir_all(path)
+    } else if is_clip(path) {
+        Ok(())
+    } else {
+        std::fs::remove_file(path)
     }
 }
 

@@ -8,9 +8,22 @@ pub struct LocalTime {
     pub second: u8,
 }
 
+impl LocalTime {
+    /// Days since 1970-01-01, so two dates can be compared or subtracted.
+    pub fn day_number(&self) -> i64 {
+        let month = i64::from(self.month);
+        let year = i64::from(self.year) - i64::from(month <= 2);
+        let era = year.div_euclid(400);
+        let year_of_era = year - era * 400;
+        let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + i64::from(self.day) - 1;
+        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+        era * 146_097 + day_of_era - 719_468
+    }
+}
+
 pub const CLIP_EXTENSION: &str = "mp4";
 const FALLBACK: &str = "Clip";
-const NO_GAME: &str = "Desktop";
+pub const NO_GAME_FOLDER: &str = "Desktop";
 const MAX_PREFIX_CHARS: usize = 80;
 
 pub fn clip_stem(prefix: &str, time: LocalTime) -> String {
@@ -30,7 +43,7 @@ fn stamped(name: &str, time: LocalTime) -> String {
 }
 
 pub fn clip_place(game: Option<&str>, time: LocalTime) -> (String, String) {
-    let folder = safe_name(game.unwrap_or(NO_GAME));
+    let folder = safe_name(game.unwrap_or(NO_GAME_FOLDER));
     let stem = stamped(&folder, time);
     (folder, stem)
 }
@@ -64,6 +77,31 @@ fn is_reserved(name: &str) -> bool {
             && base.as_bytes()[3].is_ascii_digit())
 }
 
+/// The order in which the user's region writes a date.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DateOrder {
+    #[default]
+    DayMonth,
+    MonthDay,
+    YearFirst,
+}
+
+impl DateOrder {
+    /// Reads the order from a short date pattern such as `d-M-yyyy` or `M/d/yyyy`.
+    pub fn from_pattern(pattern: &str) -> Self {
+        let unquoted: String = pattern.split('\'').step_by(2).collect();
+        let at = |part: char| unquoted.find(part).unwrap_or(usize::MAX);
+        let (year, month, day) = (at('y'), at('M'), at('d'));
+        if year < month && year < day {
+            Self::YearFirst
+        } else if month < day {
+            Self::MonthDay
+        } else {
+            Self::DayMonth
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,6 +114,24 @@ mod tests {
         minute: 4,
         second: 5,
     };
+
+    #[test]
+    fn day_numbers_count_days_across_months_and_leap_years() {
+        let day = |year, month, day| {
+            LocalTime {
+                year,
+                month,
+                day,
+                ..TIME
+            }
+            .day_number()
+        };
+        assert_eq!(day(1970, 1, 1), 0);
+        assert_eq!(day(2000, 3, 1) - day(2000, 2, 28), 2);
+        assert_eq!(day(2100, 3, 1) - day(2100, 2, 28), 1);
+        assert_eq!(day(2027, 1, 1) - day(2026, 12, 31), 1);
+        assert_eq!(day(2026, 12, 21), 20_808);
+    }
 
     #[test]
     fn stems_sort_by_time() {
@@ -114,5 +170,20 @@ mod tests {
         assert_eq!(safe_name("Command"), "Command");
         assert_eq!(safe_name("Ünïcødé 游戏"), "Ünïcødé 游戏");
         assert_eq!(safe_name(&"x".repeat(200)).chars().count(), 80);
+    }
+
+    #[test]
+    fn date_order_follows_the_region_pattern() {
+        for (pattern, order) in [
+            ("d-M-yyyy", DateOrder::DayMonth),
+            ("dd.MM.yyyy", DateOrder::DayMonth),
+            ("M/d/yyyy", DateOrder::MonthDay),
+            ("yyyy/MM/dd", DateOrder::YearFirst),
+            ("yyyy-MM-dd", DateOrder::YearFirst),
+            ("'day' M/d/yyyy", DateOrder::MonthDay),
+            ("", DateOrder::DayMonth),
+        ] {
+            assert_eq!(DateOrder::from_pattern(pattern), order, "{pattern}");
+        }
     }
 }

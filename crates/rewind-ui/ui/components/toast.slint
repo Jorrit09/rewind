@@ -1,0 +1,133 @@
+import { Theme } from "../theme.slint";
+import { Glass } from "glass.slint";
+import { PressArea } from "press-area.slint";
+
+export enum ToastKind { trashed, trash-failed, restore-failed }
+
+export struct ToastInfo {
+    kind: ToastKind,
+    clip: string,
+    title: string,
+    poster: image,
+}
+
+// A short message about a clip that goes away by itself, but not while the pointer is on it.
+export component Toast inherits Glass {
+    in property <ToastInfo> info;
+    in-out property <bool> shown;
+    callback undo(string);
+
+    // How far below its place the toast still is while it slides in or out.
+    out property <length> slide: (1 - root.presence) * Theme.space-16;
+    property <float> presence: root.shown ? 1 : 0;
+    animate presence { duration: Theme.toast-duration; easing: ease-out; }
+
+    changed info => {
+        // The button is gone without saying that the pointer left it.
+        if root.info.kind != ToastKind.trashed {
+            root.undo-hovered = false;
+        }
+        timer.restart();
+    }
+
+    width: content.preferred-width;
+    height: content.preferred-height;
+    visible: root.presence > 0;
+    opacity: root.presence;
+
+    timer := Timer {
+        interval: Theme.toast-time;
+        running: root.shown && !area.has-hover && !root.undo-hovered;
+        triggered => { root.shown = false; }
+    }
+
+    area := TouchArea { }
+
+    content := HorizontalLayout {
+        padding: Theme.space-8;
+        spacing: Theme.space-12;
+
+        if root.info.poster.width > 0: VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: Theme.toast-poster-width;
+                height: self.width * 9 / 16;
+                border-radius: Theme.radius-sm;
+                clip: true;
+
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.info.poster;
+                    image-fit: cover;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: Theme.space-2;
+            padding-left: root.info.poster.width > 0 ? 0 : Theme.space-8;
+            padding-right: Theme.space-12;
+
+            Text {
+                max-width: Theme.toast-text-width;
+                text: root.info.title;
+                color: Theme.text;
+                font-weight: Theme.medium;
+                overflow: elide;
+            }
+            Text {
+                text: root.info.kind == ToastKind.trashed ? @tr("Moved to trash")
+                    : root.info.kind == ToastKind.trash-failed ? @tr("Could not be moved to trash")
+                    : @tr("Could not be restored, it is still in the Recycle Bin");
+                color: Theme.glass-muted;
+                font-size: Theme.caption-size;
+            }
+        }
+        if root.info.kind == ToastKind.trashed: HorizontalLayout {
+            spacing: Theme.space-8;
+
+            VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 1px;
+                    height: Theme.space-20;
+                    background: Theme.border;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: undo-label.preferred-width + 2 * Theme.space-12;
+                    height: undo-label.preferred-height + 2 * Theme.button-padding-y;
+                    border-radius: Theme.radius-md;
+                    background: root.undo-hovered ? Theme.button-hover : transparent;
+                    animate background { duration: Theme.hover-duration; }
+                    accessible-role: button;
+                    accessible-label: undo-label.text;
+                    accessible-action-default => { root.take-back(); }
+
+                    undo-label := Text {
+                        text: @tr("Undo");
+                        color: Theme.text;
+                        font-weight: Theme.medium;
+                    }
+                    PressArea {
+                        changed has-hover => { root.undo-hovered = self.has-hover; }
+                        clicked => { root.take-back(); }
+                    }
+                }
+            }
+        }
+    }
+
+    property <bool> undo-hovered;
+
+    function take-back() {
+        root.shown = false;
+        root.undo(root.info.clip);
+    }
+}

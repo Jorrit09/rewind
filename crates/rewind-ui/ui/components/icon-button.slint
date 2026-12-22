@@ -1,0 +1,30 @@
+import { Theme } from "../theme.slint";
+import { PressArea } from "press-area.slint";
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <length> size: Theme.icon-button-size;
+    in property <length> icon-size: Theme.icon-size;
+    callback clicked();
+
+    width: root.size;
+    height: root.size;
+    border-radius: Theme.radius-sm;
+    background: area.pressed ? Theme.hover : area.has-hover ? Theme.selected : transparent;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    Image {
+        source: root.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        colorize: area.has-hover ? Theme.text : Theme.muted;
+    }
+
+    area := PressArea {
+        clicked => { root.clicked(); }
+    }
+}

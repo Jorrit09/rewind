@@ -1,6 +1,6 @@
 use crate::shrinker::Shrinker;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -11,11 +11,16 @@ use rewind_core::buffer::{AudioPacket, ReplayBuffer, VideoPacket};
 use rewind_core::config::Config;
 use rewind_core::games::{FocusHistory, FocusedGame};
 use rewind_core::naming::clip_place;
+use rewind_core::paths;
 use rewind_core::platform::{GpuSurface, GpuVendor, MonitorId};
 use rewind_core::status::RecorderStatus;
+use rewind_core::thumbnail::Thumbnails;
 use rewind_core::time::Timestamp;
-use rewind_media::{EncoderSettings, SaveRequest, Saver, VideoEncoder, VideoFormat, open_encoder};
-use rewind_platform_windows::{BannerPoster, GpuFrame, TrayPoster, local_time, now};
+use rewind_media::{
+    EncoderSettings, PictureError, SaveRequest, Saver, VideoEncoder, VideoFormat, make_thumbnails,
+    open_encoder, save_icon,
+};
+use rewind_platform_windows::{BannerPoster, GpuFrame, TrayPoster, exe_icon, local_time, now};
 
 use crate::screen::Screen;
 use crate::sound::Microphone;
@@ -30,7 +35,7 @@ pub enum Input {
     CaptureEnded(u64, String),
     Audio(usize, AudioPacket),
     Save,
-    TogglePause,
+    SetPaused(bool),
     Resumed,
     Focus(Option<FocusedGame>, Timestamp),
     Notice(BannerMessage),
@@ -116,13 +121,14 @@ pub fn run(
             Input::Audio(..) => {}
             Input::Save if pipeline.paused => pipeline.notify(BannerMessage::paused()),
             Input::Save => pipeline.save(saver),
-            Input::TogglePause if pipeline.paused => {
+            Input::SetPaused(paused) if paused == pipeline.paused => {}
+            Input::SetPaused(false) => {
                 tracing::info!("recording resumed");
                 pipeline.paused = false;
                 microphone.start();
                 pipeline.follow(screen, game_monitor.as_ref());
             }
-            Input::TogglePause => {
+            Input::SetPaused(true) => {
                 microphone.stop();
                 pipeline.pause(screen);
             }
@@ -294,10 +300,11 @@ impl Pipeline<'_> {
             self.notify(BannerMessage::nothing_recorded());
             return;
         };
-        let game = clip
+        let main_game = clip
             .start()
-            .and_then(|start| self.focus.main_game(start, now()))
-            .map(|g| g.name.clone());
+            .and_then(|start| self.focus.main_game(start, now()));
+        let game = main_game.map(|g| g.name.clone());
+        let exe = main_game.map(|g| g.exe.clone());
         let length = clip.duration();
         let (folder, stem) = clip_place(game.as_deref(), local_time());
         tracing::info!(
@@ -318,6 +325,7 @@ impl Pipeline<'_> {
             Box::new(move |result| match result {
                 Ok(path) => {
                     tracing::info!(path = %path.display(), "clip saved");
+                    make_pictures(&path, exe.as_deref());
                     if let Some(shrinker) = &shrinker {
                         shrinker.add(&path);
                     }
@@ -336,5 +344,44 @@ impl Pipeline<'_> {
         if let Some(banner) = &self.banner {
             banner.show(message);
         }
+    }
+}
+
+/// Runs on the saver's background thread, after the banner already said the clip is saved.
+fn make_pictures(clip: &Path, game_exe: Option<&Path>) {
+    let made = std::panic::catch_unwind(|| {
+        if let Some(exe) = game_exe
+            && let Err(error) = keep_game_icon(exe, clip)
+        {
+            tracing::debug!(exe = %exe.display(), "cannot keep the game's icon: {error}");
+        }
+        Thumbnails::of_clip(&paths::thumbnails_dir(), clip)
+            .map_err(PictureError::from)
+            .and_then(|pictures| make_thumbnails(clip, &pictures))
+    });
+    match made {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(clip = %clip.display(), "cannot make the clip's pictures: {error}");
+        }
+        Err(_) => tracing::error!(clip = %clip.display(), "making the clip's pictures crashed"),
+    }
+}
+
+fn keep_game_icon(exe: &Path, clip: &Path) -> Result<(), PictureError> {
+    let Some(folder) = clip
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+    else {
+        return Ok(());
+    };
+    let file = paths::game_icon_file(folder);
+    if file.exists() {
+        return Ok(());
+    }
+    match exe_icon(exe, paths::GAME_ICON_SIZE) {
+        Some(icon) => save_icon(&file, icon.width, icon.height, &icon.rgba),
+        None => Ok(()),
     }
 }

@@ -1,0 +1,26 @@
+import { Theme } from "../theme.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { OverlayButton } from "../components/overlay-button.slint";
+
+// Shown in Favorites while no clip is starred: a card showing where the star is.
+export component FavoritesEmpty inherits EmptyState {
+    title: @tr("No favorites yet");
+    text: @tr("Hover over a clip and press the star to keep your best moments here.");
+    button: @tr("Browse all clips");
+
+    star := OverlayButton {
+        x: root.card-right - self.width - Theme.space-8;
+        y: root.card-top + Theme.space-8;
+        icon: @image-url("../icons/star-fill.svg");
+        icon-color: Theme.favorite;
+        enabled: false;
+        accessible-role: none;
+    }
+
+    Image {
+        x: star.x + star.width / 2;
+        y: star.y + star.height / 2;
+        source: @image-url("../icons/pointer.svg");
+        accessible-role: none;
+    }
+}

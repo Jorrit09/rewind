@@ -1,0 +1,70 @@
+import { Theme } from "../theme.slint";
+import { PressArea } from "press-area.slint";
+
+export enum RecorderState { unknown, recording, paused, failed, stopped }
+
+// What the recorder is doing. A click pauses or resumes it.
+export component RecorderStatus inherits Rectangle {
+    in property <RecorderState> state;
+    in property <bool> compact;
+    callback set-paused(bool);
+
+    property <bool> paused: root.state == RecorderState.paused;
+    property <bool> clickable: root.paused || root.state == RecorderState.recording;
+    property <bool> offering: root.clickable && area.has-hover;
+    property <string> action: root.paused ? @tr("Resume recording") : @tr("Pause recording");
+    property <string> label: root.state == RecorderState.recording ? @tr("Recording")
+        : root.paused ? @tr("Paused")
+        : root.state == RecorderState.failed ? @tr("Not recording")
+        : root.state == RecorderState.stopped ? @tr("Not running")
+        : "";
+
+    height: Theme.icon-button-size;
+    min-width: Theme.icon-button-size;
+    border-radius: Theme.radius-sm;
+    background: root.offering ? (area.pressed ? Theme.hover : Theme.selected) : transparent;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: button;
+    accessible-enabled: root.clickable;
+    accessible-label: root.label;
+    accessible-description: root.clickable ? root.action : "";
+    accessible-action-default => { root.toggle(); }
+
+    HorizontalLayout {
+        padding-left: root.compact ? 0 : Theme.space-8;
+        padding-right: root.compact ? 0 : Theme.space-8;
+        spacing: Theme.space-8;
+        alignment: root.compact ? center : stretch;
+
+        if root.state != RecorderState.unknown: VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: Theme.status-dot-size;
+                height: Theme.status-dot-size;
+                border-radius: Theme.status-dot-size / 2;
+                background: root.state == RecorderState.recording ? Theme.danger
+                    : root.paused ? Theme.warning
+                    : Theme.faint;
+            }
+        }
+        if !root.compact: Text {
+            text: root.offering ? root.action : root.label;
+            color: root.offering ? Theme.text : Theme.muted;
+            font-size: Theme.caption-size;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+
+    area := PressArea {
+        clicked => { root.toggle(); }
+    }
+
+    function toggle() {
+        if root.clickable {
+            root.set-paused(!root.paused);
+        }
+    }
+}
