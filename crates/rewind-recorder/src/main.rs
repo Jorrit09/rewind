@@ -391,8 +391,8 @@ fn info_lines(updates: Updates, shrinker: Shrinker) -> InfoLines {
 
 fn tray_handler(inputs: Sender<Input>, clips: PathBuf, settings: PathBuf) -> TrayHandler {
     Box::new(move |command| match command {
-        TrayCommand::TogglePause => {
-            let _ = inputs.send(Input::TogglePause);
+        TrayCommand::SetPaused(paused) => {
+            let _ = inputs.send(Input::SetPaused(paused));
         }
         TrayCommand::OpenFolder => {
             if let Err(error) = open_folder(&clips) {

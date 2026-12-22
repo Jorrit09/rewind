@@ -12,11 +12,10 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use rewind_core::naming::LocalTime;
 use rewind_core::paths;
-use rewind_core::status::RECORDER_INSTANCE;
 use rewind_core::thumbnail;
 use rewind_library::{Filter, Library, LibraryError};
 use rewind_platform_windows::{
-    FileWatch, disk_space, instance_running, local_time, local_time_at, show_in_folder,
+    FileWatch, StatusListener, disk_space, local_time, local_time_at, show_in_folder,
 };
 use slint::{ComponentHandle, Weak};
 
@@ -35,12 +34,14 @@ const KEEP_UNKNOWN_PICTURES: Duration = Duration::from_secs(3600);
 pub struct Feed {
     _clips_watch: Option<FileWatch>,
     _pictures_watch: Option<FileWatch>,
+    _recorder: Option<StatusListener>,
     _requests: Sender<Request>,
 }
 
 /// What the library thread is asked to do.
 pub enum Request {
     Refresh,
+    CheckRecorder,
     Favorite(PathBuf, bool),
     Rename(PathBuf, String),
     ShowInFolder(PathBuf),
@@ -70,6 +71,14 @@ pub fn start(app: &App, clips: PathBuf) -> Feed {
     .inspect_err(|error| tracing::warn!("cannot watch the clips folder: {error}"))
     .ok();
     let pictures_watch = watch_pictures(app);
+    let recorder = StatusListener::start({
+        let requests = requests.clone();
+        Box::new(move || {
+            let _ = requests.send(Request::CheckRecorder);
+        })
+    })
+    .inspect_err(|error| tracing::warn!("cannot follow the recorder: {error}"))
+    .ok();
     let missing = backfill::start();
     let app = app.as_weak();
     let spawned = thread::Builder::new()
@@ -81,6 +90,7 @@ pub fn start(app: &App, clips: PathBuf) -> Feed {
     Feed {
         _clips_watch: watch,
         _pictures_watch: pictures_watch,
+        _recorder: recorder,
         _requests: requests,
     }
 }
@@ -128,7 +138,7 @@ fn feed(
             _ => None,
         };
         let status = Status {
-            recorder_running: instance_running(RECORDER_INSTANCE),
+            recorder: sidebar::recorder_state(),
             space: disk_space(root).ok().map(|space| (space.free, space.total)),
         };
         if snapshot.is_some() || shown != Some(status) {
@@ -156,6 +166,7 @@ fn handle(
 ) -> bool {
     match request {
         Request::Refresh => {}
+        Request::CheckRecorder => return false,
         Request::Favorite(clip, favorite) => {
             change(library.as_ref(), &clip, "change the favorite", |library| {
                 library.set_favorite(&clip, favorite)

@@ -6,9 +6,10 @@ import { ClipGrid, ClipCard, GridRow, DateOrder } from "shell/clip-grid.slint";
 import { FavoritesEmpty } from "shell/favorites-empty.slint";
 import { PanelHeader } from "shell/panel-header.slint";
 import { ClipMenu } from "components/clip-menu.slint";
+import { RecorderState } from "components/recorder-status.slint";
 import { Toast, ToastInfo, ToastKind } from "components/toast.slint";
 
-export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, DateOrder, ToastInfo, ToastKind }
+export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, DateOrder, ToastInfo, ToastKind, RecorderState }
 
 export component App inherits Window {
     in property <bool> acrylic;
@@ -22,7 +23,7 @@ export component App inherits Window {
     in property <string> storage-free;
     in property <float> storage-used;
     in property <StorageLevel> storage-level;
-    in property <bool> recorder-running: true;
+    in property <RecorderState> recorder;
     in-out property <Section> section;
     in-out property <string> section-game;
     in-out property <GameEntry> section-entry;
@@ -41,6 +42,7 @@ export component App inherits Window {
     callback minimize-window();
     callback close-window();
     callback open-settings();
+    callback set-paused(bool);
     callback section-changed();
     callback columns-changed(int);
     callback hover-clip(string);
@@ -93,11 +95,12 @@ export component App inherits Window {
             storage-free: root.storage-free;
             storage-used: root.storage-used;
             storage-level: root.storage-level;
-            recorder-running: root.recorder-running;
+            recorder: root.recorder;
             section <=> root.section;
             section-game <=> root.section-game;
             section-entry <=> root.section-entry;
             open-settings => { root.open-settings(); }
+            set-paused(paused) => { root.set-paused(paused); }
         }
 
         VerticalLayout {

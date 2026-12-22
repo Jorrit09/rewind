@@ -18,6 +18,21 @@ impl RecorderStatus {
         }
     }
 
+    /// The number that stands for a status between processes; 0 means no answer.
+    pub fn code(self) -> usize {
+        match self {
+            Self::Recording => 1,
+            Self::Paused => 2,
+            Self::Error => 3,
+        }
+    }
+
+    pub fn from_code(code: usize) -> Option<Self> {
+        [Self::Recording, Self::Paused, Self::Error]
+            .into_iter()
+            .find(|status| status.code() == code)
+    }
+
     pub fn summary(self) -> &'static str {
         match self {
             Self::Recording => "Recording",
@@ -30,6 +45,19 @@ impl RecorderStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_survives_the_trip_between_processes() {
+        for status in [
+            RecorderStatus::Recording,
+            RecorderStatus::Paused,
+            RecorderStatus::Error,
+        ] {
+            assert_eq!(RecorderStatus::from_code(status.code()), Some(status));
+        }
+        assert_eq!(RecorderStatus::from_code(0), None);
+        assert_eq!(RecorderStatus::from_code(9), None);
+    }
 
     #[test]
     fn pausing_wins_over_problems() {

@@ -69,7 +69,7 @@ pub(super) fn show(
     };
     let _ = unsafe { PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0)) };
     match usize::try_from(chosen.0).ok()? {
-        PAUSE => Some(TrayCommand::TogglePause),
+        PAUSE => Some(TrayCommand::SetPaused(status != RecorderStatus::Paused)),
         OPEN => Some(TrayCommand::OpenFolder),
         SETTINGS => Some(TrayCommand::OpenSettings),
         EXIT => Some(TrayCommand::Quit),
