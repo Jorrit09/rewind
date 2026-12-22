@@ -1,4 +1,5 @@
 mod backfill;
+mod capture;
 mod clips;
 mod sidebar;
 mod toast;
@@ -135,6 +136,8 @@ fn feed(
     let mut clips_changed = true;
     let mut shown = None;
     let mut today = None;
+    let mut empty = false;
+    let mut capture = capture::read();
     loop {
         if library.is_none() {
             library = Library::open(&paths::library_file(), root)
@@ -150,6 +153,12 @@ fn feed(
                 .ok(),
             _ => None,
         };
+        if let Some(snapshot) = &snapshot {
+            empty = snapshot.cards.is_empty();
+        }
+        if empty {
+            capture = capture::read();
+        }
         // Asked before the status, so a recorder that quits in between counts as gone.
         let ready = recorder_update();
         let recorder = sidebar::recorder_state();
@@ -157,6 +166,7 @@ fn feed(
         let status = Status {
             recorder,
             update: progress.follow(answers, ready, Instant::now()),
+            capture: capture.clone(),
             space: disk_space(root).ok().map(|space| (space.free, space.total)),
         };
         if snapshot.is_some() || shown.as_ref() != Some(&status) {

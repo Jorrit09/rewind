@@ -1,101 +1,26 @@
 import { Theme } from "../theme.slint";
-import { Badge } from "../components/badge.slint";
+import { EmptyState } from "../components/empty-state.slint";
 import { OverlayButton } from "../components/overlay-button.slint";
-import { TextButton } from "../components/text-button.slint";
 
 // Shown in Favorites while no clip is starred: a card showing where the star is.
-export component FavoritesEmpty inherits VerticalLayout {
-    callback browse-all();
+export component FavoritesEmpty inherits EmptyState {
+    title: @tr("No favorites yet");
+    text: @tr("Hover over a clip and press the star to keep your best moments here.");
+    button: @tr("Browse all clips");
 
-    alignment: center;
-    padding-bottom: Theme.empty-lift;
-    spacing: Theme.space-24;
-
-    HorizontalLayout {
-        alignment: center;
-
-        Rectangle {
-            width: Theme.hint-width;
-            height: Theme.hint-height;
-
-            Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: 0;
-                width: Theme.hint-back-width;
-                height: Theme.hint-back-height;
-                border-radius: Theme.radius-md;
-                border-width: 1px;
-                border-color: Theme.border;
-                background: Theme.hover;
-                opacity: Theme.hint-back-opacity;
-            }
-
-            card := Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: Theme.space-8;
-                width: Theme.hint-card-width;
-                height: Theme.hint-card-height;
-                border-radius: Theme.radius-md;
-                border-width: 1px;
-                border-color: Theme.border;
-                background: @linear-gradient(135deg, Theme.hint-poster-start 0%, Theme.hint-poster-end 100%);
-
-                star := OverlayButton {
-                    x: parent.width - self.width - Theme.space-8;
-                    y: Theme.space-8;
-                    icon: @image-url("../icons/star-fill.svg");
-                    icon-color: Theme.favorite;
-                    enabled: false;
-                    accessible-role: none;
-                }
-
-                Badge {
-                    x: parent.width - self.width - Theme.space-8;
-                    y: parent.height - self.height - Theme.space-8;
-                    text: "0:45";
-                }
-            }
-
-            Image {
-                x: card.x + star.x + star.width / 2;
-                y: card.y + star.y + star.height / 2;
-                source: @image-url("../icons/pointer.svg");
-                accessible-role: none;
-            }
-        }
+    star := OverlayButton {
+        x: root.card-right - self.width - Theme.space-8;
+        y: root.card-top + Theme.space-8;
+        icon: @image-url("../icons/star-fill.svg");
+        icon-color: Theme.favorite;
+        enabled: false;
+        accessible-role: none;
     }
 
-    VerticalLayout {
-        spacing: Theme.space-6;
-        alignment: center;
-
-        Text {
-            text: @tr("No favorites yet");
-            color: Theme.text;
-            font-size: Theme.heading-size;
-            font-weight: Theme.semibold;
-            horizontal-alignment: center;
-        }
-
-        HorizontalLayout {
-            alignment: center;
-
-            Text {
-                width: Theme.empty-text-width;
-                text: @tr("Hover over a clip and press the star to keep your best moments here.");
-                color: Theme.muted;
-                wrap: word-wrap;
-                horizontal-alignment: center;
-            }
-        }
-    }
-
-    HorizontalLayout {
-        alignment: center;
-
-        TextButton {
-            text: @tr("Browse all clips");
-            clicked => { root.browse-all(); }
-        }
+    Image {
+        x: star.x + star.width / 2;
+        y: star.y + star.height / 2;
+        source: @image-url("../icons/pointer.svg");
+        accessible-role: none;
     }
 }

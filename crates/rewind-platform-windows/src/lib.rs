@@ -56,7 +56,7 @@ pub use remote::{
     recorder_status, recorder_update, set_recorder_paused, show_running_app,
 };
 pub use replace::{ReplaceError, replace_file};
-pub use shell::{open_app, open_file, open_folder, open_settings, show_in_folder};
+pub use shell::{open_app, open_file, open_folder, open_link, open_settings, show_in_folder};
 pub use shutdown::{on_console_stop, stop_finished};
 pub use system_events::SystemEvents;
 pub use thread::{enter_background_mode, enter_idle_process_mode};

@@ -1,0 +1,35 @@
+import { Theme } from "../theme.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { KeyCap } from "../components/key-cap.slint";
+
+export struct CaptureInfo {
+    keys: [string],
+    hotkey: string,
+    seconds: int,
+    duration: string,
+}
+
+// Shown while there are no clips at all: a card with the hotkey that saves one.
+export component ClipsEmpty inherits EmptyState {
+    // Without keys while no hotkey is known.
+    in property <CaptureInfo> capture;
+
+    title: @tr("No clips yet");
+    text: root.capture.keys.length == 0 ? @tr("Your saved clips show up here.")
+        : @tr("Press {0} while you play to\nsave the last {1} seconds.", root.capture.hotkey, root.capture.seconds);
+    // A row of keys would cover the length.
+    duration: root.capture.keys.length > 1 ? "" : root.capture.duration;
+    below-card: root.capture.keys.length == 0 ? 0px : Theme.space-12;
+
+    keys := HorizontalLayout {
+        x: root.card-center - self.width / 2;
+        y: root.card-bottom - self.height / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        spacing: Theme.space-6;
+
+        for key in root.capture.keys: KeyCap {
+            text: key;
+        }
+    }
+}
