@@ -7,6 +7,7 @@ All notable changes to Rewind are listed here. Versions follow [Semantic Version
 - **All your clips in one place** Browse them by day or game, and hover a clip to preview it.
 - **Rename and star clips** Give a clip a name and keep the best ones in Favorites.
 - **Undo a delete** Clips go to the trash first, so you can bring one back.
+- **See that it records** The app shows whether Rewind is recording. Click the status to pause or resume.
 - **Update when you want** Click Restart to update as soon as a new version is ready.
 
 ## 0.4.2

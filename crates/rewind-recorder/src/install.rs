@@ -1,5 +1,6 @@
 use std::path::PathBuf;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rewind_core::autostart::{self, AutostartChange, StartMode};
 use rewind_core::platform::Autostart;
@@ -19,6 +20,8 @@ const UNINSTALL_HOOK: &str = "--veloapp-uninstall";
 const UPDATE_HOOK: &str = "--veloapp-obsolete";
 const WAIT_FOR_QUIT: Duration = Duration::from_secs(12);
 const WAIT_FOR_APP: Duration = Duration::from_secs(3);
+const WAIT_FOR_FILES: Duration = Duration::from_secs(5);
+const RETRY_FILES: Duration = Duration::from_millis(100);
 const INSTALLER_DIR: &str = "velopack";
 const SHARED_SETUP_LOG: &str = "velopack.log";
 
@@ -66,7 +69,7 @@ fn installed_program() -> Option<PathBuf> {
 /// Sets up how Rewind starts at sign-in, on its own thread because the admin prompt
 /// waits for the user.
 pub fn sync_autostart(mode: StartMode, may_ask: bool) {
-    let spawned = std::thread::Builder::new()
+    let spawned = thread::Builder::new()
         .name("autostart".to_owned())
         .spawn(move || {
             let program = installed_program();
@@ -132,7 +135,12 @@ fn wait_for_quit(instance: &str, wait: Duration) {
 fn remove_everything_but_clips() {
     let (config, _) = config::load_or_default(&paths::config_file());
     let default_clips = paths::default_output_dir();
-    let _ = paths::remove_user_data(&[&config.output_dir, &default_clips]);
+    let keep = [config.output_dir.as_path(), default_clips.as_path()];
+    // The installer may have just ended the app, which holds its files a moment longer.
+    let give_up = Instant::now() + WAIT_FOR_FILES;
+    while paths::remove_user_data(&keep).is_err() && Instant::now() < give_up {
+        thread::sleep(RETRY_FILES);
+    }
     let installer_dir = paths::local_data_dir().join(INSTALLER_DIR);
     let _ = remove_later(&installer_logs(&installer_dir), &installer_dir);
 }
