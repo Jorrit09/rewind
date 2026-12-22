@@ -16,7 +16,7 @@ const CLIPS_WAITING: &str = "clips waiting to shrink";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
-    TogglePause,
+    SetPaused(bool),
     OpenFolder,
     OpenSettings,
     Quit,

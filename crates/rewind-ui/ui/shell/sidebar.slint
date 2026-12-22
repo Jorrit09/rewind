@@ -2,6 +2,7 @@ import { Theme } from "../theme.slint";
 import { NavItem, NavIcon } from "../components/nav-item.slint";
 import { GameIcon } from "../components/game-icon.slint";
 import { IconButton } from "../components/icon-button.slint";
+import { RecorderStatus, RecorderState } from "../components/recorder-status.slint";
 import { ThinScrollBar } from "../components/scroll-bar.slint";
 
 export enum StorageLevel { normal, low, critical }
@@ -31,7 +32,7 @@ export component Sidebar inherits VerticalLayout {
     property <color> storage-color: root.storage-level == StorageLevel.critical ? Theme.danger
         : root.storage-level == StorageLevel.low ? Theme.warning
         : Theme.meter;
-    in property <bool> recorder-running: true;
+    in property <RecorderState> recorder;
     in-out property <Section> section;
     in-out property <string> section-game;
     in-out property <GameEntry> section-entry;
@@ -46,6 +47,7 @@ export component Sidebar inherits VerticalLayout {
         : root.section == Section.favorites ? ""
         : root.section-entry.size;
     callback open-settings();
+    callback set-paused(bool);
 
     pure function edge-fade(top: length, height: length) -> float {
         let middle = top + height / 2 + games-view.content-y;
@@ -212,27 +214,29 @@ export component Sidebar inherits VerticalLayout {
         if !root.compact: HorizontalLayout {
             spacing: Theme.space-8;
 
-            if !root.recorder-running: VerticalLayout {
-                alignment: center;
-
-                Rectangle {
-                    width: Theme.status-dot-size;
-                    height: Theme.status-dot-size;
-                    border-radius: Theme.status-dot-size / 2;
-                    background: Theme.faint;
-                }
-            }
-            Text {
-                text: root.recorder-running ? "" : @tr("Not running");
-                color: Theme.muted;
-                font-size: Theme.caption-size;
-                vertical-alignment: center;
-                overflow: elide;
+            // Reaches into the padding, so its dot stays in line with the text above.
+            Rectangle {
                 horizontal-stretch: 1;
+
+                RecorderStatus {
+                    x: -Theme.space-8;
+                    width: parent.width + Theme.space-8;
+                    state: root.recorder;
+                    set-paused(paused) => { root.set-paused(paused); }
+                }
             }
             IconButton {
                 icon: @image-url("../icons/settings.svg");
                 clicked => { root.open-settings(); }
+            }
+        }
+        if root.compact && root.recorder != RecorderState.unknown: HorizontalLayout {
+            alignment: center;
+
+            RecorderStatus {
+                compact: true;
+                state: root.recorder;
+                set-paused(paused) => { root.set-paused(paused); }
             }
         }
         if root.compact: HorizontalLayout {

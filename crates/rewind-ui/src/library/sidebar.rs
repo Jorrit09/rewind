@@ -1,12 +1,15 @@
 use rewind_core::naming::NO_GAME_FOLDER;
 use rewind_core::paths;
+use rewind_core::status::{RECORDER_INSTANCE, RecorderStatus};
 use rewind_library::{GameSummary, Library, LibraryError, Totals};
-use rewind_platform_windows::open_settings;
+use rewind_platform_windows::{
+    instance_running, open_settings, recorder_status, set_recorder_paused,
+};
 use slint::{Image, ModelRc, VecModel};
 
 use crate::format::size_text;
 use crate::storage::storage_level;
-use crate::ui::{App, GameEntry, Section};
+use crate::ui::{App, GameEntry, RecorderState, Section};
 
 pub struct SidebarClips {
     totals: Totals,
@@ -15,7 +18,7 @@ pub struct SidebarClips {
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Status {
-    pub recorder_running: bool,
+    pub recorder: RecorderState,
     pub space: Option<(u64, u64)>,
 }
 
@@ -25,6 +28,22 @@ pub fn connect(app: &App) {
             tracing::warn!("{error}");
         }
     });
+    app.on_set_paused(|paused| {
+        if !set_recorder_paused(paused) {
+            tracing::warn!(paused, "cannot reach the recorder");
+        }
+    });
+}
+
+/// What the recorder is doing; unknown while it starts, stops or reads new settings.
+pub fn recorder_state() -> RecorderState {
+    match recorder_status() {
+        Some(RecorderStatus::Recording) => RecorderState::Recording,
+        Some(RecorderStatus::Paused) => RecorderState::Paused,
+        Some(RecorderStatus::Error) => RecorderState::Failed,
+        None if instance_running(RECORDER_INSTANCE) => RecorderState::Unknown,
+        None => RecorderState::Stopped,
+    }
 }
 
 pub fn read(library: &Library) -> Result<SidebarClips, LibraryError> {
@@ -35,7 +54,7 @@ pub fn read(library: &Library) -> Result<SidebarClips, LibraryError> {
 }
 
 pub fn show_status(app: &App, status: Status) {
-    app.set_recorder_running(status.recorder_running);
+    app.set_recorder(status.recorder);
     match status.space {
         Some((free, total)) if total > 0 => {
             app.set_storage_free(size_text(free).into());

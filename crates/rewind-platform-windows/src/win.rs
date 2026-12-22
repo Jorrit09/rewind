@@ -1,12 +1,14 @@
 use std::sync::mpsc::sync_channel;
 use std::thread::JoinHandle;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_QUIT,
-    WM_USER,
+    CreateWindowExW, DispatchMessageW, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW,
+    PostThreadMessageW, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_QUIT, WM_USER, WNDCLASSW,
 };
+use windows::core::{PCWSTR, w};
 
 pub(crate) struct OwnedHandle(pub HANDLE);
 
@@ -19,6 +21,39 @@ impl Drop for OwnedHandle {
 pub(crate) fn wide_to_string(wide: &[u16]) -> String {
     let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
     String::from_utf16_lossy(&wide[..end])
+}
+
+/// A window nobody sees, to receive messages on this thread.
+pub(crate) fn hidden_window(
+    class: PCWSTR,
+    procedure: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+    extended: WINDOW_EX_STYLE,
+    style: WINDOW_STYLE,
+) -> windows::core::Result<HWND> {
+    let instance = unsafe { GetModuleHandleW(None) }?;
+    let description = WNDCLASSW {
+        lpfnWndProc: Some(procedure),
+        hInstance: instance.into(),
+        lpszClassName: class,
+        ..Default::default()
+    };
+    unsafe { RegisterClassW(&description) };
+    unsafe {
+        CreateWindowExW(
+            extended,
+            class,
+            w!("Rewind"),
+            style,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+    }
 }
 
 /// Creates this thread's message queue so messages posted to the returned id are never lost.

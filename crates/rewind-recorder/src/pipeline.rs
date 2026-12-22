@@ -35,7 +35,7 @@ pub enum Input {
     CaptureEnded(u64, String),
     Audio(usize, AudioPacket),
     Save,
-    TogglePause,
+    SetPaused(bool),
     Resumed,
     Focus(Option<FocusedGame>, Timestamp),
     Notice(BannerMessage),
@@ -121,13 +121,14 @@ pub fn run(
             Input::Audio(..) => {}
             Input::Save if pipeline.paused => pipeline.notify(BannerMessage::paused()),
             Input::Save => pipeline.save(saver),
-            Input::TogglePause if pipeline.paused => {
+            Input::SetPaused(paused) if paused == pipeline.paused => {}
+            Input::SetPaused(false) => {
                 tracing::info!("recording resumed");
                 pipeline.paused = false;
                 microphone.start();
                 pipeline.follow(screen, game_monitor.as_ref());
             }
-            Input::TogglePause => {
+            Input::SetPaused(true) => {
                 microphone.stop();
                 pipeline.pause(screen);
             }
