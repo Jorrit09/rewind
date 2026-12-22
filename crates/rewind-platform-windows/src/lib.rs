@@ -51,13 +51,16 @@ pub use hotkeys::WinHotkeys;
 pub use icon::{IconImage, exe_icon};
 pub use instance::{InstanceLock, instance_running, single_instance};
 pub use region::date_order;
-pub use remote::{StatusListener, ask_running_to_quit, recorder_status, set_recorder_paused};
+pub use remote::{
+    StatusListener, ask_running_to_quit, install_recorder_update, recorder_status, recorder_update,
+    set_recorder_paused,
+};
 pub use replace::{ReplaceError, replace_file};
 pub use shell::{open_file, open_folder, open_settings, show_in_folder};
 pub use shutdown::{on_console_stop, stop_finished};
 pub use system_events::SystemEvents;
 pub use thread::{enter_background_mode, enter_idle_process_mode};
 pub use trash::{Trashed, move_to_trash};
-pub use tray::{InfoLines, Tray, TrayHandler, TrayPoster};
+pub use tray::{InfoLines, Tray, TrayHandler, TrayPoster, TrayUpdates};
 pub use usage::{ProcessUsage, process_usage};
 pub use watch::{ChangeHandler, FileWatch};

@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use rewind_core::status::RecorderStatus;
 use rewind_core::tray::{TrayCommand, tooltip};
+use rewind_core::update::version_code;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::HiDpi::{
@@ -24,7 +25,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
-use crate::remote::{RECORDER_CLASS, WM_ASK_STATUS, WM_SET_PAUSED, announce_status};
+use crate::remote::{
+    RECORDER_CLASS, WM_ASK_STATUS, WM_ASK_UPDATE, WM_INSTALL_UPDATE, WM_SET_PAUSED, announce_status,
+};
 use crate::win::{MessageThread, hidden_window};
 use icons::{Icon, Taskbar};
 
@@ -38,6 +41,13 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 pub type TrayHandler = Box<dyn FnMut(TrayCommand) + Send>;
 /// Grayed lines near the bottom of the menu, such as the version, read each time it opens.
 pub type InfoLines = Box<dyn Fn() -> Vec<String> + Send>;
+
+/// What the app can ask about updates: the version that is ready, and to install it.
+/// `install` returns whether the installer started.
+pub struct TrayUpdates {
+    pub ready: Box<dyn Fn() -> Option<String> + Send>,
+    pub install: Box<dyn Fn() -> bool + Send>,
+}
 
 /// The notification area icon: shows whether Rewind records and offers pause, the clips folder and quit.
 pub struct Tray {
@@ -59,6 +69,7 @@ struct State {
     statuses: Receiver<RecorderStatus>,
     handler: TrayHandler,
     info: InfoLines,
+    updates: TrayUpdates,
 }
 
 thread_local! {
@@ -66,7 +77,7 @@ thread_local! {
 }
 
 impl Tray {
-    pub fn start(handler: TrayHandler, info: InfoLines) -> io::Result<Self> {
+    pub fn start(handler: TrayHandler, info: InfoLines, updates: TrayUpdates) -> io::Result<Self> {
         let (statuses, queue) = channel();
         let (created, window) = channel();
         let thread = MessageThread::start(
@@ -93,6 +104,7 @@ impl Tray {
                     statuses: queue,
                     handler,
                     info,
+                    updates,
                 };
                 state.add();
                 STATE.set(Some(state));
@@ -151,6 +163,8 @@ fn create_window() -> windows::core::Result<HWND> {
         WM_CLOSE,
         WM_ASK_STATUS,
         WM_SET_PAUSED,
+        WM_ASK_UPDATE,
+        WM_INSTALL_UPDATE,
         WM_SETTINGCHANGE,
         TASKBAR_CREATED.load(Ordering::Relaxed),
     ] {
@@ -186,6 +200,15 @@ unsafe extern "system" fn window_proc(
         WM_SET_PAUSED => {
             with_state(|state| (state.handler)(TrayCommand::SetPaused(wparam.0 != 0)));
             LRESULT(0)
+        }
+        WM_ASK_UPDATE => {
+            let ready = with_state(|state| (state.updates.ready)()).flatten();
+            let code = ready.and_then(|version| version_code(&version));
+            LRESULT(code.unwrap_or_default() as isize)
+        }
+        WM_INSTALL_UPDATE => {
+            let started = with_state(|state| (state.updates.install)()).unwrap_or_default();
+            LRESULT(isize::from(started))
         }
         WM_CLOSE => {
             with_state(|state| (state.handler)(TrayCommand::Quit));
@@ -299,7 +322,14 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::remote::ask_status;
+    use crate::remote::{ask_status, ask_update, install_update};
+
+    fn no_updates() -> TrayUpdates {
+        TrayUpdates {
+            ready: Box::new(|| None),
+            install: Box::new(|| false),
+        }
+    }
 
     #[test]
     fn the_menu_opens_at_the_icon() {
@@ -311,7 +341,7 @@ mod tests {
 
     #[test]
     fn starts_changes_status_and_stops() {
-        let mut tray = Tray::start(Box::new(|_| {}), Box::new(Vec::new)).unwrap();
+        let mut tray = Tray::start(Box::new(|_| {}), Box::new(Vec::new), no_updates()).unwrap();
         let poster = tray.poster();
         for status in [
             RecorderStatus::Paused,
@@ -330,6 +360,7 @@ mod tests {
         let mut tray = Tray::start(
             Box::new(move |command| sent.send(command).unwrap()),
             Box::new(Vec::new),
+            no_updates(),
         )
         .unwrap();
         let window = HWND(tray.poster.window as *mut _);
@@ -344,5 +375,32 @@ mod tests {
         assert_eq!(ask_status(window), Some(RecorderStatus::Paused));
         tray.stop();
         assert_eq!(ask_status(window), None);
+    }
+
+    #[test]
+    fn another_process_can_install_an_update() {
+        let (sent, installs) = channel();
+        let mut tray = Tray::start(
+            Box::new(|_| {}),
+            Box::new(Vec::new),
+            TrayUpdates {
+                ready: Box::new(|| Some("0.5.1".to_owned())),
+                install: Box::new(move || sent.send(()).is_ok()),
+            },
+        )
+        .unwrap();
+        let window = HWND(tray.poster.window as *mut _);
+        assert_eq!(ask_update(window).as_deref(), Some("0.5.1"));
+        assert!(install_update(window));
+        installs.try_recv().unwrap();
+        tray.stop();
+        assert_eq!(ask_update(window), None);
+        assert!(!install_update(window));
+
+        let mut tray = Tray::start(Box::new(|_| {}), Box::new(Vec::new), no_updates()).unwrap();
+        let window = HWND(tray.poster.window as *mut _);
+        assert_eq!(ask_update(window), None);
+        assert!(!install_update(window));
+        tray.stop();
     }
 }

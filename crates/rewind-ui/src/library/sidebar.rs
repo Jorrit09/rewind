@@ -1,3 +1,5 @@
+use std::sync::mpsc::Sender;
+
 use rewind_core::naming::NO_GAME_FOLDER;
 use rewind_core::paths;
 use rewind_core::status::{RECORDER_INSTANCE, RecorderStatus};
@@ -11,18 +13,25 @@ use crate::format::size_text;
 use crate::storage::storage_level;
 use crate::ui::{App, GameEntry, RecorderState, Section};
 
+use super::Request;
+use super::update::Update;
+
 pub struct SidebarClips {
     totals: Totals,
     games: Vec<GameSummary>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Status {
     pub recorder: RecorderState,
     pub space: Option<(u64, u64)>,
+    pub update: Option<Update>,
 }
 
-pub fn connect(app: &App) {
+pub fn connect(app: &App, requests: Sender<Request>) {
+    app.on_install_update(move || {
+        let _ = requests.send(Request::InstallUpdate);
+    });
     app.on_open_settings(|| {
         if let Err(error) = open_settings(&paths::config_file()) {
             tracing::warn!("{error}");
@@ -55,6 +64,19 @@ pub fn read(library: &Library) -> Result<SidebarClips, LibraryError> {
 
 pub fn show_status(app: &App, status: Status) {
     app.set_recorder(status.recorder);
+    app.set_update_installing(
+        status
+            .update
+            .as_ref()
+            .is_some_and(|update| update.installing),
+    );
+    app.set_update_version(
+        status
+            .update
+            .map(|update| update.version)
+            .unwrap_or_default()
+            .into(),
+    );
     match status.space {
         Some((free, total)) if total > 0 => {
             app.set_storage_free(size_text(free).into());
