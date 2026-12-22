@@ -46,6 +46,14 @@ pub fn attach_when_shown(app: &App) -> Frame {
     frame
 }
 
+/// Shows the window over the others, also when it is minimized.
+pub fn bring_to_front(app: &Weak<App>) {
+    let _ = app.upgrade_in_event_loop(|app| {
+        app.window().set_minimized(false);
+        app.window().with_winit_window(Window::focus_window);
+    });
+}
+
 fn attach(app: &App, window: &Window) -> Option<WindowFrame> {
     let hwnd = hwnd(window)?;
     app.set_acrylic(apply_backdrop(hwnd) == Backdrop::Acrylic);

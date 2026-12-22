@@ -12,9 +12,11 @@ Rewind keeps the last moments of your game in memory and saves them as a clip wh
 1. Download `Rewind.App-win-Setup.exe` from the [latest release](https://github.com/Jorrit09/rewind/releases/latest).
 2. Run it. Rewind installs for your account only, without admin rights, and starts right away.
 
+Open Rewind from the Start menu or by clicking its tray icon to see your clips. It keeps recording when you close the window.
+
 Rewind is not signed yet, so Windows may show "Windows protected your PC". Click **More info** and then **Run anyway**. This message goes away once the releases are signed.
 
-Rewind starts when you sign in and updates itself: a new version downloads in the background and installs the next time Rewind starts. To remove Rewind, use **Settings > Apps > Installed apps**. Your clips stay where they are.
+Rewind starts when you sign in and updates itself: a new version downloads in the background and installs the next time Rewind starts, or when you click **Restart to update** in the app. To remove Rewind, use **Settings > Apps > Installed apps**. Your clips stay where they are.
 
 ## Set a hotkey
 

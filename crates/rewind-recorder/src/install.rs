@@ -3,10 +3,11 @@ use std::time::Duration;
 
 use rewind_core::autostart::{self, AutostartChange, StartMode};
 use rewind_core::platform::Autostart;
+use rewind_core::status::APP_INSTANCE;
 use rewind_core::{config, paths};
 use rewind_platform_windows::{
-    StartupListAutostart, TaskSchedulerAutostart, ask_running_to_quit, instance_running,
-    remove_later, single_instance,
+    StartupListAutostart, TaskSchedulerAutostart, ask_app_to_quit, ask_running_to_quit,
+    instance_running, remove_later, single_instance,
 };
 use velopack::VelopackApp;
 use velopack::locator::{LocationContext, auto_locate_app_manifest};
@@ -17,6 +18,7 @@ pub const APP_ID: &str = "Rewind.App";
 const UNINSTALL_HOOK: &str = "--veloapp-uninstall";
 const UPDATE_HOOK: &str = "--veloapp-obsolete";
 const WAIT_FOR_QUIT: Duration = Duration::from_secs(12);
+const WAIT_FOR_APP: Duration = Duration::from_secs(3);
 const INSTALLER_DIR: &str = "velopack";
 const SHARED_SETUP_LOG: &str = "velopack.log";
 
@@ -29,11 +31,11 @@ pub fn is_uninstalling() -> bool {
 pub fn run_hooks() -> bool {
     match std::env::args().nth(1).as_deref() {
         Some(UNINSTALL_HOOK) => {
-            stop_running_recorder();
+            stop_running();
             remove_everything_but_clips();
             remove_autostart();
         }
-        Some(UPDATE_HOOK) => stop_running_recorder(),
+        Some(UPDATE_HOOK) => stop_running(),
         _ => {}
     }
     let mut first_run = false;
@@ -106,14 +108,20 @@ fn remove_autostart() {
     }
 }
 
-fn stop_running_recorder() {
-    if !ask_running_to_quit() {
-        return;
+fn stop_running() {
+    if ask_app_to_quit() {
+        wait_for_quit(APP_INSTANCE, WAIT_FOR_APP);
     }
-    match single_instance(INSTANCE, WAIT_FOR_QUIT) {
-        Ok(Some(_stopped)) => tracing::info!("the running recorder quit"),
-        Ok(None) => tracing::warn!("the running recorder did not quit in time"),
-        Err(error) => tracing::warn!("cannot wait for the running recorder: {error}"),
+    if ask_running_to_quit() {
+        wait_for_quit(INSTANCE, WAIT_FOR_QUIT);
+    }
+}
+
+fn wait_for_quit(instance: &str, wait: Duration) {
+    match single_instance(instance, wait) {
+        Ok(Some(_stopped)) => tracing::info!(instance, "quit"),
+        Ok(None) => tracing::warn!(instance, "did not quit in time"),
+        Err(error) => tracing::warn!(instance, "cannot wait until it quits: {error}"),
     }
 }
 

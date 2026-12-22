@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rewind_core::autostart::OPEN_APP_ARG;
 use rewind_core::update::next_check;
 use velopack::sources::GithubSource;
 use velopack::{Error, UpdateCheck, UpdateInfo, UpdateManager};
@@ -49,7 +50,8 @@ impl Updates {
             .clone()
     }
 
-    /// Starts the installer, which waits for Rewind to quit and starts the new version.
+    /// Starts the installer, which waits for Rewind to quit and starts the new version
+    /// with the app open.
     pub fn install(&self) -> bool {
         if self.installing.swap(true, Ordering::Relaxed) {
             return true;
@@ -129,7 +131,7 @@ fn start_installer() -> Result<(), Error> {
         .get_update_pending_restart()
         .ok_or_else(|| Error::Other("no update is downloaded".to_owned()))?;
     tracing::info!(version = %update.Version, "installing the update");
-    manager.wait_exit_then_apply_updates(update, true, true, Vec::<String>::new())
+    manager.wait_exit_then_apply_updates(update, true, true, [OPEN_APP_ARG])
 }
 
 fn spread() -> f64 {

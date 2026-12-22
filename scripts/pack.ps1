@@ -1,4 +1,4 @@
-# Builds the recorder and packs it into a Velopack installer in target/velopack.
+# Builds the recorder and the app and packs them into a Velopack installer in target/velopack.
 param(
     [string]$Version,
     [string]$ReleaseNotes
@@ -7,17 +7,19 @@ $root = Split-Path $PSScriptRoot -Parent
 
 if (-not $Version) { $Version = & (Join-Path $PSScriptRoot 'version.ps1') }
 
-cargo build --release --locked -p rewind-recorder --manifest-path (Join-Path $root 'Cargo.toml')
+cargo build --release --locked -p rewind-recorder -p rewind-ui --manifest-path (Join-Path $root 'Cargo.toml')
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 
 $stage = Join-Path $root 'target/pack'
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item $stage -ItemType Directory -ErrorAction Stop | Out-Null
-Copy-Item (Join-Path $root 'target/release/rewind-recorder.exe') $stage -ErrorAction Stop
 
-# Every FFmpeg DLL that the program, or one of those DLLs, loads at startup.
+# Every FFmpeg DLL that a program, or one of those DLLs, loads at startup.
 $waiting = [Collections.Generic.Queue[string]]::new()
-$waiting.Enqueue((Join-Path $stage 'rewind-recorder.exe'))
+foreach ($program in 'rewind-recorder.exe', 'rewind-ui.exe') {
+    Copy-Item (Join-Path $root "target/release/$program") $stage -ErrorAction Stop
+    $waiting.Enqueue((Join-Path $stage $program))
+}
 while ($waiting.Count) {
     $content = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($waiting.Dequeue()))
     foreach ($dll in [regex]::Matches($content, '\b(?:av|sw)[a-z]+-\d+\.dll\b').Value | Sort-Object -Unique) {
@@ -29,7 +31,7 @@ while ($waiting.Count) {
         $waiting.Enqueue($staged)
     }
 }
-if (-not (Test-Path (Join-Path $stage '*.dll'))) { throw 'found no FFmpeg DLLs in rewind-recorder.exe' }
+if (-not (Test-Path (Join-Path $stage '*.dll'))) { throw 'found no FFmpeg DLLs in the programs' }
 
 $arguments = @(
     'pack',

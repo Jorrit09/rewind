@@ -16,11 +16,12 @@ use rewind_core::paths;
 use rewind_core::thumbnail;
 use rewind_library::{Filter, Library, LibraryError};
 use rewind_platform_windows::{
-    FileWatch, StatusListener, disk_space, install_recorder_update, local_time, local_time_at,
-    recorder_update, show_in_folder,
+    AppListener, AppMessage, FileWatch, disk_space, install_recorder_update, local_time,
+    local_time_at, recorder_update, show_in_folder,
 };
 use slint::{ComponentHandle, Weak};
 
+use crate::frame;
 use crate::grid::Card;
 use crate::ui::{App, RecorderState, ToastKind};
 use backfill::Missing;
@@ -37,7 +38,7 @@ const KEEP_UNKNOWN_PICTURES: Duration = Duration::from_secs(3600);
 pub struct Feed {
     _clips_watch: Option<FileWatch>,
     _pictures_watch: Option<FileWatch>,
-    _recorder: Option<StatusListener>,
+    _messages: Option<AppListener>,
     _requests: Sender<Request>,
 }
 
@@ -75,13 +76,20 @@ pub fn start(app: &App, clips: PathBuf) -> Feed {
     .inspect_err(|error| tracing::warn!("cannot watch the clips folder: {error}"))
     .ok();
     let pictures_watch = watch_pictures(app);
-    let recorder = StatusListener::start({
+    let messages = AppListener::start({
         let requests = requests.clone();
-        Box::new(move || {
-            let _ = requests.send(Request::CheckRecorder);
+        let app = app.as_weak();
+        Box::new(move |message| match message {
+            AppMessage::RecorderChanged => {
+                let _ = requests.send(Request::CheckRecorder);
+            }
+            AppMessage::Show => frame::bring_to_front(&app),
+            AppMessage::Quit => {
+                let _ = slint::quit_event_loop();
+            }
         })
     })
-    .inspect_err(|error| tracing::warn!("cannot follow the recorder: {error}"))
+    .inspect_err(|error| tracing::warn!("cannot hear from the recorder: {error}"))
     .ok();
     let missing = backfill::start();
     let app = app.as_weak();
@@ -94,7 +102,7 @@ pub fn start(app: &App, clips: PathBuf) -> Feed {
     Feed {
         _clips_watch: watch,
         _pictures_watch: pictures_watch,
-        _recorder: recorder,
+        _messages: messages,
         _requests: requests,
     }
 }

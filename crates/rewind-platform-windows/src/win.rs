@@ -115,6 +115,11 @@ impl MessageThread {
         }
     }
 
+    #[cfg(test)]
+    pub fn id(&self) -> u32 {
+        self.0.as_ref().map_or(0, |(_, id)| *id)
+    }
+
     pub fn stop(&mut self) {
         if let Some((thread, thread_id)) = self.0.take() {
             quit_message_thread(thread_id, thread);

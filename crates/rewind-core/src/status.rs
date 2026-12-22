@@ -1,4 +1,6 @@
 pub const RECORDER_INSTANCE: &str = "Rewind.Recorder";
+pub const APP_INSTANCE: &str = "Rewind.App";
+pub const APP_EXE: &str = "rewind-ui.exe";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecorderStatus {
