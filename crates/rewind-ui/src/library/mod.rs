@@ -1,6 +1,8 @@
 mod backfill;
 mod clips;
 mod sidebar;
+mod toast;
+mod trash;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,13 +15,16 @@ use rewind_core::paths;
 use rewind_core::status::RECORDER_INSTANCE;
 use rewind_core::thumbnail;
 use rewind_library::{Filter, Library, LibraryError};
-use rewind_platform_windows::{FileWatch, disk_space, instance_running, local_time, local_time_at};
+use rewind_platform_windows::{
+    FileWatch, disk_space, instance_running, local_time, local_time_at, show_in_folder,
+};
 use slint::{ComponentHandle, Weak};
 
 use crate::grid::Card;
-use crate::ui::App;
+use crate::ui::{App, ToastKind};
 use backfill::Missing;
 use sidebar::{SidebarClips, Status};
+use trash::Trash;
 
 const CHECK_EVERY: Duration = Duration::from_secs(5);
 const FEED_THREAD: &str = "library";
@@ -38,6 +43,9 @@ pub enum Request {
     Refresh,
     Favorite(PathBuf, bool),
     Rename(PathBuf, String),
+    ShowInFolder(PathBuf),
+    Trash(PathBuf),
+    Restore(PathBuf),
 }
 
 struct Snapshot {
@@ -100,6 +108,7 @@ fn feed(
     missing: Option<&Sender<Vec<Missing>>>,
 ) {
     let mut library = None;
+    let mut trash = Trash::default();
     let mut clips_changed = true;
     let mut shown = None;
     let mut today = None;
@@ -133,23 +142,50 @@ fn feed(
             Err(RecvTimeoutError::Disconnected) => return,
         };
         for request in std::iter::once(first).chain(requests.try_iter()) {
-            match request {
-                Request::Refresh => clips_changed = true,
-                Request::Favorite(clip, favorite) => {
-                    change(library.as_ref(), &clip, "change the favorite", |library| {
-                        library.set_favorite(&clip, favorite)
-                    });
-                    clips_changed = true;
-                }
-                Request::Rename(clip, name) => {
-                    change(library.as_ref(), &clip, "rename the clip", |library| {
-                        library.rename(&clip, &name).map(|_| ())
-                    });
-                    clips_changed = true;
-                }
+            clips_changed |= handle(app, &mut library, &mut trash, request);
+        }
+    }
+}
+
+/// Does what was asked and says whether the clips may have changed.
+fn handle(
+    app: &Weak<App>,
+    library: &mut Option<Library>,
+    trash: &mut Trash,
+    request: Request,
+) -> bool {
+    match request {
+        Request::Refresh => {}
+        Request::Favorite(clip, favorite) => {
+            change(library.as_ref(), &clip, "change the favorite", |library| {
+                library.set_favorite(&clip, favorite)
+            });
+        }
+        Request::Rename(clip, name) => {
+            change(library.as_ref(), &clip, "rename the clip", |library| {
+                library.rename(&clip, &name).map(|_| ())
+            });
+        }
+        Request::ShowInFolder(clip) => {
+            if let Err(error) = show_in_folder(&clip) {
+                tracing::warn!(clip = %clip.display(), "cannot show the clip in its folder: {error}");
+            }
+            return false;
+        }
+        Request::Trash(clip) => {
+            if let Err(error) = trash.add(library.as_ref(), &clip) {
+                tracing::warn!(clip = %clip.display(), "cannot move the clip to the trash: {error}");
+                toast::failed(app, ToastKind::TrashFailed, &clip);
+            }
+        }
+        Request::Restore(clip) => {
+            if let Err(error) = trash.restore(library.as_mut(), &clip) {
+                tracing::warn!(clip = %clip.display(), "cannot restore the clip: {error}");
+                toast::failed(app, ToastKind::RestoreFailed, &clip);
             }
         }
     }
+    true
 }
 
 fn change(

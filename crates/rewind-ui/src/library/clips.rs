@@ -7,7 +7,7 @@ use rewind_core::thumbnail::STRIP_FRAMES;
 use rewind_platform_windows::date_order;
 use slint::{ComponentHandle, Model, ModelRc};
 
-use super::Request;
+use super::{Request, toast};
 use crate::grid::{Card, Grid, Pictures, Shown};
 use crate::ui::{App, DateOrder, Section};
 
@@ -63,6 +63,7 @@ pub fn connect(app: &App, requests: Sender<Request>) {
     });
     app.on_rename_clip({
         let app = app.as_weak();
+        let requests = requests.clone();
         move |clip, name| {
             let Some(app) = app.upgrade() else { return };
             if name.trim().is_empty() {
@@ -72,6 +73,28 @@ pub fn connect(app: &App, requests: Sender<Request>) {
             with_grid(&app, |grid| grid.set_title(&clip, &name));
             let _ = requests.send(Request::Rename(PathBuf::from(clip.as_str()), name));
         }
+    });
+    app.on_show_in_folder({
+        let requests = requests.clone();
+        move |clip| {
+            let _ = requests.send(Request::ShowInFolder(PathBuf::from(clip.as_str())));
+        }
+    });
+    app.on_trash_clip({
+        let app = app.as_weak();
+        let requests = requests.clone();
+        move |clip| {
+            let Some(app) = app.upgrade() else { return };
+            let mut removed = None;
+            change_grid(&app, |grid| removed = grid.remove(&clip));
+            if let Some((title, poster)) = removed {
+                let _ = requests.send(Request::Trash(PathBuf::from(clip.as_str())));
+                toast::trashed(&app, clip, title, poster);
+            }
+        }
+    });
+    app.on_restore_clip(move |clip| {
+        let _ = requests.send(Request::Restore(PathBuf::from(clip.as_str())));
     });
     app.on_top_row_changed({
         let app = app.as_weak();

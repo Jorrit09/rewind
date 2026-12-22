@@ -10,9 +10,9 @@ use windows::Win32::System::Threading::{INFINITE, WaitForMultipleObjects};
 
 use super::AudioError;
 use super::client::Client;
-use super::com::Apartment;
 use super::devices;
 use super::watch::DefaultWatch;
+use crate::com::Apartment;
 use crate::event::OwnedEvent;
 
 pub(super) struct Stream {
@@ -188,7 +188,7 @@ fn run(
     stop: &OwnedEvent,
     started: SyncSender<Result<(), AudioError>>,
 ) {
-    let _apartment = match Apartment::enter() {
+    let _apartment = match Apartment::multi_threaded() {
         Ok(apartment) => apartment,
         Err(error) => {
             let _ = started.send(Err(error.into()));

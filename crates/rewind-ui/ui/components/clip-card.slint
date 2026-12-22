@@ -20,11 +20,15 @@ export component ClipCardView inherits VerticalLayout {
     // The clip's preview strip while the pointer is on this card.
     in property <image> strip;
     in property <int> strip-frames;
+    in property <bool> renaming;
+    in property <bool> menu-open;
     callback hover(bool);
     callback set-favorite(bool);
+    callback start-rename();
+    callback end-rename();
     callback rename(string);
-
-    property <bool> renaming;
+    // Asks for the clip's menu at the bottom right corner of the button.
+    callback open-menu(Point);
 
     pure function two-digits(value: int) -> string {
         (value < 10 ? "0" : "") + value
@@ -96,7 +100,19 @@ export component ClipCardView inherits VerticalLayout {
                 root.hover(self.has-hover);
             }
 
-            if root.card.favorite || area.has-hover: OverlayButton {
+            if area.has-hover || root.menu-open: OverlayButton {
+                x: parent.width - 2 * self.width - Theme.space-8 - Theme.space-4;
+                y: Theme.space-8;
+                icon: @image-url("../icons/more.svg");
+                label: @tr("More");
+                clicked => {
+                    root.open-menu({
+                        x: self.absolute-position.x + self.width,
+                        y: self.absolute-position.y + self.height,
+                    });
+                }
+            }
+            if root.card.favorite || area.has-hover || root.menu-open: OverlayButton {
                 x: parent.width - self.width - Theme.space-8;
                 y: Theme.space-8;
                 icon: root.card.favorite ? @image-url("../icons/star-fill.svg") : @image-url("../icons/star.svg");
@@ -108,7 +124,7 @@ export component ClipCardView inherits VerticalLayout {
     }
 
     info := PressArea {
-        double-clicked => { root.renaming = true; }
+        double-clicked => { root.start-rename(); }
 
         VerticalLayout {
             padding-top: Theme.space-8;
@@ -137,7 +153,7 @@ export component ClipCardView inherits VerticalLayout {
                         icon: @image-url("../icons/pencil.svg");
                         label: @tr("Rename");
                         visible: (area.has-hover || info.has-hover) && !root.renaming;
-                        clicked => { root.renaming = true; }
+                        clicked => { root.start-rename(); }
                     }
                 }
 
@@ -146,12 +162,12 @@ export component ClipCardView inherits VerticalLayout {
                     y: (parent.height - self.height) / 2;
                     text: root.card.title;
                     accepted(name) => {
-                        root.renaming = false;
+                        root.end-rename();
                         if name != root.card.title {
                             root.rename(name);
                         }
                     }
-                    cancelled => { root.renaming = false; }
+                    cancelled => { root.end-rename(); }
                 }
             }
             HorizontalLayout {

@@ -1,0 +1,13 @@
+import { Theme } from "../theme.slint";
+
+// The surface of everything that floats over the clips.
+export component Glass inherits Rectangle {
+    background: Theme.glass;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    backdrop-blur: Theme.glass-blur;
+    drop-shadow-color: Theme.glass-shadow;
+    drop-shadow-blur: Theme.space-24;
+    drop-shadow-offset-y: Theme.space-8;
+}
