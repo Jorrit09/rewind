@@ -52,6 +52,7 @@ export component Sidebar inherits VerticalLayout {
         : root.section-entry.size;
     callback open-settings();
     callback set-paused(bool);
+    callback explain();
     callback install-update();
 
     pure function edge-fade(top: length, height: length) -> float {
@@ -235,6 +236,7 @@ export component Sidebar inherits VerticalLayout {
                     width: parent.width + Theme.space-8;
                     state: root.recorder;
                     set-paused(paused) => { root.set-paused(paused); }
+                    explain => { root.explain(); }
                 }
             }
             IconButton {
@@ -249,6 +251,7 @@ export component Sidebar inherits VerticalLayout {
                 compact: true;
                 state: root.recorder;
                 set-paused(paused) => { root.set-paused(paused); }
+                explain => { root.explain(); }
             }
         }
         if root.compact: HorizontalLayout {

@@ -9,12 +9,13 @@ use rewind_core::naming::{CLIP_EXTENSION, safe_name};
 
 use crate::clip::{Changes, Clip, Filter, GameSummary, Totals, VideoInfo};
 use crate::index::{self, Entry, Index, Stored};
+use crate::moving::move_file;
 use crate::probe::probe;
 use crate::scan::{DiskClip, Scan, clip_name, full_path, relative_path, scan};
 
 const MAX_PROBE_THREADS: usize = 8;
 const RETRY_NEXT_TIME: i64 = -1;
-const MAX_NAME_NUMBER: u32 = 999;
+pub(crate) const MAX_NAME_NUMBER: u32 = 999;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
@@ -59,7 +60,7 @@ impl Library {
     fn with_index(mut index: Index, root: &Path) -> Result<Self, LibraryError> {
         let key = root.to_string_lossy();
         if index.root()?.as_deref() != Some(key.as_ref()) {
-            index.set_root(&key)?;
+            index.set_root(&key, false)?;
         }
         Ok(Self {
             root: root.to_owned(),
@@ -69,6 +70,23 @@ impl Library {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Uses another clips folder. With `moving`, the clips of the old one are expected to
+    /// follow: their favorites are kept and [`Library::moving_from`] tells where they are.
+    pub fn change_root(&mut self, root: &Path, moving: bool) -> Result<(), LibraryError> {
+        self.index.set_root(&root.to_string_lossy(), moving)?;
+        self.root = root.to_owned();
+        Ok(())
+    }
+
+    /// The old clips folder while its clips are on their way to the current one.
+    pub fn moving_from(&self) -> Result<Option<PathBuf>, LibraryError> {
+        Ok(self.index.moving_from()?.map(PathBuf::from))
+    }
+
+    pub fn finish_moving(&self) -> Result<(), LibraryError> {
+        Ok(self.index.set_moving_from(None)?)
     }
 
     /// Brings the index in line with the clips folder. Only new and changed files are read.
@@ -110,6 +128,12 @@ impl Library {
         let added = fresh.len() - updated;
         keep_favorites_of_moved_clips(&mut fresh, &removed, &stored);
 
+        let root = self.root.to_string_lossy();
+        let kept = self.index.kept_favorites(&root)?;
+        for (path, _, favorite) in &mut fresh {
+            *favorite |= kept.contains(*path);
+        }
+
         let videos = probe_all(&self.root, &fresh);
         let tx = self.index.transaction()?;
         for path in &removed {
@@ -125,6 +149,9 @@ impl Library {
                 clip.modified_ms = RETRY_NEXT_TIME;
             }
             index::upsert(&tx, path, &clip, video, *favorite)?;
+            if kept.contains(*path) {
+                index::forget_kept_favorite(&tx, &root, path)?;
+            }
         }
         tx.commit()?;
         Ok(Changes {
@@ -183,13 +210,9 @@ impl Library {
             if name.to_lowercase() == entry.name.to_lowercase() {
                 fs::rename(path, &target)?;
             } else {
-                match fs::hard_link(path, &target) {
+                match move_file(path, &target) {
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                     result => result?,
-                }
-                if let Err(error) = fs::remove_file(path) {
-                    let _ = fs::remove_file(&target);
-                    return Err(error.into());
                 }
             }
             self.index.move_clip(&relative, &target_relative, &name)?;
@@ -228,7 +251,7 @@ impl Library {
     }
 }
 
-fn numbered(name: &str, number: u32) -> String {
+pub(crate) fn numbered(name: &str, number: u32) -> String {
     if number == 1 {
         name.to_owned()
     } else {

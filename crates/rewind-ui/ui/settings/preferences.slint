@@ -1,0 +1,112 @@
+export struct MonitorEntry {
+    name: string,
+    pixels-wide: int,
+    pixels-high: int,
+    main: bool,
+    chosen: bool,
+    recorded: bool,
+    // The size of its picture.
+    width: length,
+    height: length,
+}
+
+export enum HotkeyProblem { none, taken, needs-modifier, unusable }
+
+export enum FolderState { shown, asking, moving }
+
+export enum FolderProblem { none, cannot-save, cannot-change, clips-left }
+
+export struct ProgramEntry {
+    exe: string,
+    name: string,
+    letter: string,
+    icon: image,
+}
+
+export enum ProgramList { games, ignored }
+
+// The settings as they are in the settings file, and how to change them.
+export global Preferences {
+    in property <[string]> hotkey;
+    in property <bool> listening;
+    in property <HotkeyProblem> hotkey-problem;
+    in property <string> problem-key;
+    callback listen();
+    // Also listens after a key was chosen, so another press changes it.
+    callback keep-listening();
+    callback stop-listening();
+
+    in property <int> clip-seconds: 45;
+    in property <int> min-seconds;
+    in property <int> max-seconds;
+    callback set-clip-seconds(int);
+
+    in property <[MonitorEntry]> monitors;
+    in property <bool> automatic-monitor: true;
+    // -1 is none of them.
+    in property <int> chosen-monitor: -1;
+    in property <bool> monitor-missing;
+    in property <string> monitor-name;
+    callback follow-game();
+    callback choose-monitor(int);
+
+    // 0 follows the monitor.
+    in property <int> fps;
+    in property <int> monitor-fps;
+    in property <int> min-fps;
+    in property <int> max-fps;
+    callback set-fps(int);
+
+    in property <bool> microphone;
+    in property <[string]> microphones;
+    // -1 is the Windows default, -2 a microphone that is not connected.
+    in property <int> microphone-index: -1;
+    callback set-microphone(bool);
+    callback choose-microphone(int);
+
+    // The clips folder, shortened when it is long.
+    in property <string> folder;
+    in property <FolderState> folder-state;
+    in property <FolderProblem> folder-problem;
+    // The folder that was picked, and what is in the current one.
+    in property <string> new-folder;
+    in property <int> clips-to-move;
+    in property <bool> room-to-move;
+    in property <int> clips-moved;
+    in property <float> move-progress;
+    in property <int> clips-left;
+    in property <string> old-folder;
+    callback open-folder();
+    callback pick-folder();
+    callback move-clips();
+    callback leave-clips();
+    callback keep-folder();
+    callback stop-moving();
+
+    in property <bool> shrink-clips;
+    callback set-shrink-clips(bool);
+
+    in property <[ProgramEntry]> added-games;
+    in property <[ProgramEntry]> ignored-programs;
+    in property <[ProgramEntry]> open-programs;
+    callback list-programs();
+    callback add-program(ProgramList, string);
+    callback pick-program(ProgramList);
+    callback remove-program(ProgramList, string);
+    callback rename-game(string, string);
+
+    in property <bool> autostart;
+    in property <bool> run-as-admin;
+    in property <bool> automatic-updates;
+    callback set-autostart(bool);
+    callback set-run-as-admin(bool);
+    callback set-automatic-updates(bool);
+
+    // What is wrong with the settings file, so nothing can be changed.
+    in property <string> file-problem;
+    in property <string> version;
+    callback open-settings-file();
+    callback open-logs();
+    callback open-source-code();
+    callback open-release-notes();
+}

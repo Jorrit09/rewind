@@ -1,0 +1,301 @@
+import { Theme } from "../theme.slint";
+import { TextButton } from "../components/text-button.slint";
+import { Toggle } from "../components/toggle.slint";
+import { Preferences, FolderState, FolderProblem } from "preferences.slint";
+import { Card, CardTitle } from "card.slint";
+
+component Bar inherits Rectangle {
+    in property <float> filled;
+    in property <color> fill;
+
+    Rectangle {
+        x: 0;
+        // A small part stays visible as a dot.
+        width: root.filled > 0 ? max(root.height, root.width * min(root.filled, 1)) : 0px;
+        border-radius: min(self.height / 2, Theme.radius-sm);
+        background: root.fill;
+    }
+}
+
+component FolderTile inherits Card {
+    in property <string> clips-size;
+    in property <float> clips-share;
+    in property <string> drive-free;
+    in property <float> drive-used;
+
+    property <bool> asking: Preferences.folder-state == FolderState.asking;
+    property <bool> moving: Preferences.folder-state == FolderState.moving;
+    property <length> inner-width: self.width - 2 * Theme.space-20;
+
+    height: Theme.clips-tile-height;
+
+    HorizontalLayout {
+        x: Theme.space-20;
+        y: Theme.space-24;
+        width: root.inner-width;
+        height: Theme.settings-title-height;
+        spacing: Theme.space-12;
+
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                source: @image-url("../icons/folder.svg");
+                width: Theme.header-icon-size;
+                height: Theme.header-icon-size;
+                colorize: root.asking ? Theme.accent : Theme.text;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.asking ? Preferences.new-folder : Preferences.folder;
+            color: Theme.text;
+            font-size: Theme.title-size;
+            font-weight: Theme.semibold;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    if root.asking: VerticalLayout {
+        x: Theme.space-20;
+        y: Theme.space-24 + Theme.settings-title-height + Theme.space-16;
+        width: root.inner-width;
+        height: self.preferred-height;
+        spacing: Theme.space-4;
+
+        Text {
+            text: Preferences.room-to-move ? @tr("Move your clip here too?" | "Move your {n} clips here too?" % Preferences.clips-to-move)
+                : @tr("Your clip does not fit here" | "Your {n} clips do not fit here" % Preferences.clips-to-move);
+            color: Theme.text;
+            font-weight: Theme.medium;
+            wrap: word-wrap;
+        }
+        Text {
+            text: Preferences.room-to-move ? @tr("Clips you leave behind stay in the old folder, but Rewind no longer shows them.")
+                : @tr("You can still use this folder for new clips. The others stay in the old folder, but Rewind no longer shows them.");
+            color: Theme.muted;
+            font-size: Theme.caption-size;
+            wrap: word-wrap;
+        }
+    }
+
+    if !root.asking && (root.moving || root.drive-free != ""): Rectangle {
+        x: Theme.space-20;
+        y: Theme.usage-bar-y;
+        width: root.inner-width;
+        height: Theme.usage-bar-height;
+        border-radius: self.height / 2;
+        background: Theme.selected;
+
+        if !root.moving: Bar {
+            filled: root.drive-used;
+            fill: Theme.border;
+        }
+        Bar {
+            filled: root.moving ? Preferences.move-progress : root.clips-share;
+            fill: Theme.accent;
+        }
+    }
+    if !root.asking && (root.moving || root.drive-free != ""): HorizontalLayout {
+        x: Theme.space-20;
+        y: Theme.usage-bar-y + Theme.usage-bar-height + Theme.space-12;
+        width: root.inner-width;
+        height: Theme.caption-line;
+        spacing: Theme.space-6;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: Theme.status-dot-size;
+                height: Theme.status-dot-size;
+                border-radius: Theme.radius-full;
+                background: Theme.accent;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.moving ? @tr("{} of {} clips moved", Preferences.clips-moved, Preferences.clips-to-move) : @tr("Clips {}", root.clips-size);
+            color: Theme.muted;
+            font-size: Theme.caption-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !root.moving: Text {
+            text: @tr("{} free", root.drive-free);
+            color: Theme.muted;
+            font-size: Theme.caption-size;
+            vertical-alignment: center;
+        }
+    }
+
+    if Preferences.folder-state == FolderState.shown && Preferences.folder-problem != FolderProblem.none: Text {
+        x: Theme.space-20;
+        y: Theme.usage-bar-y + Theme.usage-bar-height + Theme.space-12 + Theme.caption-line + Theme.space-6;
+        width: root.inner-width;
+        text: Preferences.folder-problem == FolderProblem.cannot-save ? @tr("Rewind cannot save clips in {}", Preferences.new-folder)
+            : Preferences.folder-problem == FolderProblem.cannot-change ? @tr("The folder could not be changed")
+            : @tr("One clip is still in {1}" | "{n} clips are still in {1}" % Preferences.clips-left, "", Preferences.old-folder);
+        color: Theme.danger;
+        font-size: Theme.caption-size;
+        overflow: elide;
+    }
+
+    HorizontalLayout {
+        x: Theme.space-20;
+        y: parent.height - self.height - Theme.space-20;
+        width: root.inner-width;
+        height: self.preferred-height;
+        spacing: Theme.space-8;
+
+        if !root.asking: CardTitle {
+            horizontal-stretch: 1;
+            title: root.moving ? @tr("Moving your clips") : @tr("Folder");
+            caption: root.moving ? @tr("You can keep using Rewind") : @tr("Sorted by game");
+        }
+        if root.asking: Rectangle {
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                spacing: Theme.space-8;
+
+                if Preferences.folder-state == FolderState.shown: TextButton {
+                    text: @tr("Open");
+                    clicked => { Preferences.open-folder(); }
+                }
+                if Preferences.folder-state == FolderState.shown: TextButton {
+                    text: @tr("Change");
+                    clicked => { Preferences.pick-folder(); }
+                }
+                if root.asking: TextButton {
+                    text: @tr("Cancel");
+                    quiet: true;
+                    clicked => { Preferences.keep-folder(); }
+                }
+                if root.asking: TextButton {
+                    text: @tr("Leave them");
+                    clicked => { Preferences.leave-clips(); }
+                }
+                if root.asking && Preferences.room-to-move: TextButton {
+                    text: @tr("Move");
+                    primary: true;
+                    clicked => { Preferences.move-clips(); }
+                }
+                if root.moving: TextButton {
+                    text: @tr("Stop");
+                    clicked => { Preferences.stop-moving(); }
+                }
+            }
+        }
+    }
+}
+
+component SizeBar inherits VerticalLayout {
+    in property <string> name;
+    // How big a clip of 45 seconds is, in MB.
+    in property <int> size;
+    in property <float> part: 1;
+    in property <color> fill;
+    in property <color> text-color;
+
+    spacing: Theme.space-6;
+
+    HorizontalLayout {
+        width: root.width * root.part;
+        alignment: space-between;
+
+        Text {
+            text: root.name;
+            color: root.text-color;
+            font-size: Theme.caption-size;
+        }
+        Text {
+            text: @tr("{} MB", root.size);
+            color: root.text-color;
+            font-size: Theme.caption-size;
+        }
+    }
+    Rectangle {
+        height: Theme.size-bar-height;
+
+        Bar {
+            filled: root.part;
+            fill: root.fill;
+        }
+    }
+}
+
+component ShrinkTile inherits Card {
+    property <int> before: 226;
+    property <int> after: 110;
+
+    height: Theme.clips-tile-height;
+
+    VerticalLayout {
+        x: Theme.space-20;
+        y: Theme.space-24;
+        width: parent.width - 2 * Theme.space-20;
+        height: self.preferred-height;
+        spacing: Theme.space-20;
+
+        SizeBar {
+            name: @tr("Before");
+            size: root.before;
+            fill: Theme.border;
+            text-color: Theme.muted;
+        }
+        SizeBar {
+            opacity: Preferences.shrink-clips ? 1 : Theme.disabled-opacity;
+            name: @tr("After");
+            size: root.after;
+            part: root.after / root.before;
+            fill: Preferences.shrink-clips ? Theme.accent : Theme.border;
+            text-color: Preferences.shrink-clips ? Theme.accent : Theme.muted;
+            animate opacity { duration: Theme.hover-duration; }
+        }
+    }
+
+    HorizontalLayout {
+        x: Theme.space-20;
+        y: parent.height - self.height - Theme.space-20;
+        width: parent.width - 2 * Theme.space-20;
+        height: self.preferred-height;
+        spacing: Theme.space-16;
+
+        name := CardTitle {
+            horizontal-stretch: 1;
+            title: @tr("Make clips smaller");
+            caption: @tr("While you are not playing, without visible loss");
+        }
+        VerticalLayout {
+            alignment: center;
+
+            Toggle {
+                label: name.title;
+                on: Preferences.shrink-clips;
+                toggled(on) => { Preferences.set-shrink-clips(on); }
+            }
+        }
+    }
+}
+
+export component ClipsPage inherits HorizontalLayout {
+    in property <string> clips-size;
+    in property <float> clips-share;
+    in property <string> drive-free;
+    in property <float> drive-used;
+
+    spacing: Theme.space-16;
+
+    FolderTile {
+        clips-size: root.clips-size;
+        clips-share: root.clips-share;
+        drive-free: root.drive-free;
+        drive-used: root.drive-used;
+    }
+    ShrinkTile { }
+}

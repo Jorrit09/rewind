@@ -1,0 +1,58 @@
+import { Theme } from "../theme.slint";
+import { Card } from "../settings/card.slint";
+
+// The graphics card of a PC that cannot record.
+export global GraphicsCard {
+    in property <bool> unsupported;
+    // Empty without a graphics card.
+    in property <string> name;
+    // The right make, so an old driver may be the cause too.
+    in property <bool> outdated;
+    out property <string> title: @tr("Rewind can't record on this PC");
+    out property <string> text: root.outdated ? @tr("Updating your graphics driver may help.")
+        : @tr("You can still watch clips that are already in your folder.");
+}
+
+component Fact inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+
+    height: Theme.fact-row-height;
+    padding-left: Theme.space-20;
+    padding-right: Theme.space-20;
+    spacing: Theme.space-16;
+
+    Text {
+        text: root.label;
+        color: Theme.muted;
+        vertical-alignment: center;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.value;
+        color: Theme.text;
+        font-weight: Theme.medium;
+        line-height-factor: Theme.fact-line-height;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// The card in this PC, next to the ones that can record.
+export component GraphicsNeeds inherits Card {
+    VerticalLayout {
+        Fact {
+            label: @tr("This PC has");
+            value: GraphicsCard.name != "" ? GraphicsCard.name : @tr("No graphics card");
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.selected;
+        }
+        Fact {
+            label: @tr("Rewind needs");
+            value: @tr("NVIDIA RTX 20 series or newer\nAMD RX 5000 series or newer");
+        }
+    }
+}

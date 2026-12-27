@@ -1,0 +1,98 @@
+import { Theme } from "../theme.slint";
+import { TextButton } from "../components/text-button.slint";
+import { Preferences } from "preferences.slint";
+import { SettingRow } from "setting-row.slint";
+
+export component AboutPage inherits VerticalLayout {
+    // Empty while no update is ready.
+    in property <string> update-version;
+
+    alignment: start;
+    spacing: Theme.space-16;
+
+    Rectangle {
+        height: Theme.version-tile-height;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.selected;
+        background: Theme.hover;
+
+        HorizontalLayout {
+            padding-left: Theme.space-24;
+            padding-right: Theme.space-24;
+            spacing: Theme.space-20;
+
+            VerticalLayout {
+                alignment: center;
+
+                Image {
+                    source: @image-url("../icons/symbol.svg");
+                    width: Theme.version-symbol-size;
+                    height: Theme.version-symbol-size;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: Theme.space-4;
+
+                Text {
+                    text: @tr("Rewind {}", Preferences.version);
+                    color: Theme.text;
+                    font-size: Theme.title-size;
+                    font-weight: Theme.semibold;
+                }
+                Text {
+                    text: root.update-version != "" ? @tr("Version {} is ready to install", root.update-version)
+                        : Preferences.automatic-updates ? @tr("Updates itself while you are not playing")
+                        : @tr("Automatic updates are off");
+                    color: Theme.muted;
+                    font-size: Theme.caption-size;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+
+                TextButton {
+                    text: @tr("Release notes");
+                    clicked => { Preferences.open-release-notes(); }
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        SettingRow {
+            title: @tr("Privacy");
+            description: @tr("Clips and logs stay on this PC. Rewind only contacts GitHub, to look for updates.");
+        }
+        SettingRow {
+            title: @tr("Logs");
+            description: @tr("Send these along when you report a problem");
+
+            TextButton {
+                text: @tr("Open folder");
+                clicked => { Preferences.open-logs(); }
+            }
+        }
+        SettingRow {
+            title: @tr("Settings file");
+            description: @tr("All settings as text, for when you want to change them by hand");
+
+            TextButton {
+                text: @tr("Open file");
+                clicked => { Preferences.open-settings-file(); }
+            }
+        }
+        SettingRow {
+            title: @tr("Source code");
+            description: @tr("Rewind is free and open source, under the GPL-3.0 license");
+            last: true;
+
+            TextButton {
+                text: @tr("Open GitHub");
+                clicked => { Preferences.open-source-code(); }
+            }
+        }
+    }
+}

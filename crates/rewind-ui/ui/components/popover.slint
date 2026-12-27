@@ -1,0 +1,55 @@
+import { Theme } from "../theme.slint";
+import { Glass } from "glass.slint";
+
+// Something that slides a little way out of a button while it fades in. Covers the
+// window, so a click anywhere else closes it.
+export component Popover inherits Rectangle {
+    // The bottom right corner of the button that opened it, or the bottom left one.
+    in property <Point> anchor;
+    in property <bool> at-left;
+    // Prefers the place above the button.
+    in property <bool> upward;
+    // For a place where what is behind it would make its text hard to read.
+    in property <bool> solid;
+    in property <length> opener-height;
+    in property <length> gap;
+    in property <length> surface-width;
+    in property <length> surface-height;
+    // False while it closes, when clicks already go to what is behind it.
+    in property <bool> shown;
+    // From 0 to 1 while it opens, and back while it closes.
+    in property <float> presence;
+    callback close();
+
+    property <length> below: root.anchor.y + root.gap;
+    property <length> above: root.anchor.y - root.opener-height - root.gap - root.surface-height;
+    property <bool> fits-above: root.above >= Theme.title-bar-height;
+    property <bool> fits-below: root.below + root.surface-height + Theme.space-8 <= root.height;
+    property <bool> go-up: root.upward ? root.fits-above || !root.fits-below : !root.fits-below;
+    property <length> slide: (1 - root.presence) * Theme.popover-slide;
+
+    if root.shown: TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.close();
+            }
+        }
+        scroll-event(event) => { accept }
+    }
+
+    surface := Glass {
+        x: clamp(root.at-left ? root.anchor.x : root.anchor.x - self.width, Theme.space-8, root.width - self.width - Theme.space-8);
+        y: root.go-up ? max(Theme.space-8, root.above) + root.slide : root.below - root.slide;
+        width: root.surface-width;
+        height: root.surface-height;
+        background: root.solid ? Theme.list : Theme.glass;
+        backdrop-blur: root.solid ? 0px : Theme.glass-blur;
+        opacity: root.presence;
+
+        TouchArea { }
+
+        @children
+
+        if !root.shown: TouchArea { }
+    }
+}

@@ -363,7 +363,6 @@ mod tests {
             BannerMessage::saved(Some("Rocket League"), Duration::from_secs(45)),
             BannerMessage::saved(Some(&"A very long game name ".repeat(10)), Duration::ZERO),
             BannerMessage::failed(SaveFailure::DiskFull),
-            BannerMessage::no_hotkey(),
             BannerMessage::hotkey_taken("Ctrl+Shift+F12"),
             BannerMessage::settings_error(&"line 3: invalid value ".repeat(8)),
             BannerMessage::settings_applied(),

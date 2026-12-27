@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { Glass } from "glass.slint";
+import { Popover } from "popover.slint";
 
 component MenuItem inherits Rectangle {
     in property <image> icon;
@@ -56,20 +56,23 @@ component MenuItem inherits Rectangle {
     }
 }
 
-// The actions for one clip. Covers the window, so a click anywhere else closes it.
-export component ClipMenu inherits Rectangle {
-    // The bottom right corner of the button that opened it.
-    in property <Point> anchor;
+// The actions for one clip.
+export component ClipMenu inherits Popover {
     callback rename();
     callback show-in-folder();
     callback trash();
-    callback close();
 
     property <int> current: -1;
-    property <length> below: root.anchor.y + Theme.space-4;
-    property <length> above: root.anchor.y - Theme.icon-button-size - Theme.space-4 - surface.height;
+
+    opener-height: Theme.icon-button-size;
+    gap: Theme.space-4;
+    surface-width: Theme.menu-width;
+    surface-height: items.preferred-height;
 
     function run(item: int) {
+        if !root.shown {
+            return;
+        }
         if item == 0 {
             root.rename();
         } else if item == 1 {
@@ -81,6 +84,12 @@ export component ClipMenu inherits Rectangle {
     }
 
     init => { keys.focus(); }
+    changed shown => {
+        if root.shown {
+            root.current = -1;
+            keys.focus();
+        }
+    }
 
     keys := FocusScope {
         key-pressed(event) => {
@@ -101,55 +110,37 @@ export component ClipMenu inherits Rectangle {
         }
     }
 
-    TouchArea {
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.down {
-                root.close();
-            }
+    items := VerticalLayout {
+        padding: Theme.space-4;
+        spacing: Theme.space-2;
+
+        MenuItem {
+            icon: @image-url("../icons/pencil.svg");
+            text: @tr("Rename");
+            shortcut: @tr("F2");
+            current: root.current == 0;
+            hovered => { root.current = 0; }
+            clicked => { root.run(0); }
         }
-        scroll-event(event) => { accept }
-    }
-
-    surface := Glass {
-        x: Math.max(Theme.space-8, root.anchor.x - self.width);
-        y: root.below + self.height + Theme.space-8 <= root.height ? root.below : root.above;
-        width: Theme.menu-width;
-        height: items.preferred-height;
-
-        TouchArea { }
-
-        items := VerticalLayout {
-            padding: Theme.space-4;
-            spacing: Theme.space-2;
-
-            MenuItem {
-                icon: @image-url("../icons/pencil.svg");
-                text: @tr("Rename");
-                shortcut: @tr("F2");
-                current: root.current == 0;
-                hovered => { root.current = 0; }
-                clicked => { root.run(0); }
-            }
-            MenuItem {
-                icon: @image-url("../icons/folder.svg");
-                text: @tr("Open in folder");
-                current: root.current == 1;
-                hovered => { root.current = 1; }
-                clicked => { root.run(1); }
-            }
-            Rectangle {
-                height: 1px;
-                background: Theme.border;
-            }
-            MenuItem {
-                icon: @image-url("../icons/trash.svg");
-                text: @tr("Move to trash");
-                shortcut: @tr("Del");
-                text-color: Theme.danger;
-                current: root.current == 2;
-                hovered => { root.current = 2; }
-                clicked => { root.run(2); }
-            }
+        MenuItem {
+            icon: @image-url("../icons/folder.svg");
+            text: @tr("Open in folder");
+            current: root.current == 1;
+            hovered => { root.current = 1; }
+            clicked => { root.run(1); }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        MenuItem {
+            icon: @image-url("../icons/trash.svg");
+            text: @tr("Move to trash");
+            shortcut: @tr("Del");
+            text-color: Theme.danger;
+            current: root.current == 2;
+            hovered => { root.current = 2; }
+            clicked => { root.run(2); }
         }
     }
 }

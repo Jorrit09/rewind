@@ -42,6 +42,10 @@ pub(super) fn virtual_key(key: Key) -> u32 {
     u32::from(vk.0)
 }
 
+pub(super) fn key(vk: VIRTUAL_KEY) -> Option<Key> {
+    Key::all().find(|key| virtual_key(*key) == u32::from(vk.0))
+}
+
 fn symbol(c: char) -> VIRTUAL_KEY {
     match c {
         '`' => VK_OEM_3,

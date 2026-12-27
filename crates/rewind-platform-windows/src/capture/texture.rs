@@ -7,8 +7,10 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::core::{Interface, Result};
+
+use super::device::create_for_encoder;
 
 const POOL_SIZE: usize = 6;
 
@@ -20,6 +22,21 @@ pub struct GpuFrame {
 }
 
 impl GpuFrame {
+    /// An empty frame on the card that records, to try its encoder without capturing.
+    pub fn blank(width: u32, height: u32) -> Result<Self> {
+        let desc = pool_desc(&D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            ..Default::default()
+        });
+        Ok(Self {
+            texture: Arc::new(create_texture(&create_for_encoder()?, &desc)?),
+            width,
+            height,
+        })
+    }
+
     pub fn texture(&self) -> &ID3D11Texture2D {
         &self.texture
     }
@@ -93,18 +110,16 @@ impl TexturePool {
         if self.textures.len() >= POOL_SIZE {
             return Ok(None);
         }
-        let mut texture = None;
-        unsafe {
-            self.device
-                .CreateTexture2D(&self.desc, None, Some(&mut texture))?
-        };
-        let Some(texture) = texture else {
-            return Ok(None);
-        };
-        let texture = Arc::new(texture);
+        let texture = Arc::new(create_texture(&self.device, &self.desc)?);
         self.textures.push(texture.clone());
         Ok(Some(texture))
     }
+}
+
+fn create_texture(device: &ID3D11Device, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11Texture2D> {
+    let mut texture = None;
+    unsafe { device.CreateTexture2D(desc, None, Some(&mut texture))? };
+    texture.ok_or_else(windows::core::Error::empty)
 }
 
 fn pool_desc(source: &D3D11_TEXTURE2D_DESC) -> D3D11_TEXTURE2D_DESC {

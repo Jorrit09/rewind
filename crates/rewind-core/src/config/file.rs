@@ -1,7 +1,9 @@
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
+use super::edit::edited;
 use super::{Config, ConfigError};
 
 const TEMPLATE: &str = include_str!("template.toml");
@@ -49,7 +51,7 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
             });
         }
     };
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let text = without_mark(&text);
 
     let config: Config = toml::from_str(text).map_err(|e| {
         let line = e
@@ -64,27 +66,45 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
     Ok(config)
 }
 
-pub fn save(path: &Path, config: &Config) -> Result<(), ConfigError> {
-    config.validate()?;
+/// Held while the file is read, changed and written back.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+/// Changes settings in the file and returns the new config. The notes in the file stay.
+pub fn change(path: &Path, apply: impl FnOnce(&mut Config)) -> Result<Config, ConfigError> {
     let io_err = |source| ConfigError::Io {
         path: path.to_owned(),
         source,
     };
-
-    let text = toml::to_string_pretty(config).map_err(|e| ConfigError::Parse {
-        path: path.to_owned(),
-        message: e.to_string(),
-    })?;
-
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(io_err)?;
+    let _changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+    create_if_missing(path)?;
+    let before = load(path)?;
+    let mut after = before.clone();
+    apply(&mut after);
+    after.validate()?;
+    if after == before {
+        return Ok(after);
     }
+    let text = fs::read_to_string(path).map_err(io_err)?;
+    let text =
+        edited(without_mark(&text), &before, &after).map_err(|message| ConfigError::Parse {
+            path: path.to_owned(),
+            message,
+        })?;
+    replace(path, &text).map_err(io_err)?;
+    Ok(after)
+}
+
+fn without_mark(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
+fn replace(path: &Path, text: &str) -> std::io::Result<()> {
     let tmp = temp_path(path);
     let result = write_synced(&tmp, text.as_bytes()).and_then(|()| fs::rename(&tmp, path));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
-    result.map_err(io_err)
+    result
 }
 
 fn temp_path(path: &Path) -> PathBuf {
@@ -304,11 +324,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn save_then_load_round_trips() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nested").join("config.toml");
-        let config = Config {
+    fn everything_changed() -> Config {
+        Config {
             hotkey: Some("Ctrl+Shift+F9".parse().unwrap()),
             buffer_seconds: 60,
             fps: Fps::Fixed(120),
@@ -323,47 +340,106 @@ mod tests {
             check_for_updates: false,
             shrink_clips: false,
             shrink_fps: ShrinkFps::Original,
-        };
-        save(&path, &config).unwrap();
-        assert_eq!(load(&path).unwrap(), config);
-        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn save_overwrites_and_skips_missing_hotkey() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write(&dir, "buffer-seconds = 90\n");
-        save(&path, &Config::default()).unwrap();
-        let text = fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("hotkey"));
-        assert_eq!(load(&path).unwrap(), Config::default());
-    }
-
-    #[test]
-    fn save_refuses_invalid_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        for config in [
-            Config {
-                buffer_seconds: 1,
-                ..Config::default()
-            },
-            Config {
-                output_dir: PathBuf::from("clips"),
-                ..Config::default()
-            },
-        ] {
-            assert!(save(&path, &config).is_err());
-            assert!(!path.exists());
         }
     }
 
     #[test]
-    fn failed_save_leaves_no_temp_file() {
+    fn every_setting_can_change_and_change_back() {
+        let dir = tempfile::tempdir().unwrap();
+        for start in ["", TEMPLATE, &TEMPLATE.replace('\n', "\r\n")] {
+            let path = write(&dir, start);
+            let all = everything_changed();
+            assert_eq!(change(&path, |c| *c = all.clone()).unwrap(), all);
+            assert_eq!(load(&path).unwrap(), all);
+            change(&path, |c| *c = Config::default()).unwrap();
+            assert_eq!(load(&path).unwrap(), Config::default());
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn a_change_uses_the_example_in_the_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(&dir, TEMPLATE);
+        change(&path, |c| c.buffer_seconds = 90).unwrap();
+        let expected = TEMPLATE.replace("# buffer-seconds = 45", "buffer-seconds = 90");
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_change_keeps_notes_and_unknown_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "# mine\nfps = 60 # smooth\nnewer = 1\n# the headset\nmicrophone-device = \"a\"\n\n[games]\n\"a.exe\" = \"A\"\n",
+        );
+        change(&path, |c| {
+            c.fps = Fps::Fixed(144);
+            c.microphone_device = None;
+            c.autostart = false;
+        })
+        .unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        for kept in [
+            "# mine\nfps = 144 # smooth\nnewer = 1\n",
+            "# the headset\n# microphone-device = \"a\"\n",
+            "\"a.exe\" = \"A\"",
+        ] {
+            assert!(text.contains(kept), "{kept:?} in {text:?}");
+        }
+        assert!(!load(&path).unwrap().autostart);
+    }
+
+    #[test]
+    fn a_change_makes_the_file_and_leaves_the_same_settings_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Rewind").join("config.toml");
+        change(&path, |c| c.microphone = false).unwrap();
+        assert!(!load(&path).unwrap().microphone);
+
+        let path = write(&dir, "\u{feff}fps = \"Monitor\"\r\n");
+        change(&path, |c| c.fps = Fps::Monitor).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("\"Monitor\""));
+    }
+
+    #[test]
+    fn a_change_never_writes_a_broken_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(&dir, "fps = 60\n");
+        assert!(change(&path, |c| c.buffer_seconds = 1).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "fps = 60\n");
+
+        let path = write(&dir, "fps = 5\n");
+        assert!(change(&path, |c| c.buffer_seconds = 60).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "fps = 5\n");
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_temp_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         fs::create_dir(&path).unwrap();
-        assert!(save(&path, &Config::default()).is_err());
+        assert!(replace(&path, "").is_err());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn changes_from_two_threads_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::thread::scope(|scope| {
+            for thread in 0..4 {
+                let path = &path;
+                scope.spawn(move || {
+                    for number in 0..5 {
+                        change(path, |config| {
+                            config.add_game(&format!("{thread}-{number}.exe"), "Game");
+                        })
+                        .unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(load(&path).unwrap().games.len(), 20);
     }
 }

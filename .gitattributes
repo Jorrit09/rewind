@@ -1,0 +1,2 @@
+# New settings files start as a copy of this one, so every build should have the same.
+crates/rewind-core/src/config/template.toml text eol=lf

@@ -3,6 +3,16 @@ use crate::time::Timestamp;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MonitorId(pub String);
 
+impl MonitorId {
+    /// A number that stands for this monitor between processes; never 0.
+    pub fn code(&self) -> u32 {
+        let hash = self.0.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+            (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+        });
+        hash.max(1)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonitorInfo {
     pub id: MonitorId,
@@ -11,6 +21,8 @@ pub struct MonitorInfo {
     pub height: u32,
     pub refresh_rate: u32,
     pub primary: bool,
+    /// Where it starts on the desktop, to show monitors in the order they stand.
+    pub left: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,4 +1,6 @@
+mod edit;
 mod file;
+mod programs;
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
@@ -11,7 +13,7 @@ use crate::hotkey::Hotkey;
 use crate::monitor::MonitorChoice;
 use crate::paths;
 
-pub use file::{create_if_missing, load, load_or_default, save};
+pub use file::{change, create_if_missing, load, load_or_default};
 
 pub const BUFFER_SECONDS: RangeInclusive<u32> = 10..=600;
 pub const FIXED_FPS: RangeInclusive<u32> = 10..=500;

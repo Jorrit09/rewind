@@ -29,6 +29,7 @@ struct Shared {
     enabled: AtomicBool,
     max_fps: AtomicU32,
     game_in_focus: AtomicBool,
+    folder_changed: AtomicBool,
     queue: Mutex<ShrinkQueue>,
     progress: Mutex<Progress>,
 }
@@ -54,6 +55,7 @@ impl Shrinker {
                 enabled: AtomicBool::new(enabled),
                 max_fps: AtomicU32::new(fps.limit().unwrap_or(0)),
                 game_in_focus: AtomicBool::new(false),
+                folder_changed: AtomicBool::new(false),
                 queue: Mutex::new(ShrinkQueue::load(&paths::shrink_queue_file())),
                 progress: Mutex::new(Progress::default()),
             }),
@@ -77,6 +79,14 @@ impl Shrinker {
         self.shared
             .max_fps
             .store(fps.limit().unwrap_or(0), Ordering::Relaxed);
+    }
+
+    /// Lets go of the clip that is being shrunk, so it can move to the new folder too.
+    pub fn clips_folder_changed(&self, from: &Path, to: &Path) {
+        if let Err(error) = self.queue().folder_changed(from, to) {
+            tracing::warn!("cannot update the shrink queue: {error}");
+        }
+        self.shared.folder_changed.store(true, Ordering::Relaxed);
     }
 
     pub fn set_game_in_focus(&self, in_focus: bool) {
@@ -132,13 +142,16 @@ impl Shrinker {
             };
             child_cpu = child_now;
             let enabled = self.shared.enabled.load(Ordering::Relaxed);
-            let allowed = enabled && rules.may_shrink(&activity, Instant::now(), running.is_some());
+            let folder_changed = self.shared.folder_changed.swap(false, Ordering::Relaxed);
+            let allowed = rules.may_shrink(&activity, Instant::now(), running.is_some())
+                && enabled
+                && !folder_changed;
 
             if let Some(mut current) = running.take() {
                 if !allowed {
                     current.process.stop();
                     let _ = std::fs::remove_file(&current.output);
-                    tracing::info!(clip = %current.clip.display(), reason = reason(enabled, &activity), "shrinking stopped, it starts again later");
+                    tracing::info!(clip = %current.clip.display(), reason = reason(enabled, folder_changed, &activity), "shrinking stopped, it starts again later");
                     self.progress().running = false;
                     child_cpu = Duration::ZERO;
                     continue;
@@ -313,9 +326,11 @@ fn keep_pictures(before: Option<Thumbnails>, clip: &Path) {
     }
 }
 
-fn reason(enabled: bool, activity: &Activity) -> &'static str {
+fn reason(enabled: bool, folder_changed: bool, activity: &Activity) -> &'static str {
     if !enabled {
         "turned off"
+    } else if folder_changed {
+        "the clips folder changed"
     } else if activity.game {
         "a game is in focus"
     } else if activity.fullscreen {

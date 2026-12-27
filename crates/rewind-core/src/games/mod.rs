@@ -8,11 +8,11 @@ mod vdf;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::platform::MonitorId;
+use crate::platform::{MonitorId, WindowId};
 
 pub use focus::FocusHistory;
 pub use launchers::{InstalledGame, Launchers};
-pub use paths::PathKey;
+pub use paths::{PathKey, is_inside};
 pub use programs::InstalledPrograms;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +27,7 @@ pub struct FocusedGame {
     pub game: Game,
     pub monitor: Option<MonitorId>,
     pub runs_as_admin: bool,
+    pub window: WindowId,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,8 +74,15 @@ impl GameRules {
     }
 }
 
-fn exe_key(exe: &str) -> String {
+/// The part of a program that names it in the settings: its file name, in lower case.
+pub fn exe_key(exe: &str) -> String {
     PathKey::new(Path::new(exe.trim())).file_name().to_owned()
+}
+
+/// A readable name for a program of which only the file is known.
+pub fn name_from_exe(exe: &str) -> String {
+    let stem = Path::new(exe.trim()).file_stem().unwrap_or_default();
+    name::from_file_stem(&stem.to_string_lossy())
 }
 
 pub fn identify(
@@ -114,10 +122,7 @@ pub fn identify(
         .or_else(describe)
         .map(|d| d.trim().to_owned())
         .filter(|d| !d.is_empty())
-        .or_else(|| {
-            exe.file_stem()
-                .map(|s| name::from_file_stem(&s.to_string_lossy()))
-        })?;
+        .or_else(|| exe.to_str().map(name_from_exe))?;
     Some(game(&name, source))
 }
 

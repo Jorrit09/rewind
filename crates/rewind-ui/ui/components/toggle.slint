@@ -1,0 +1,41 @@
+import { Theme } from "../theme.slint";
+import { PressArea } from "press-area.slint";
+
+export component Toggle inherits Rectangle {
+    in property <bool> on;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    width: Theme.toggle-width;
+    height: Theme.toggle-height;
+    border-radius: Theme.radius-full;
+    opacity: root.enabled ? 1 : Theme.disabled-opacity;
+    background: root.on ? Theme.accent : area.has-hover ? Theme.faded-line : Theme.border;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        if root.enabled {
+            root.toggled(!root.on);
+        }
+    }
+
+    Rectangle {
+        x: root.on ? parent.width - self.width - Theme.toggle-inset : Theme.toggle-inset;
+        width: parent.height - 2 * Theme.toggle-inset;
+        height: self.width;
+        border-radius: Theme.radius-full;
+        background: root.on ? Theme.window : Theme.text;
+        animate x { duration: Theme.hover-duration; easing: ease-out; }
+        animate background { duration: Theme.hover-duration; }
+    }
+
+    area := PressArea {
+        enabled: root.enabled;
+        clicked => { root.toggled(!root.on); }
+    }
+}

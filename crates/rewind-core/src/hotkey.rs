@@ -65,6 +65,16 @@ const NAMED: &[(&str, Key)] = &[
 ];
 
 impl Key {
+    pub fn all() -> impl Iterator<Item = Key> {
+        let named = NAMED.iter().map(|&(_, key)| key);
+        named
+            .chain(('A'..='Z').map(Key::Letter))
+            .chain((0..=9).map(Key::Digit))
+            .chain((0..=9).map(Key::Numpad))
+            .chain((1..=24).map(Key::Function))
+            .chain(SYMBOLS.chars().map(Key::Symbol))
+    }
+
     pub fn usable_alone(self) -> bool {
         matches!(
             self,
@@ -307,14 +317,7 @@ mod tests {
 
     #[test]
     fn every_key_round_trips() {
-        let mut keys: Vec<Key> = NAMED.iter().map(|&(_, k)| k).collect();
-        keys.extend(('A'..='Z').map(Key::Letter));
-        keys.extend((0..=9).map(Key::Digit));
-        keys.extend((0..=9).map(Key::Numpad));
-        keys.extend((1..=24).map(Key::Function));
-        keys.extend(SYMBOLS.chars().map(Key::Symbol));
-
-        for key in keys {
+        for key in Key::all() {
             let hk = Hotkey::new(CTRL, key).unwrap();
             assert_eq!(parse(&hk.to_string()).unwrap(), hk, "{hk}");
         }

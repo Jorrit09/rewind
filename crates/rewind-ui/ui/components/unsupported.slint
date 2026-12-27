@@ -1,0 +1,21 @@
+import { Dialog } from "dialog.slint";
+import { GraphicsCard, GraphicsNeeds } from "graphics-card.slint";
+import { TextButton } from "text-button.slint";
+
+// Why this PC cannot record.
+export component Unsupported inherits Dialog {
+    title: GraphicsCard.title;
+    caption: GraphicsCard.text;
+
+    GraphicsNeeds { }
+
+    HorizontalLayout {
+        alignment: end;
+
+        TextButton {
+            text: @tr("Got it");
+            primary: true;
+            clicked => { root.shown = false; }
+        }
+    }
+}

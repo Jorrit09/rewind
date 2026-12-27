@@ -1,6 +1,6 @@
 export global Theme {
-    out property <color> window: #0b0b0c;
-    out property <color> acrylic-tint: #0e0e10c7;
+    out property <color> window: #0b0b0b;
+    out property <color> acrylic-tint: #0e0e0ec7;
     out property <color> panel: #ffffff0a;
     out property <color> border: #ffffff24;
     out property <color> hover: #ffffff08;
@@ -8,9 +8,9 @@ export global Theme {
     out property <color> button-hover: #ffffff17;
     out property <color> field-focus-border: #ffffff47;
     out property <color> selection: #ffffff29;
-    out property <color> text: #ededf0;
-    out property <color> muted: #8e8e98;
-    out property <color> faint: #5f5f69;
+    out property <color> text: #ededed;
+    out property <color> muted: #8f8f8f;
+    out property <color> faint: #606060;
     out property <color> accent: #a7e3c4;
     out property <color> accent-soft: #a7e3c41f;
     out property <color> accent-hover: #a7e3c43a;
@@ -23,22 +23,25 @@ export global Theme {
     out property <color> close-hover: #c42b1c;
     out property <color> close-pressed: #b3271a;
     out property <color> on-close: #ffffff;
-    out property <color> meter: #8e8e98cc;
-    out property <color> glass: #0e0e1073;
+    out property <color> meter: #8f8f8fcc;
+    out property <color> glass: #0e0e0e73;
     out property <color> glass-muted: #ffffffa6;
     out property <color> glass-shadow: #00000040;
     out property <color> overlay: #00000099;
-    out property <color> overlay-hover: #29292ed9;
-    out property <color> key: #29292e;
-    out property <color> key-edge: #00000073;
+    out property <color> overlay-hover: #292929d9;
+    out property <color> dialog: #0e0e0ed1;
+    out property <color> list: #161616;
+    out property <color> side: #ffffff08;
+    out property <color> faded-line: #ffffff38;
     out property <color> scrim: #00000066;
     out property <color> card-border: #ffffff0f;
     out property <color> scroll-thumb: #ffffff1f;
     out property <color> scroll-thumb-hover: #ffffff47;
     out property <color> scrub-line: #ffffff80;
-    out property <color> hint-poster-start: #34383f;
-    out property <color> hint-poster-end: #1c1d22;
+    out property <color> hint-poster-start: #383838;
+    out property <color> hint-poster-end: #1d1d1d;
     out property <float> hint-back-opacity: 0.7;
+    out property <float> disabled-opacity: 0.4;
 
     out property <length> space-2: 2px;
     out property <length> space-4: 4px;
@@ -48,18 +51,25 @@ export global Theme {
     out property <length> space-16: 16px;
     out property <length> space-20: 20px;
     out property <length> space-24: 24px;
+    out property <length> space-40: 40px;
 
     out property <length> radius-xs: 4px;
     out property <length> radius-sm: 6px;
     out property <length> radius-md: 8px;
     out property <length> radius-lg: 12px;
+    out property <length> radius-key: 14px;
     out property <length> radius-full: 999px;
 
     out property <string> font-family: "Inter Variable";
     out property <length> title-size: 20px;
+    out property <length> headline-size: 24px;
     out property <length> heading-size: 15px;
+    out property <length> intro-size: 14px;
+    out property <float> intro-line-height: 1.25;
+    out property <float> fact-line-height: 1.25;
     out property <length> body-size: 13px;
     out property <length> caption-size: 12px;
+    out property <length> caption-line: 16px;
     out property <length> monogram-size: 9px;
     out property <int> regular: 400;
     out property <int> medium: 500;
@@ -97,7 +107,6 @@ export global Theme {
     out property <length> hint-card-height: 124px;
     out property <length> hint-back-width: 188px;
     out property <length> hint-back-height: 106px;
-    out property <length> key-depth: 2px;
     out property <length> empty-text-width: 300px;
     out property <length> empty-lift: 80px;
     out property <length> button-padding-x: 14px;
@@ -109,7 +118,61 @@ export global Theme {
     out property <length> header-icon-size: 24px;
     out property <length> header-monogram-size: 13px;
     out property <length> button-padding-y: 7px;
+    out property <length> settings-width: 1040px;
+    out property <length> settings-height: 600px;
+    out property <length> settings-title-height: 26px;
+    out property <length> settings-row-height: 60px;
+    out property <length> fact-row-height: 72px;
+    out property <length> tile-height: 284px;
+    out property <length> tile-title-y: 168px;
+    out property <length> tile-caption-y: 188px;
+    out property <length> tile-control-y: 226px;
+    out property <length> control-height: 32px;
+    out property <length> select-width: 240px;
+    out property <length> list-padding: 5px;
+    out property <length> list-row-height: 32px;
+    out property <length> list-tall-row-height: 46px;
+    out property <length> list-header-height: 30px;
+    out property <length> list-max-rows-height: 230px;
+    out property <length> clips-tile-height: 232px;
+    out property <length> usage-bar-height: 8px;
+    out property <length> usage-bar-y: 92px;
+    out property <length> size-bar-height: 20px;
+    out property <length> programs-tile-height: 360px;
+    out property <length> programs-list-width: 312px;
+    out property <length> program-row-height: 44px;
+    out property <length> program-icon-size: 28px;
+    out property <length> toggle-width: 36px;
+    out property <length> toggle-height: 20px;
+    out property <length> toggle-inset: 3px;
+    out property <length> big-key-width: 104px;
+    out property <length> big-key-height: 80px;
+    out property <length> big-key-size: 26px;
+    out property <length> ring-size: 130px;
+    out property <length> ring-inset: 4px;
+    out property <length> tick-length: 9px;
+    out property <length> tick-width: 2px;
+    out property <length> number-size: 34px;
+    // The font sits a bit high for the sake of small letters; digits alone go back by this share of their size.
+    out property <float> digits-drop: 0.045;
+    out property <length> underline-height: 2px;
+    out property <length> small-number-width: 40px;
+    out property <length> screen-area-width: 200px;
+    out property <length> screen-area-height: 62px;
+    out property <length> screen-gap: 10px;
+    out property <length> screen-line: 1.5px;
+    out property <length> screen-stand-height: 11px;
+    out property <length> screen-stand-width: 30px;
+    out property <length> version-symbol-size: 56px;
+    out property <length> version-tile-height: 104px;
     out property <length> progress-height: 2px;
+    out property <length> onboarding-symbol-size: 72px;
+    out property <length> onboarding-width: 480px;
+    out property <length> graphics-card-width: 112px;
+    out property <length> graphics-card-height: 68px;
+    out property <length> onboarding-dots-room: 48px;
+    out property <length> step-dot-size: 6px;
+    out property <length> step-dot-width: 18px;
     out property <int> max-columns: 6;
     out property <length> title-bar-height: 40px;
     out property <length> caption-button-width: 46px;
@@ -122,6 +185,16 @@ export global Theme {
     out property <length> symbol-size: 16.5px;
 
     out property <duration> hover-duration: 120ms;
+    out property <duration> popover-duration: 160ms;
+    out property <duration> popover-close-duration: 90ms;
+    out property <length> popover-slide: 8px;
     out property <duration> toast-duration: 180ms;
+    out property <duration> step-duration: 140ms;
+    out property <duration> onboarding-duration: 360ms;
     out property <duration> toast-time: 6s;
+}
+
+// Apart from the theme, which Rust also reads: it cannot have an easing.
+export global Easing {
+    out property <easing> popover: cubic-bezier(0.23, 1, 0.32, 1);
 }

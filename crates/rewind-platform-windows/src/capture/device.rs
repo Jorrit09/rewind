@@ -21,8 +21,17 @@ pub(super) fn create_for_monitor(monitor: HMONITOR) -> Result<ID3D11Device> {
     let adapter = encoder_adapter()
         .map(|(adapter, _)| adapter)
         .or_else(|| adapter_for(monitor));
-    let device = create(adapter.as_ref(), D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
-        .or_else(|_| create(adapter.as_ref(), D3D11_CREATE_DEVICE_FLAG(0)))?;
+    create_for_video(adapter.as_ref())
+}
+
+pub(super) fn create_for_encoder() -> Result<ID3D11Device> {
+    let (adapter, _) = encoder_adapter().ok_or_else(windows::core::Error::empty)?;
+    create_for_video(Some(&adapter))
+}
+
+fn create_for_video(adapter: Option<&IDXGIAdapter>) -> Result<ID3D11Device> {
+    let device = create(adapter, D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
+        .or_else(|_| create(adapter, D3D11_CREATE_DEVICE_FLAG(0)))?;
     let multithread: ID3D11Multithread = device.cast()?;
     let _ = unsafe { multithread.SetMultithreadProtected(true) };
     Ok(device)

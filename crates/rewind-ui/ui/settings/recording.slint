@@ -1,0 +1,117 @@
+import { Theme } from "../theme.slint";
+import { Select } from "../components/select.slint";
+import { NumberField } from "../components/number-field.slint";
+import { DropList, ListItem, ListDivider, Opener } from "../components/drop-list.slint";
+import { Preferences } from "preferences.slint";
+import { OpenList } from "open-list.slint";
+import { SettingRow } from "setting-row.slint";
+import { HotkeyTile } from "hotkey-tile.slint";
+import { LengthTile } from "length-tile.slint";
+import { MonitorTile } from "monitor-tile.slint";
+import { MicrophoneControl } from "microphone.slint";
+
+export component RecordingPage inherits VerticalLayout {
+    in property <OpenList> open;
+    in-out property <bool> typing-fps;
+    callback open-list(OpenList, Opener);
+    // A number field closed and no longer has the focus.
+    callback typed();
+
+    spacing: Theme.space-24;
+
+    HorizontalLayout {
+        spacing: Theme.space-16;
+
+        HotkeyTile { }
+        LengthTile {
+            typed => { root.typed(); }
+        }
+        MonitorTile {
+            list-open: root.open == OpenList.monitors;
+            open-list(opener) => { root.open-list(OpenList.monitors, opener); }
+        }
+    }
+
+    VerticalLayout {
+        SettingRow {
+            title: @tr("Frame rate");
+            description: root.typing-fps ? @tr("Type {} to {} frames per second", Preferences.min-fps, Preferences.max-fps) : @tr("A lower number makes smaller clips");
+
+            if root.typing-fps: NumberField {
+                width: Theme.small-number-width;
+                height: Theme.control-height;
+                value: Preferences.fps > 0 ? Preferences.fps : Preferences.monitor-fps;
+                minimum: Preferences.min-fps;
+                maximum: Preferences.max-fps;
+                label: @tr("Frame rate");
+                accepted(fps) => { Preferences.set-fps(fps); }
+                closed => {
+                    root.typing-fps = false;
+                    root.typed();
+                }
+            }
+            if !root.typing-fps: Select {
+                label: @tr("Frame rate");
+                text: Preferences.fps > 0 ? @tr("{} fps", Preferences.fps) : @tr("Same as monitor");
+                open: root.open == OpenList.frame-rates;
+                pressed(opener) => { root.open-list(OpenList.frame-rates, opener); }
+            }
+        }
+        SettingRow {
+            title: @tr("Microphone");
+            description: @tr("On its own track, so you can mute it later");
+            last: true;
+
+            MicrophoneControl {
+                list-open: root.open == OpenList.microphones;
+                open-list(opener) => { root.open-list(OpenList.microphones, opener); }
+            }
+        }
+    }
+}
+
+export component FrameRateList inherits DropList {
+    callback custom();
+
+    property <[int]> rates: [60, 120, 144];
+    property <int> custom-item: root.rates.length + 1;
+
+    count: root.custom-item + 1;
+    chosen: Preferences.fps == 0 ? 0
+        : Preferences.fps == root.rates[0] ? 1
+        : Preferences.fps == root.rates[1] ? 2
+        : Preferences.fps == root.rates[2] ? 3
+        : root.custom-item;
+    choose(item) => {
+        root.close();
+        if item == root.custom-item {
+            root.custom();
+        } else {
+            Preferences.set-fps(item == 0 ? 0 : root.rates[item - 1]);
+        }
+    }
+
+    ListItem {
+        title: @tr("Same as monitor");
+        detail: @tr("{} fps now", Preferences.monitor-fps);
+        checked: root.chosen == 0;
+        current: root.current == 0;
+        hovered => { root.hover(0); }
+        clicked => { root.choose(0); }
+    }
+    ListDivider { }
+    for fps[index] in root.rates: ListItem {
+        title: @tr("{} fps", fps);
+        checked: root.chosen == index + 1;
+        current: root.current == index + 1;
+        hovered => { root.hover(index + 1); }
+        clicked => { root.choose(index + 1); }
+    }
+    ListItem {
+        title: @tr("Custom");
+        checked: root.chosen == root.custom-item;
+        current: root.current == root.custom-item;
+        hovered => { root.hover(root.custom-item); }
+        clicked => { root.choose(root.custom-item); }
+    }
+}
