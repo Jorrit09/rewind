@@ -1,0 +1,40 @@
+import { Toggle } from "../components/toggle.slint";
+import { Preferences } from "preferences.slint";
+import { SettingRow } from "setting-row.slint";
+
+export component GeneralPage inherits VerticalLayout {
+    alignment: start;
+
+    autostart := SettingRow {
+        title: @tr("Start with Windows");
+        description: @tr("Rewind is ready as soon as you sign in");
+
+        Toggle {
+            label: autostart.title;
+            on: Preferences.autostart;
+            toggled(on) => { Preferences.set-autostart(on); }
+        }
+    }
+    admin := SettingRow {
+        title: @tr("Run as administrator");
+        description: @tr("Turn this on if the hotkey does not work in a game. Windows asks for permission once.");
+
+        Toggle {
+            label: admin.title;
+            enabled: Preferences.autostart;
+            on: Preferences.autostart && Preferences.run-as-admin;
+            toggled(on) => { Preferences.set-run-as-admin(on); }
+        }
+    }
+    updates := SettingRow {
+        title: @tr("Automatic updates");
+        description: @tr("New versions download while you are not playing and install when Rewind restarts");
+        last: true;
+
+        Toggle {
+            label: updates.title;
+            on: Preferences.automatic-updates;
+            toggled(on) => { Preferences.set-automatic-updates(on); }
+        }
+    }
+}

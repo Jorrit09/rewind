@@ -1,32 +1,21 @@
 import { Theme } from "../theme.slint";
 
-// A key as it is on a keyboard, with a darker edge at the bottom.
+// A key drawn as a line, like the ring and the screens in the settings.
 export component KeyCap inherits Rectangle {
     in property <string> text;
+    in property <bool> big;
 
-    width: max(label.preferred-width + 2 * Theme.button-padding-x, self.height);
-    height: label.preferred-height + 2 * Theme.space-8;
+    width: max(label.preferred-width + 2 * Theme.button-padding-x, root.big ? Theme.big-key-width : self.height);
+    height: root.big ? Theme.big-key-height : label.preferred-height + 2 * Theme.space-8;
+    border-radius: root.big ? Theme.radius-key : Theme.radius-md;
+    border-width: Theme.screen-line;
+    border-color: Theme.accent;
+    background: Theme.accent-soft;
 
-    Rectangle {
-        y: Theme.key-depth;
-        border-radius: Theme.radius-md;
-        background: Theme.key-edge;
-        drop-shadow-color: Theme.glass-shadow;
-        drop-shadow-blur: Theme.space-16;
-        drop-shadow-offset-y: Theme.space-8;
-    }
-
-    Rectangle {
-        border-radius: Theme.radius-md;
-        border-width: 1px;
-        border-color: Theme.border;
-        background: Theme.key;
-
-        label := Text {
-            text: root.text;
-            color: Theme.text;
-            font-size: Theme.heading-size;
-            font-weight: Theme.semibold;
-        }
+    label := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: root.big ? Theme.big-key-size : Theme.heading-size;
+        font-weight: Theme.semibold;
     }
 }

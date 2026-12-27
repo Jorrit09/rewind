@@ -1,0 +1,57 @@
+import { Theme } from "../theme.slint";
+import { Opener } from "drop-list.slint";
+
+// Shows the chosen option; a press asks for the list with all of them.
+export component Select inherits Rectangle {
+    in property <string> text;
+    in property <string> label;
+    in property <bool> open;
+    callback pressed(Opener);
+
+    function press() {
+        root.pressed({ left: root.absolute-position.x, bottom: root.absolute-position.y + root.height, width: root.width });
+    }
+
+    width: Theme.select-width;
+    height: Theme.control-height;
+    border-radius: Theme.radius-md;
+    background: root.open ? Theme.border : area.has-hover ? Theme.button-hover : Theme.selected;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.text;
+    accessible-action-default => { root.press(); }
+
+    HorizontalLayout {
+        padding-left: Theme.space-12;
+        padding-right: Theme.space-12;
+        spacing: Theme.space-6;
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Theme.text;
+            font-weight: Theme.medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                source: @image-url("../icons/chevron-down.svg");
+                width: Theme.small-icon-size;
+                height: Theme.small-icon-size;
+                colorize: Theme.muted;
+            }
+        }
+    }
+
+    area := TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.press();
+            }
+        }
+    }
+}

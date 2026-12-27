@@ -3,9 +3,15 @@
 mod format;
 #[cfg(windows)]
 mod frame;
+#[cfg(windows)]
+mod graphics;
 mod grid;
 #[cfg(windows)]
 mod library;
+#[cfg(windows)]
+mod onboarding;
+#[cfg(windows)]
+mod settings;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod storage;
 #[cfg(windows)]
@@ -85,7 +91,10 @@ fn run() -> Result<(), slint::PlatformError> {
     let _library = library::start(
         &app,
         config::load_or_default(&paths::config_file()).0.output_dir,
+        settings::start(&app),
     );
+    #[cfg(windows)]
+    onboarding::start(&app);
     #[cfg(windows)]
     whats_new::start(&app);
     app.show()?;

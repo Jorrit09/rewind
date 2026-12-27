@@ -1,0 +1,31 @@
+import { Theme } from "../theme.slint";
+
+export component Card inherits Rectangle {
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.selected;
+    background: Theme.hover;
+}
+
+// What a card is about: a name with a line under it.
+export component CardTitle inherits VerticalLayout {
+    in property <string> title;
+    in property <string> caption;
+
+    alignment: center;
+    spacing: Theme.space-2;
+
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-weight: Theme.medium;
+        overflow: elide;
+    }
+    Text {
+        text: root.caption;
+        color: Theme.muted;
+        font-size: Theme.caption-size;
+        overflow: elide;
+    }
+}

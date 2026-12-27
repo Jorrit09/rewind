@@ -46,7 +46,7 @@ impl Screen {
     pub fn follow(&mut self, game: Option<&MonitorId>) -> Result<Option<u32>, String> {
         let monitors = self.capture.monitors().map_err(|e| e.to_string())?;
         let current = self.current.as_ref().map(|m| &m.id);
-        let Some(target) = choose_monitor(&self.choice, &monitors, game, current) else {
+        let Some(target) = choose_monitor(&self.choice, &monitors, game) else {
             return Ok(None);
         };
         if self.running && Some(&target.id) == current {
@@ -73,6 +73,14 @@ impl Screen {
             tracing::warn!("{reason}, looking for a monitor to capture again");
             self.running = false;
         }
+    }
+
+    /// The monitor that is being recorded now.
+    pub fn recorded(&self) -> Option<&MonitorId> {
+        self.current
+            .as_ref()
+            .filter(|_| self.running)
+            .map(|m| &m.id)
     }
 
     pub fn is_running(&self) -> bool {

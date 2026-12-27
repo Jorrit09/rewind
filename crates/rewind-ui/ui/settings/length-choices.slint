@@ -1,0 +1,57 @@
+import { Theme } from "../theme.slint";
+import { PressArea } from "../components/press-area.slint";
+import { Preferences } from "preferences.slint";
+
+component Choice inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+
+    width: label.preferred-width + 2 * Theme.space-8;
+    border-radius: Theme.radius-sm;
+    background: root.selected ? Theme.border : area.has-hover ? Theme.selected : transparent;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    label := Text {
+        text: root.text;
+        color: root.selected || area.has-hover ? Theme.text : Theme.muted;
+        font-weight: Theme.medium;
+    }
+    area := PressArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component LengthChoices inherits Rectangle {
+    in property <bool> editing;
+    out property <int> longest: root.choices[root.choices.length - 1];
+    callback custom();
+
+    property <[int]> choices: [30, 45, 60, 90];
+    property <bool> is-custom: Preferences.clip-seconds != 30 && Preferences.clip-seconds != 45 && Preferences.clip-seconds != 60 && Preferences.clip-seconds != 90;
+
+    width: options.preferred-width;
+    height: Theme.control-height;
+    border-radius: Theme.radius-md;
+    background: Theme.selected;
+
+    options := HorizontalLayout {
+        padding: Theme.space-2;
+
+        for seconds in root.choices: Choice {
+            text: seconds;
+            selected: !root.editing && Preferences.clip-seconds == seconds;
+            clicked => { Preferences.set-clip-seconds(seconds); }
+        }
+        Choice {
+            text: @tr("Custom");
+            selected: root.editing || root.is-custom;
+            clicked => { root.custom(); }
+        }
+    }
+}

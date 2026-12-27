@@ -4,12 +4,11 @@ use rewind_core::naming::NO_GAME_FOLDER;
 use rewind_core::paths;
 use rewind_core::status::{RECORDER_INSTANCE, RecorderStatus};
 use rewind_library::{GameSummary, Library, LibraryError, Totals};
-use rewind_platform_windows::{
-    instance_running, open_settings, recorder_status, set_recorder_paused,
-};
+use rewind_platform_windows::{instance_running, recorder_status, set_recorder_paused};
 use slint::{Image, ModelRc, VecModel};
 
-use crate::format::size_text;
+use crate::format::{letter, size_text};
+use crate::graphics::{self, Unsupported};
 use crate::storage::storage_level;
 use crate::ui::{App, GameEntry, RecorderState, Section};
 
@@ -25,6 +24,7 @@ pub struct SidebarClips {
 #[derive(Clone, PartialEq)]
 pub struct Status {
     pub recorder: RecorderState,
+    pub unsupported: Option<Unsupported>,
     pub space: Option<(u64, u64)>,
     pub update: Option<Update>,
     pub capture: Capture,
@@ -33,11 +33,6 @@ pub struct Status {
 pub fn connect(app: &App, requests: Sender<Request>) {
     app.on_install_update(move || {
         let _ = requests.send(Request::InstallUpdate);
-    });
-    app.on_open_settings(|| {
-        if let Err(error) = open_settings(&paths::config_file()) {
-            tracing::warn!("{error}");
-        }
     });
     app.on_set_paused(|paused| {
         if !set_recorder_paused(paused) {
@@ -65,7 +60,15 @@ pub fn read(library: &Library) -> Result<SidebarClips, LibraryError> {
 }
 
 pub fn show_status(app: &App, status: Status) {
-    app.set_recorder(status.recorder);
+    // The recorder may still seem fine while the onboarding tells that it cannot record.
+    if status.unsupported.is_some() || !app.get_onboarding_shown() {
+        graphics::show(app, status.unsupported.as_ref());
+    }
+    app.set_recorder(if status.unsupported.is_some() {
+        RecorderState::Unsupported
+    } else {
+        status.recorder
+    });
     capture::show(app, &status.capture);
     app.set_update_installing(
         status
@@ -83,6 +86,7 @@ pub fn show_status(app: &App, status: Status) {
     match status.space {
         Some((free, total)) if total > 0 => {
             app.set_storage_free(size_text(free).into());
+            app.set_storage_total(total as f32);
             app.set_storage_used((1.0 - free as f64 / total as f64) as f32);
             app.set_storage_level(storage_level(free));
         }
@@ -94,6 +98,7 @@ pub fn show_clips(app: &App, clips: SidebarClips) {
     app.set_clips_known(true);
     app.set_all_clips(count(clips.totals.clips));
     app.set_all_size(size_text(clips.totals.bytes).into());
+    app.set_all_bytes(clips.totals.bytes as f32);
     app.set_favorites(count(clips.totals.favorites));
     let entries: Vec<GameEntry> = clips.games.iter().map(entry).collect();
     if app.get_section() == Section::Game {
@@ -128,11 +133,4 @@ fn entry(game: &GameSummary) -> GameEntry {
 
 fn count(clips: u64) -> i32 {
     i32::try_from(clips).unwrap_or(i32::MAX)
-}
-
-fn letter(name: &str) -> String {
-    name.chars()
-        .find(|c| c.is_alphanumeric())
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default()
 }

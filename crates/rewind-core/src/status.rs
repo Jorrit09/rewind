@@ -1,5 +1,7 @@
 pub const RECORDER_INSTANCE: &str = "Rewind.Recorder";
 pub const APP_INSTANCE: &str = "Rewind.App";
+/// Held by the app while the user chooses a hotkey: no key press saves a clip then.
+pub const HOTKEY_CHOICE: &str = "Rewind.HotkeyChoice";
 pub const APP_EXE: &str = "rewind-ui.exe";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

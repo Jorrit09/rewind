@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,8 @@ const WAIT_FOR_FILES: Duration = Duration::from_secs(5);
 const RETRY_FILES: Duration = Duration::from_millis(100);
 const INSTALLER_DIR: &str = "velopack";
 const SHARED_SETUP_LOG: &str = "velopack.log";
+
+static SYNCING: Mutex<()> = Mutex::new(());
 
 pub fn is_uninstalling() -> bool {
     std::env::args().nth(1).as_deref() == Some(UNINSTALL_HOOK)
@@ -67,11 +70,14 @@ fn installed_program() -> Option<PathBuf> {
 }
 
 /// Sets up how Rewind starts at sign-in, on its own thread because the admin prompt
-/// waits for the user.
-pub fn sync_autostart(mode: StartMode, may_ask: bool) {
+/// waits for the user. One at a time, each with the settings as they are by then.
+pub fn sync_autostart(may_ask: bool) {
     let spawned = thread::Builder::new()
         .name("autostart".to_owned())
         .spawn(move || {
+            let _syncing = SYNCING.lock().unwrap_or_else(PoisonError::into_inner);
+            let (config, _) = config::load_or_default(&paths::config_file());
+            let mode = StartMode::from_settings(config.autostart, config.run_as_admin);
             let program = installed_program();
             let (admin, normal) = autostart::apply(
                 &StartupListAutostart::new(),
@@ -91,7 +97,12 @@ pub fn sync_autostart(mode: StartMode, may_ask: bool) {
                     "run-as-admin is on but not set up; turn it off and on to set it up"
                 ),
                 Ok(AutostartChange::Unchanged) => {}
-                Err(error) => tracing::warn!("cannot set up starting with admin rights: {error}"),
+                Err(error) => {
+                    tracing::warn!("cannot set up starting with admin rights: {error}");
+                    if mode == StartMode::Admin {
+                        turn_off_run_as_admin();
+                    }
+                }
             }
             match normal {
                 Ok(AutostartChange::Registered) => tracing::info!("Rewind starts when you sign in"),
@@ -104,6 +115,14 @@ pub fn sync_autostart(mode: StartMode, may_ask: bool) {
         });
     if let Err(error) = spawned {
         tracing::warn!("cannot start the autostart thread: {error}");
+    }
+}
+
+/// Windows was not allowed to set it up, so the settings should not say it is on.
+fn turn_off_run_as_admin() {
+    let changed = config::change(&paths::config_file(), |config| config.run_as_admin = false);
+    if let Err(error) = changed {
+        tracing::warn!("cannot turn run-as-admin off: {error}");
     }
 }
 

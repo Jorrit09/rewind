@@ -4,7 +4,7 @@ use std::fs::{self, File, FileTimes};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use rewind_library::{Changes, Codec, Filter, GameSummary, Library, LibraryError};
+use rewind_library::{Changes, Codec, Filter, GameSummary, Library, LibraryError, move_clips};
 
 fn fixture() -> Vec<u8> {
     fs::read(
@@ -423,4 +423,41 @@ fn a_clip_that_is_locked_during_a_refresh_is_read_on_the_next_one() {
     assert_eq!(library.refresh().unwrap(), changes(0, 0, 1));
     assert!(library.get(&a).unwrap().unwrap().video.is_some());
     assert!(library.refresh().unwrap().is_empty());
+}
+
+#[test]
+fn favorites_follow_their_clips_to_another_folder_and_survive_a_visit_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+    let elsewhere = dir.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let index = dir.path().join("library.sqlite");
+    let favorite = clip(&old, "Game/best.mp4");
+    clip(&old, "Game/other.mp4");
+    let mut library = Library::open(&index, &old).unwrap();
+    library.refresh().unwrap();
+    library.set_favorite(&favorite, true).unwrap();
+
+    library.change_root(&new, true).unwrap();
+    drop(library);
+    let mut library = Library::open(&index, &new).unwrap();
+    assert_eq!(library.moving_from().unwrap(), Some(old.clone()));
+    move_clips(&old, &new, |_| true).unwrap();
+    library.refresh().unwrap();
+    library.finish_moving().unwrap();
+    assert_eq!(library.moving_from().unwrap(), None);
+    assert_eq!(names(&library, &Filter::Favorites), ["best"]);
+    assert_eq!(names(&library, &Filter::All), ["best", "other"]);
+
+    library.change_root(&elsewhere, false).unwrap();
+    library.refresh().unwrap();
+    assert!(names(&library, &Filter::All).is_empty());
+    library.change_root(&new, false).unwrap();
+    library.refresh().unwrap();
+    assert_eq!(names(&library, &Filter::Favorites), ["best"]);
+    library
+        .set_favorite(&new.join("Game").join("best.mp4"), false)
+        .unwrap();
+    library.refresh().unwrap();
+    assert!(names(&library, &Filter::Favorites).is_empty());
 }

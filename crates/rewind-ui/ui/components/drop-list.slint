@@ -1,0 +1,168 @@
+import { Theme } from "../theme.slint";
+import { GameIcon } from "game-icon.slint";
+import { Popover } from "popover.slint";
+
+// The button that opens a list.
+export struct Opener {
+    left: length,
+    bottom: length,
+    width: length,
+}
+
+export component ListItem inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> checked;
+    // The mouse or the arrow keys are on it.
+    in property <bool> current;
+    in property <image> icon;
+    // Shown when there is no icon; without both the item is only text.
+    in property <string> letter;
+    callback hovered();
+    callback clicked();
+
+    property <bool> has-icon: root.letter != "" || root.icon.width > 0;
+
+    height: root.detail != "" ? Theme.list-tall-row-height : Theme.list-row-height;
+    border-radius: Theme.radius-md;
+    background: root.current ? Theme.button-hover : transparent;
+    accessible-role: list-item;
+    accessible-label: root.title;
+    accessible-item-selected: root.checked;
+    accessible-action-default => { root.clicked(); }
+
+    HorizontalLayout {
+        // In line with the text and the arrow of the button.
+        padding-left: Theme.space-12 - Theme.list-padding;
+        padding-right: Theme.space-12 - Theme.list-padding;
+        spacing: root.has-icon ? Theme.space-12 : Theme.space-8;
+
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+
+            GameIcon {
+                width: Theme.program-icon-size;
+                height: Theme.program-icon-size;
+                border-radius: Theme.radius-sm;
+                icon: root.icon;
+                letter: root.letter;
+                letter-size: Theme.caption-size;
+                active: true;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: Theme.space-2;
+
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-weight: Theme.medium;
+                overflow: elide;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                color: Theme.muted;
+                font-size: Theme.caption-size;
+                overflow: elide;
+            }
+        }
+        if root.checked: VerticalLayout {
+            alignment: center;
+
+            Image {
+                source: @image-url("../icons/check.svg");
+                width: Theme.small-icon-size;
+                height: Theme.small-icon-size;
+                colorize: Theme.accent;
+            }
+        }
+    }
+
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.move {
+                root.hovered();
+            }
+        }
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ListDivider inherits VerticalLayout {
+    padding-top: Theme.list-padding;
+    padding-bottom: Theme.list-padding;
+
+    Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+// The options of a Select.
+export component DropList inherits Popover {
+    in property <Opener> opener;
+    in property <length> list-width: root.opener.width;
+    // The items are numbered from the top; none is chosen at -1.
+    in property <int> count;
+    in property <int> chosen: -1;
+    out property <int> current: -1;
+    // The item the arrow keys went to, or -1 after the mouse moved.
+    out property <int> stepped-to: -1;
+    callback choose(int);
+
+    function start() {
+        root.current = root.chosen;
+        root.stepped-to = -1;
+        keys.focus();
+    }
+    function step(item: int) {
+        root.current = clamp(item, 0, root.count - 1);
+        root.stepped-to = root.current;
+    }
+    public function hover(item: int) {
+        root.current = item;
+        root.stepped-to = -1;
+    }
+
+    init => { root.start(); }
+    changed shown => {
+        if root.shown {
+            root.start();
+        }
+    }
+
+    solid: true;
+    anchor: { x: root.opener.left + (root.at-left ? 0px : root.opener.width), y: root.opener.bottom };
+    opener-height: Theme.control-height;
+    gap: Theme.space-6;
+    surface-width: root.list-width;
+    surface-height: items.preferred-height;
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close();
+            } else if event.text == Key.DownArrow {
+                root.step(root.current + 1);
+            } else if event.text == Key.UpArrow {
+                root.step(root.current - 1);
+            } else if event.text == Key.Home {
+                root.step(0);
+            } else if event.text == Key.End {
+                root.step(root.count - 1);
+            } else if (event.text == Key.Return || event.text == Key.Space) && root.shown && root.current >= 0 {
+                root.choose(root.current);
+            }
+            accept
+        }
+    }
+
+    items := VerticalLayout {
+        padding: Theme.list-padding;
+
+        @children
+    }
+}

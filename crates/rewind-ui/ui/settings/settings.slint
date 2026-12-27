@@ -1,0 +1,308 @@
+import { Theme } from "../theme.slint";
+import { NavItem, NavIcon } from "../components/nav-item.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { PressArea } from "../components/press-area.slint";
+import { TextButton } from "../components/text-button.slint";
+import { ThinScrollBar } from "../components/scroll-bar.slint";
+import { Preferences, MonitorEntry, HotkeyProblem, FolderState, FolderProblem, ProgramEntry, ProgramList } from "preferences.slint";
+import { Opener } from "../components/drop-list.slint";
+import { OpenList } from "open-list.slint";
+import { RecordingPage } from "recording.slint";
+import { Lists } from "lists.slint";
+import { ClipsPage } from "clips.slint";
+import { GamesPage } from "games.slint";
+import { GeneralPage } from "general.slint";
+import { AboutPage } from "about.slint";
+
+export { Preferences, MonitorEntry, HotkeyProblem, FolderState, FolderProblem, ProgramEntry, ProgramList }
+
+enum Page { recording, clips, games, general, about }
+
+struct PageEntry {
+    page: Page,
+    name: string,
+    icon: image,
+}
+
+// All settings. Covers the window, so a click anywhere else closes it.
+export component Settings inherits Rectangle {
+    in property <bool> compact;
+    in property <string> update-version;
+    in property <string> clips-size;
+    in property <float> clips-share;
+    in property <string> drive-free;
+    in property <float> drive-used;
+    callback close();
+
+    property <Page> page;
+    property <string> title: @tr("Recording");
+    property <OpenList> open-list;
+    property <Opener> list-opener;
+    property <bool> typing-fps;
+    property <length> side-width: root.compact ? Theme.sidebar-compact-width : Theme.sidebar-width;
+    property <[PageEntry]> pages: [
+        { page: Page.recording, name: @tr("Recording"), icon: @image-url("../icons/record.svg") },
+        { page: Page.clips, name: @tr("Clips"), icon: @image-url("../icons/film.svg") },
+        { page: Page.games, name: @tr("Games"), icon: @image-url("../icons/gamepad.svg") },
+        { page: Page.general, name: @tr("General"), icon: @image-url("../icons/settings.svg") },
+        { page: Page.about, name: @tr("About"), icon: @image-url("../icons/info.svg") },
+    ];
+    property <bool> broken: Preferences.file-problem != "" && root.page != Page.about;
+
+    background: Theme.scrim;
+
+    // An open list has the focus itself.
+    function take-focus() {
+        if root.open-list == OpenList.none {
+            keys.focus();
+        }
+    }
+
+    // Moves the focus first, so a number that is being typed is kept.
+    function leave() {
+        keys.focus();
+        if Preferences.folder-state == FolderState.asking {
+            Preferences.keep-folder();
+        }
+        root.close();
+    }
+
+    // A button that was pressed has the focus, and takes it along when it disappears.
+    property <FolderState> folder-state: Preferences.folder-state;
+    changed folder-state => {
+        if root.page == Page.clips {
+            keys.focus();
+        }
+    }
+    property <int> program-count: Preferences.added-games.length + Preferences.ignored-programs.length;
+    changed program-count => {
+        if root.page == Page.games {
+            keys.focus();
+        }
+    }
+    changed open-list => {
+        if !root.typing-fps {
+            root.take-focus();
+        }
+    }
+
+    init => { keys.focus(); }
+
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.leave();
+            }
+        }
+        scroll-event(event) => { accept }
+    }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.leave();
+            }
+            accept
+        }
+
+        surface := Rectangle {
+            width: min(Theme.settings-width, root.width - 2 * Theme.space-24);
+            height: min(Theme.settings-height, root.height - 2 * Theme.title-bar-height);
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.dialog;
+            backdrop-blur: Theme.glass-blur;
+            drop-shadow-color: Theme.glass-shadow;
+            drop-shadow-blur: Theme.space-24;
+            drop-shadow-offset-y: Theme.space-8;
+            accessible-role: groupbox;
+            accessible-label: @tr("Settings");
+
+            PressArea { }
+
+            side := Rectangle {
+                x: 0;
+                width: root.side-width;
+                border-top-left-radius: Theme.radius-lg;
+                border-bottom-left-radius: Theme.radius-lg;
+                background: Theme.side;
+
+                VerticalLayout {
+                    padding-top: Theme.space-24;
+                    padding-bottom: Theme.space-20;
+                    padding-left: root.compact ? Theme.space-8 : Theme.space-12;
+                    padding-right: root.compact ? Theme.space-8 : Theme.space-12;
+                    spacing: Theme.space-24;
+
+                    HorizontalLayout {
+                        height: Theme.settings-title-height;
+                        padding-left: Theme.brand-inset;
+
+                        if !root.compact: Text {
+                            text: @tr("Settings");
+                            color: Theme.text;
+                            font-size: Theme.title-size;
+                            font-weight: Theme.semibold;
+                            vertical-alignment: center;
+                        }
+                    }
+                    VerticalLayout {
+                        vertical-stretch: 1;
+                        alignment: start;
+                        spacing: Theme.space-2;
+
+                        for entry in root.pages: item := NavItem {
+                            label: entry.name;
+                            compact: root.compact;
+                            selected: root.page == entry.page;
+                            clicked => {
+                                Preferences.stop-listening();
+                                root.typing-fps = false;
+                                root.page = entry.page;
+                                root.title = entry.name;
+                                view.content-y = 0;
+                            }
+
+                            NavIcon {
+                                source: entry.icon;
+                                active: item.active;
+                            }
+                        }
+                    }
+                    if !root.compact: HorizontalLayout {
+                        padding-left: Theme.brand-inset;
+
+                        Text {
+                            text: @tr("Rewind {}", Preferences.version);
+                            color: Theme.muted;
+                            font-size: Theme.caption-size;
+                        }
+                    }
+                }
+                Rectangle {
+                    x: parent.width;
+                    width: 1px;
+                    background: Theme.selected;
+                }
+            }
+
+            Text {
+                x: side.width + Theme.space-40;
+                y: Theme.space-24;
+                height: Theme.settings-title-height;
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.title-size;
+                font-weight: Theme.semibold;
+                vertical-alignment: center;
+            }
+
+            if root.page == Page.games: Text {
+                x: side.width + Theme.space-40;
+                y: Theme.space-24 + Theme.settings-title-height + Theme.space-12;
+                width: view.width;
+                text: @tr("Rewind finds most games by itself. Only add what it gets wrong.");
+                color: Theme.muted;
+                overflow: elide;
+            }
+
+            IconButton {
+                x: parent.width - self.width - Theme.space-20;
+                y: Theme.space-20;
+                size: Theme.control-height;
+                icon-size: Theme.caption-icon-size;
+                icon: @image-url("../icons/close.svg");
+                label: @tr("Close");
+                clicked => { root.leave(); }
+            }
+
+            view := Flickable {
+                x: side.width + Theme.space-40;
+                y: 2 * Theme.space-40 + (root.page == Page.games ? Theme.space-20 : 0px);
+                width: parent.width - self.x - Theme.space-40;
+                height: parent.height - self.y - 1px;
+                content-width: self.width;
+                content-height: content.preferred-height;
+
+                content := VerticalLayout {
+                    width: view.width;
+                    padding-bottom: Theme.space-12;
+                    spacing: Theme.space-16;
+
+                    if root.broken: HorizontalLayout {
+                        spacing: Theme.space-16;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: @tr("The settings file has a mistake, so Rewind uses its defaults: {}", Preferences.file-problem);
+                            color: Theme.danger;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+
+                            TextButton {
+                                text: @tr("Open file");
+                                clicked => { Preferences.open-settings-file(); }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        opacity: root.broken ? Theme.disabled-opacity : 1;
+
+                        VerticalLayout {
+                            if root.page == Page.recording: RecordingPage {
+                                open: root.open-list;
+                                typing-fps <=> root.typing-fps;
+                                typed => { root.take-focus(); }
+                                open-list(list, opener) => {
+                                    root.list-opener = opener;
+                                    root.open-list = list;
+                                }
+                            }
+                            if root.page == Page.clips: ClipsPage {
+                                clips-size: root.clips-size;
+                                clips-share: root.clips-share;
+                                drive-free: root.drive-free;
+                                drive-used: root.drive-used;
+                            }
+                            if root.page == Page.games: GamesPage {
+                                typed => { root.take-focus(); }
+                                open-list(list, opener) => {
+                                    root.list-opener = opener;
+                                    root.open-list = list;
+                                }
+                            }
+                            if root.page == Page.general: GeneralPage { }
+                            if root.page == Page.about: AboutPage {
+                                update-version: root.update-version;
+                            }
+                        }
+                        if root.broken: PressArea { }
+                    }
+                }
+            }
+
+            ThinScrollBar {
+                x: parent.width - (Theme.space-40 + self.width) / 2;
+                y: view.y;
+                height: view.height - Theme.space-12;
+                visible-length: view.height;
+                content-length: view.content-height;
+                offset <=> view.content-y;
+            }
+        }
+
+        Lists {
+            width: root.width;
+            height: root.height;
+            open <=> root.open-list;
+            opener: root.list-opener;
+            custom-fps => { root.typing-fps = true; }
+        }
+    }
+}

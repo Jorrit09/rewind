@@ -12,7 +12,7 @@ use rewind_core::config::Config;
 use rewind_core::games::{FocusHistory, FocusedGame};
 use rewind_core::naming::clip_place;
 use rewind_core::paths;
-use rewind_core::platform::{GpuSurface, GpuVendor, MonitorId};
+use rewind_core::platform::{GpuSurface, GpuVendor, MonitorId, WindowId};
 use rewind_core::status::RecorderStatus;
 use rewind_core::thumbnail::Thumbnails;
 use rewind_core::time::Timestamp;
@@ -20,7 +20,9 @@ use rewind_media::{
     EncoderSettings, PictureError, SaveRequest, Saver, VideoEncoder, VideoFormat, make_thumbnails,
     open_encoder, save_icon,
 };
-use rewind_platform_windows::{BannerPoster, GpuFrame, TrayPoster, exe_icon, local_time, now};
+use rewind_platform_windows::{
+    BannerPoster, GpuFrame, TrayPoster, exe_icon, local_time, now, window_exists,
+};
 
 use crate::screen::Screen;
 use crate::sound::Microphone;
@@ -84,7 +86,7 @@ pub fn run(
         focus: FocusHistory::new(settings.window),
         warned_admin_games: HashSet::new(),
     };
-    let mut game_monitor = None;
+    let mut game_screen: Option<(WindowId, MonitorId)> = None;
     let mut next_check = Instant::now() + CHECK_SCREEN_EVERY;
     if settings.start_paused {
         microphone.stop();
@@ -100,8 +102,11 @@ pub fn run(
         };
         if Instant::now() >= next_check {
             next_check = Instant::now() + CHECK_SCREEN_EVERY;
-            if !pipeline.paused && screen.needs_check() {
-                pipeline.follow(screen, game_monitor.as_ref());
+            let game_closed = game_screen
+                .take_if(|(window, _)| !window_exists(*window))
+                .is_some();
+            if !pipeline.paused && (game_closed || screen.needs_check()) {
+                pipeline.follow(screen, game_screen.as_ref().map(|(_, monitor)| monitor));
             }
         }
         let Some(input) = input else {
@@ -126,7 +131,7 @@ pub fn run(
                 tracing::info!("recording resumed");
                 pipeline.paused = false;
                 microphone.start();
-                pipeline.follow(screen, game_monitor.as_ref());
+                pipeline.follow(screen, game_screen.as_ref().map(|(_, monitor)| monitor));
             }
             Input::SetPaused(true) => {
                 microphone.stop();
@@ -135,18 +140,21 @@ pub fn run(
             Input::Resumed => {
                 screen.ended(screen.session(), "resumed from sleep");
                 if !pipeline.paused {
-                    pipeline.follow(screen, game_monitor.as_ref());
+                    pipeline.follow(screen, game_screen.as_ref().map(|(_, monitor)| monitor));
                 }
             }
             Input::Focus(focused, at) => {
                 if let Some(focused) = &focused {
                     pipeline.warn_if_admin(focused);
                 }
-                let (game, monitor) = focused.map_or((None, None), |f| (Some(f.game), f.monitor));
+                let (game, monitor) = focused.map_or((None, None), |f| {
+                    (Some(f.game), f.monitor.map(|monitor| (f.window, monitor)))
+                });
                 pipeline.focus.focus(game, at);
-                game_monitor = monitor;
-                if !pipeline.paused && game_monitor.is_some() {
-                    pipeline.follow(screen, game_monitor.as_ref());
+                let moved = monitor.is_some();
+                game_screen = monitor.or(game_screen);
+                if !pipeline.paused && moved {
+                    pipeline.follow(screen, game_screen.as_ref().map(|(_, monitor)| monitor));
                 }
             }
             Input::Notice(message) => pipeline.notify(message),
@@ -213,6 +221,9 @@ impl Pipeline<'_> {
     }
 
     fn report_status(&mut self, screen: &Screen) {
+        if let Some(tray) = &self.tray {
+            tray.set_monitor(screen.recorded());
+        }
         let status = RecorderStatus::of(self.paused, screen.is_running(), self.retry_at.is_some());
         if self.reported == Some(status) {
             return;

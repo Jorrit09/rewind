@@ -47,14 +47,11 @@ pub fn choose_monitor<'a>(
     choice: &MonitorChoice,
     monitors: &'a [MonitorInfo],
     game: Option<&MonitorId>,
-    current: Option<&MonitorId>,
 ) -> Option<&'a MonitorInfo> {
-    let by_id = |id: Option<&MonitorId>| monitors.iter().find(|m| Some(&m.id) == id);
     monitors
         .iter()
         .find(|m| choice.is_fixed_to(m))
-        .or_else(|| by_id(game))
-        .or_else(|| by_id(current))
+        .or_else(|| monitors.iter().find(|m| Some(&m.id) == game))
         .or_else(|| monitors.iter().find(|m| m.primary))
         .or_else(|| monitors.first())
 }
@@ -71,6 +68,7 @@ mod tests {
             height: 1440,
             refresh_rate: 144,
             primary,
+            left: 0,
         }
     }
 
@@ -89,31 +87,22 @@ mod tests {
         choice: &MonitorChoice,
         monitors: &[MonitorInfo],
         game: Option<&str>,
-        current: Option<&str>,
     ) -> Option<String> {
         let game = game.map(id);
-        let current = current.map(id);
-        choose_monitor(choice, monitors, game.as_ref(), current.as_ref()).map(|m| m.id.0.clone())
+        choose_monitor(choice, monitors, game.as_ref()).map(|m| m.id.0.clone())
     }
 
     #[test]
     fn automatic_follows_the_game() {
         let auto = MonitorChoice::Automatic;
         let monitors = monitors();
+        assert_eq!(chosen(&auto, &monitors, None).as_deref(), Some("main"));
         assert_eq!(
-            chosen(&auto, &monitors, None, None).as_deref(),
-            Some("main")
-        );
-        assert_eq!(
-            chosen(&auto, &monitors, Some("left"), Some("main")).as_deref(),
+            chosen(&auto, &monitors, Some("left")).as_deref(),
             Some("left")
         );
         assert_eq!(
-            chosen(&auto, &monitors, None, Some("left")).as_deref(),
-            Some("left")
-        );
-        assert_eq!(
-            chosen(&auto, &monitors, Some("gone"), Some("gone")).as_deref(),
+            chosen(&auto, &monitors, Some("gone")).as_deref(),
             Some("main")
         );
     }
@@ -124,26 +113,20 @@ mod tests {
         for wanted in ["left", "dell s2721dgf"] {
             let fixed = MonitorChoice::Fixed(wanted.to_owned());
             assert_eq!(
-                chosen(&fixed, &monitors, Some("main"), None).as_deref(),
+                chosen(&fixed, &monitors, Some("main")).as_deref(),
                 Some("left")
             );
         }
         let unplugged = MonitorChoice::Fixed("TV".to_owned());
-        assert_eq!(
-            chosen(&unplugged, &monitors, None, None).as_deref(),
-            Some("main")
-        );
+        assert_eq!(chosen(&unplugged, &monitors, None).as_deref(), Some("main"));
     }
 
     #[test]
     fn without_a_primary_the_first_monitor_is_used() {
         let monitors = vec![monitor("only", "Only", false)];
         let auto = MonitorChoice::Automatic;
-        assert_eq!(
-            chosen(&auto, &monitors, None, None).as_deref(),
-            Some("only")
-        );
-        assert_eq!(chosen(&auto, &[], None, None), None);
+        assert_eq!(chosen(&auto, &monitors, None).as_deref(), Some("only"));
+        assert_eq!(chosen(&auto, &[], None), None);
     }
 
     #[test]

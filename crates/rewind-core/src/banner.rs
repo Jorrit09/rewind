@@ -8,15 +8,13 @@ const NOTHING_YET: &str = "Nothing recorded yet";
 const STARTING: &str = "Rewind is still starting the recording.";
 const PAUSED: &str = "Recording is paused";
 const RESUME_FIRST: &str = "Resume it from the tray icon to save clips.";
-const NO_HOTKEY: &str = "No hotkey set";
-const CHOOSE_HOTKEY: &str = "Choose one in Settings from the tray icon.";
 const HOTKEY_TAKEN: &str = "is in use by another app";
 const CHOOSE_ANOTHER: &str = "Choose another one in Settings from the tray icon.";
 const SETTINGS_ERROR: &str = "Settings have an error";
 const SETTINGS_APPLIED: &str = "Settings applied";
 const RESTARTED: &str = "Recording started again with the new settings.";
 const RUNS_AS_ADMIN: &str = "runs as administrator";
-const TURN_ON_ADMIN: &str = "Turn on run-as-admin in Settings so the hotkey works in it.";
+const TURN_ON_ADMIN: &str = "Turn on Run as administrator in Settings.";
 const SIGN_IN_AGAIN: &str = "Rewind gets admin rights the next time you sign in to Windows.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,10 +66,6 @@ impl BannerMessage {
 
     pub fn paused() -> Self {
         Self::failure(PAUSED, RESUME_FIRST)
-    }
-
-    pub fn no_hotkey() -> Self {
-        Self::setup(NO_HOTKEY, CHOOSE_HOTKEY)
     }
 
     pub fn hotkey_taken(hotkey: &str) -> Self {

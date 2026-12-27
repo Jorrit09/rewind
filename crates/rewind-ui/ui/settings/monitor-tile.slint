@@ -1,0 +1,128 @@
+import { Theme } from "../theme.slint";
+import { PressArea } from "../components/press-area.slint";
+import { Select } from "../components/select.slint";
+import { DropList, ListItem, ListDivider, Opener } from "../components/drop-list.slint";
+import { Preferences, MonitorEntry } from "preferences.slint";
+import { Tile } from "tile.slint";
+
+component Screen inherits Rectangle {
+    in property <MonitorEntry> monitor;
+    in property <bool> can-choose;
+    callback clicked();
+
+    property <color> line: root.monitor.recorded ? Theme.accent : area.has-hover ? Theme.muted : Theme.faded-line;
+
+    width: root.monitor.width;
+    height: root.monitor.height + Theme.screen-stand-height;
+    accessible-role: button;
+    accessible-label: root.monitor.name;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        y: 0;
+        height: root.monitor.height;
+        border-radius: Theme.radius-sm;
+        border-width: Theme.screen-line;
+        border-color: root.line;
+        background: root.monitor.recorded ? Theme.accent-soft : Theme.hover;
+        animate border-color, background { duration: Theme.hover-duration; }
+    }
+    Rectangle {
+        y: root.monitor.height;
+        width: Theme.screen-line;
+        height: Theme.screen-stand-height;
+        background: root.line;
+    }
+    Rectangle {
+        y: root.height - self.height;
+        width: min(Theme.screen-stand-width, root.width);
+        height: Theme.screen-line;
+        background: root.line;
+    }
+    area := PressArea {
+        enabled: root.can-choose;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MonitorTile inherits Tile {
+    in property <bool> list-open;
+    callback open-list(Opener);
+
+    property <bool> only-one: Preferences.monitors.length == 1 && !Preferences.monitor-missing;
+
+    title: @tr("Monitor");
+    caption: root.only-one ? @tr("Your only screen")
+        : Preferences.monitor-missing ? @tr("Not connected, so this one is used")
+        : Preferences.automatic-monitor ? @tr("The green screen is recorded")
+        : @tr("Always this screen");
+
+    HorizontalLayout {
+        y: (Theme.tile-title-y - self.height) / 2;
+        height: Theme.screen-area-height + Theme.screen-stand-height;
+        spacing: Theme.screen-gap;
+        alignment: center;
+
+        for monitor[index] in Preferences.monitors: VerticalLayout {
+            alignment: end;
+
+            Screen {
+                monitor: monitor;
+                can-choose: !root.only-one && !monitor.chosen;
+                clicked => { Preferences.choose-monitor(index); }
+            }
+        }
+    }
+
+    if root.only-one: Text {
+        y: Theme.tile-control-y;
+        width: parent.width;
+        height: Theme.control-height;
+        text: @tr("{}  {} × {}", Preferences.monitors[0].name, Preferences.monitors[0].pixels-wide, Preferences.monitors[0].pixels-high);
+        color: Theme.muted;
+        font-size: Theme.caption-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if !root.only-one: Select {
+        y: Theme.tile-control-y;
+        width: min(Theme.select-width, parent.width - 2 * Theme.space-16);
+        label: root.title;
+        text: Preferences.automatic-monitor ? @tr("Automatic") : Preferences.monitor-name;
+        open: root.list-open;
+        pressed(opener) => { root.open-list(opener); }
+    }
+}
+
+export component MonitorList inherits DropList {
+    count: Preferences.monitors.length + 1;
+    chosen: Preferences.automatic-monitor ? 0 : Preferences.chosen-monitor >= 0 ? Preferences.chosen-monitor + 1 : -1;
+    choose(item) => {
+        if item == 0 {
+            Preferences.follow-game();
+        } else {
+            Preferences.choose-monitor(item - 1);
+        }
+        root.close();
+    }
+
+    ListItem {
+        title: @tr("Automatic");
+        detail: @tr("Your game or main screen");
+        checked: Preferences.automatic-monitor;
+        current: root.current == 0;
+        hovered => { root.hover(0); }
+        clicked => { root.choose(0); }
+    }
+    ListDivider { }
+    for monitor[index] in Preferences.monitors: ListItem {
+        title: monitor.name;
+        detail: monitor.main ? @tr("{} × {}, main screen", monitor.pixels-wide, monitor.pixels-high)
+            : @tr("{} × {}", monitor.pixels-wide, monitor.pixels-high);
+        checked: monitor.chosen;
+        current: root.current == index + 1;
+        hovered => { root.hover(index + 1); }
+        clicked => { root.choose(index + 1); }
+    }
+}

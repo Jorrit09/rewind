@@ -4,28 +4,45 @@ import { PressArea } from "press-area.slint";
 export component TextButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
+    // Only the text, until the mouse is on it.
+    in property <bool> quiet;
+    in property <bool> enabled: true;
+    callback hovered();
     callback clicked();
 
     width: label.preferred-width + 2 * Theme.button-padding-x;
     height: label.preferred-height + 2 * Theme.button-padding-y;
     border-radius: Theme.radius-md;
-    border-width: root.primary ? 0 : 1px;
+    border-width: root.primary || root.quiet ? 0 : 1px;
     border-color: Theme.border;
     background: area.has-hover && !area.pressed ? (root.primary ? Theme.accent-hover : Theme.button-hover)
         : root.primary ? Theme.accent-soft
+        : root.quiet ? transparent
         : Theme.selected;
     animate background { duration: Theme.hover-duration; }
+    opacity: root.enabled ? 1 : Theme.disabled-opacity;
     accessible-role: button;
+    accessible-enabled: root.enabled;
     accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
 
     label := Text {
         text: root.text;
-        color: root.primary ? Theme.accent : Theme.text;
+        color: root.primary ? Theme.accent : root.quiet && !area.has-hover ? Theme.muted : Theme.text;
         font-weight: Theme.medium;
     }
 
     area := PressArea {
+        enabled: root.enabled;
+        changed has-hover => {
+            if self.has-hover {
+                root.hovered();
+            }
+        }
         clicked => { root.clicked(); }
     }
 }

@@ -3,6 +3,7 @@ import { Theme } from "../theme.slint";
 // Edits a name in place: Enter or clicking away saves, Escape cancels.
 export component RenameField inherits Rectangle {
     in property <string> text;
+    in property <string> label: @tr("Clip name");
     callback accepted(string);
     callback cancelled();
 
@@ -42,7 +43,7 @@ export component RenameField inherits Rectangle {
             single-line: true;
             selection-background-color: Theme.selection;
             selection-foreground-color: Theme.text;
-            accessible-label: @tr("Clip name");
+            accessible-label: root.label;
 
             init => {
                 self.focus();

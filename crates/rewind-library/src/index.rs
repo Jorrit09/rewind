@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -8,6 +9,7 @@ use crate::scan::DiskClip;
 
 const SCHEMA_VERSION: i32 = 1;
 const ROOT_KEY: &str = "root";
+const MOVING_FROM_KEY: &str = "moving_from";
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -27,6 +29,15 @@ CREATE TABLE clips (
 );
 CREATE INDEX clips_recorded ON clips (recorded_ms DESC);
 CREATE INDEX clips_game ON clips (game, recorded_ms DESC);
+";
+
+/// Favorites of clips folders that are not in use, or not moved to yet.
+const KEPT_FAVORITES: &str = "
+CREATE TABLE IF NOT EXISTS kept_favorites (
+    root TEXT NOT NULL,
+    path TEXT NOT NULL,
+    PRIMARY KEY (root, path)
+);
 ";
 
 const CLIP_COLUMNS: &str = "path, game, name, size, recorded_ms, duration_ms, width, height, fps, codec, favorite, modified_ms";
@@ -72,26 +83,64 @@ impl Index {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }
+        db.execute_batch(KEPT_FAVORITES)?;
         Ok(Self { db })
     }
 
     pub fn root(&self) -> rusqlite::Result<Option<String>> {
+        self.meta(ROOT_KEY)
+    }
+
+    /// The clips folder whose clips still have to be moved to the current one.
+    pub fn moving_from(&self) -> rusqlite::Result<Option<String>> {
+        self.meta(MOVING_FROM_KEY)
+    }
+
+    pub fn set_moving_from(&self, root: Option<&str>) -> rusqlite::Result<()> {
+        match root {
+            Some(root) => set_meta(&self.db, MOVING_FROM_KEY, root),
+            None => self
+                .db
+                .execute("DELETE FROM meta WHERE key = ?1", [MOVING_FROM_KEY])
+                .map(|_| ()),
+        }
+    }
+
+    fn meta(&self, key: &str) -> rusqlite::Result<Option<String>> {
         self.db
-            .query_row("SELECT value FROM meta WHERE key = ?1", [ROOT_KEY], |row| {
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
                 row.get(0)
             })
             .optional()
     }
 
-    /// Points the index at another clips folder, forgetting the clips of the old one.
-    pub fn set_root(&mut self, root: &str) -> rusqlite::Result<()> {
+    /// Points the index at another clips folder. The favorites of the old folder are kept
+    /// for when it is used again, and also for the new folder when the clips move along.
+    pub fn set_root(&mut self, root: &str, moving: bool) -> rusqlite::Result<()> {
+        let old = self.root()?;
         let tx = self.db.transaction()?;
+        for keep_for in old.iter().map(String::as_str).chain(moving.then_some(root)) {
+            tx.execute(
+                "INSERT OR IGNORE INTO kept_favorites (root, path)
+                 SELECT ?1, path FROM clips WHERE favorite = 1",
+                [keep_for],
+            )?;
+        }
         tx.execute("DELETE FROM clips", [])?;
-        tx.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            params![ROOT_KEY, root],
-        )?;
+        set_meta(&tx, ROOT_KEY, root)?;
+        if let (true, Some(old)) = (moving, &old) {
+            set_meta(&tx, MOVING_FROM_KEY, old)?;
+        } else {
+            tx.execute("DELETE FROM meta WHERE key = ?1", [MOVING_FROM_KEY])?;
+        }
         tx.commit()
+    }
+
+    pub fn kept_favorites(&self, root: &str) -> rusqlite::Result<HashSet<String>> {
+        let mut statement = self
+            .db
+            .prepare_cached("SELECT path FROM kept_favorites WHERE root = ?1")?;
+        statement.query_map([root], |row| row.get(0))?.collect()
     }
 
     pub fn stored(&self) -> rusqlite::Result<Vec<(String, Stored)>> {
@@ -177,6 +226,22 @@ impl Index {
         )?;
         Ok(())
     }
+}
+
+fn set_meta(db: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+pub fn forget_kept_favorite(tx: &Transaction<'_>, root: &str, path: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM kept_favorites WHERE root = ?1 AND path = ?2",
+        params![root, path],
+    )?;
+    Ok(())
 }
 
 pub fn remove(tx: &Transaction<'_>, path: &str) -> rusqlite::Result<()> {

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod control;
 mod crash;
 mod install;
 mod pipeline;
@@ -11,11 +12,10 @@ mod stats;
 mod update;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use rewind_core::audio::GAME_TRACK;
@@ -27,17 +27,19 @@ use rewind_core::hotkey::Hotkey;
 use rewind_core::platform::{
     AudioDevice, AudioSource, AudioSourceKind, GameDetector, Hotkeys, SystemEvent,
 };
+use rewind_core::status::HOTKEY_CHOICE;
 use rewind_core::tray::{self, TrayCommand};
 use rewind_core::{config, log, paths};
 use rewind_media::{EncoderSettings, Saver};
 
 use rewind_platform_windows::{
     Banner, FileWatch, InfoLines, SystemEvents, Tray, TrayHandler, TrayUpdates, WasapiAudio,
-    WinGameDetector, WinHotkeys, encoder_gpu, enter_background_mode, now, on_console_stop,
-    open_app, open_file, open_folder, open_settings, running_as_admin, single_instance,
-    stop_finished,
+    WinGameDetector, WinHotkeys, announce_status, app_in_front, encoder_gpu, enter_background_mode,
+    instance_running, now, on_console_stop, open_app, open_app_settings, open_folder,
+    running_as_admin, single_instance, stop_finished,
 };
 
+use control::Control;
 use pipeline::{Ended, Input, Settings};
 use screen::Screen;
 use shrinker::Shrinker;
@@ -47,8 +49,9 @@ use update::Updates;
 pub(crate) use rewind_core::status::RECORDER_INSTANCE as INSTANCE;
 const WAIT_AFTER_CRASH: Duration = Duration::from_secs(30);
 const ENDING_REASON: &str = "Saving a clip";
+const SCREEN_TRIES: u32 = 5;
+const TRY_SCREEN_AGAIN_AFTER: Duration = Duration::from_secs(2);
 
-static CONSOLE_STOP: Mutex<Option<Sender<Input>>> = Mutex::new(None);
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 fn main() -> ExitCode {
@@ -125,34 +128,30 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
         tracing::warn!("{error}");
     }
     let (mut config, error) = config::load_or_default(&path);
-    if first_run
-        && config.hotkey.is_none()
-        && let Err(error) = open_file(&path)
-    {
-        tracing::warn!("{error}");
-    }
-    install::sync_autostart(start_mode(&config), first_run);
+    install::sync_autostart(first_run);
     let updates = Updates::start(config.check_for_updates);
     let shrinker = Shrinker::start(config.shrink_clips, config.shrink_fps, &config.output_dir);
     let mut notice = error.map(|error| {
         tracing::warn!("{error}, using the default settings");
         BannerMessage::settings_error(&error.summary())
     });
-    if let Err(error) = on_console_stop(|| {
+    let control = Control::default();
+    let console = control.clone();
+    if let Err(error) = on_console_stop(move || {
         QUIT_REQUESTED.store(true, Ordering::SeqCst);
-        if let Some(inputs) = CONSOLE_STOP
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
-            let _ = inputs.send(Input::Stop(None));
-        }
+        console.send(Input::Stop(None));
     }) {
         tracing::warn!("cannot catch Ctrl+C: {error}");
     }
     let mut paused = false;
+    let mut lasting = Lasting {
+        updates,
+        shrinker,
+        control,
+        tray: None,
+    };
     loop {
-        match run(&path, &config, notice.take(), paused, &updates, &shrinker)? {
+        match run(&path, &config, notice.take(), paused, &mut lasting)? {
             Ended::Stopped(None) => return Ok(()),
             Ended::Stopped(Some(error)) => return Err(error),
             Ended::Reload { .. } if QUIT_REQUESTED.load(Ordering::SeqCst) => return Ok(()),
@@ -162,16 +161,31 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
             } => {
                 tracing::info!("settings changed, starting again");
                 if start_mode(&next) != start_mode(&config) {
-                    install::sync_autostart(start_mode(&next), true);
+                    install::sync_autostart(true);
                 }
-                updates.set_enabled(next.check_for_updates);
-                shrinker.configure(next.shrink_clips, next.shrink_fps);
+                lasting.updates.set_enabled(next.check_for_updates);
+                lasting
+                    .shrinker
+                    .configure(next.shrink_clips, next.shrink_fps);
+                if next.output_dir != config.output_dir {
+                    lasting
+                        .shrinker
+                        .clips_folder_changed(&config.output_dir, &next.output_dir);
+                }
                 config = *next;
                 paused = was_paused;
-                notice = Some(BannerMessage::settings_applied());
+                notice = (!app_in_front()).then(BannerMessage::settings_applied);
             }
         }
     }
+}
+
+/// What stays while recording starts again with new settings.
+struct Lasting {
+    updates: Updates,
+    shrinker: Shrinker,
+    control: Control,
+    tray: Option<Tray>,
 }
 
 fn run(
@@ -179,18 +193,21 @@ fn run(
     config: &Config,
     mut notice: Option<BannerMessage>,
     start_paused: bool,
-    updates: &Updates,
-    shrinker: &Shrinker,
+    lasting: &mut Lasting,
 ) -> Result<Ended, String> {
+    let Lasting {
+        updates,
+        shrinker,
+        control,
+        tray,
+    } = lasting;
     let gpu = encoder_gpu().ok_or("no NVIDIA or AMD GPU found")?;
     let hotkey = config.hotkey.map(|h| h.to_string());
     tracing::info!(gpu = %gpu.name, hotkey = hotkey.as_deref().unwrap_or("none"), output_dir = %config.output_dir.display(), "config loaded");
 
     let (inputs, queue) = mpsc::channel();
     let mut screen = Screen::new(config.monitor.clone(), config.fps, inputs.clone());
-    let fps = screen
-        .start()
-        .map_err(|e| format!("cannot capture the screen: {e}"))?;
+    let fps = start_screen(&mut screen)?;
     let settings = Settings {
         vendor: gpu.vendor,
         encoder: EncoderSettings {
@@ -205,7 +222,7 @@ fn run(
         run_as_admin: config.run_as_admin,
         shrinker: config.shrink_clips.then(|| shrinker.clone()),
     };
-    *CONSOLE_STOP.lock().unwrap_or_else(PoisonError::into_inner) = Some(inputs.clone());
+    control.connect(&inputs, &config.output_dir);
     if QUIT_REQUESTED.load(Ordering::SeqCst) {
         let _ = inputs.send(Input::Stop(None));
     }
@@ -226,13 +243,18 @@ fn run(
     let mut finish_on_error = FinishOnDrop(true);
 
     let mut hotkeys = WinHotkeys::start().map_err(|e| format!("cannot start hotkeys: {e}"))?;
-    let hotkey = register_hotkey(&mut hotkeys, config.hotkey, &inputs)
-        .map_err(|problem| {
-            if notice.as_ref().is_none_or(|n| n.kind != BannerKind::Setup) {
-                notice = Some(problem);
-            }
-        })
-        .ok();
+    if config.hotkey.is_none() {
+        tracing::warn!("no hotkey set in the config, clips cannot be saved");
+    }
+    let hotkey = config
+        .hotkey
+        .filter(|hotkey| register_hotkey(&mut hotkeys, *hotkey, &inputs));
+    if let Some(taken) = config.hotkey
+        && hotkey.is_none()
+        && notice.as_ref().is_none_or(|n| n.kind != BannerKind::Setup)
+    {
+        notice = Some(BannerMessage::hotkey_taken(&taken.to_string()));
+    }
 
     let mut audio = WasapiAudio::default();
     if let Err(error) = audio.start(
@@ -258,13 +280,17 @@ fn run(
         tracing::warn!("{error}");
     }
 
-    let mut tray = Tray::start(
-        tray_handler(inputs.clone(), config.output_dir.clone(), path.to_owned()),
-        info_lines(updates.clone(), shrinker.clone()),
-        tray_updates(updates.clone(), inputs.clone()),
-    )
-    .inspect_err(|error| tracing::warn!("running without a tray icon: {error}"))
-    .ok();
+    if tray.is_some() {
+        announce_status();
+    } else {
+        *tray = Tray::start(
+            tray_handler(control.clone()),
+            info_lines(updates.clone(), shrinker.clone()),
+            tray_updates(updates.clone(), control.clone()),
+        )
+        .inspect_err(|error| tracing::warn!("running without a tray icon: {error}"))
+        .ok();
+    }
 
     let mut watch = watch_settings(path, config.clone(), inputs.clone());
     drop(inputs);
@@ -287,6 +313,7 @@ fn run(
         tray.as_ref().map(Tray::poster),
         &mut microphone,
     );
+    control.disconnect(&queue);
 
     if let Some(watch) = watch.as_mut() {
         watch.stop();
@@ -294,8 +321,8 @@ fn run(
     if let Some(hotkey) = hotkey {
         hotkeys.unregister(hotkey);
     }
-    if let Some(tray) = tray.as_mut() {
-        tray.stop();
+    if !matches!(stopped, Ended::Reload { .. }) {
+        *tray = None;
     }
     games.stop();
     screen.stop();
@@ -305,7 +332,6 @@ fn run(
     if let Some(banner) = banner.as_mut() {
         banner.stop();
     }
-    *CONSOLE_STOP.lock().unwrap_or_else(PoisonError::into_inner) = None;
     if matches!(stopped, Ended::Reload { .. }) {
         finish_on_error.0 = false;
     } else {
@@ -317,27 +343,34 @@ fn run(
     Ok(stopped)
 }
 
-fn register_hotkey(
-    hotkeys: &mut WinHotkeys,
-    hotkey: Option<Hotkey>,
-    inputs: &Sender<Input>,
-) -> Result<Hotkey, BannerMessage> {
-    let Some(hotkey) = hotkey else {
-        tracing::warn!("no hotkey set in the config, clips cannot be saved");
-        return Err(BannerMessage::no_hotkey());
-    };
+fn register_hotkey(hotkeys: &mut WinHotkeys, hotkey: Hotkey, inputs: &Sender<Input>) -> bool {
     let save = inputs.clone();
-    match hotkeys.register(
-        hotkey,
-        Box::new(move || {
-            let _ = save.send(Input::Save);
-        }),
-    ) {
-        Ok(()) => Ok(hotkey),
-        Err(error) => {
-            tracing::warn!("{error}");
-            Err(BannerMessage::hotkey_taken(&hotkey.to_string()))
+    hotkeys
+        .register(
+            hotkey,
+            Box::new(move || {
+                if !instance_running(HOTKEY_CHOICE) {
+                    let _ = save.send(Input::Save);
+                }
+            }),
+        )
+        .inspect_err(|error| tracing::warn!("{error}"))
+        .is_ok()
+}
+
+/// The screen can be missing for a moment, such as while a driver restarts.
+fn start_screen(screen: &mut Screen) -> Result<u32, String> {
+    let mut tries = 1;
+    loop {
+        match screen.start() {
+            Ok(fps) => return Ok(fps),
+            Err(error) if tries == SCREEN_TRIES || QUIT_REQUESTED.load(Ordering::SeqCst) => {
+                return Err(format!("cannot capture the screen: {error}"));
+            }
+            Err(error) => tracing::warn!("cannot capture the screen, trying again: {error}"),
         }
+        tries += 1;
+        std::thread::sleep(TRY_SCREEN_AGAIN_AFTER);
     }
 }
 
@@ -404,7 +437,7 @@ fn info_lines(updates: Updates, shrinker: Shrinker) -> InfoLines {
     })
 }
 
-fn tray_updates(updates: Updates, inputs: Sender<Input>) -> TrayUpdates {
+fn tray_updates(updates: Updates, control: Control) -> TrayUpdates {
     let ready = updates.clone();
     TrayUpdates {
         ready: Box::new(move || ready.ready()),
@@ -412,32 +445,32 @@ fn tray_updates(updates: Updates, inputs: Sender<Input>) -> TrayUpdates {
             let started = updates.install();
             if started {
                 QUIT_REQUESTED.store(true, Ordering::SeqCst);
-                let _ = inputs.send(Input::Stop(None));
+                control.send(Input::Stop(None));
             }
             started
         }),
     }
 }
 
-fn tray_handler(inputs: Sender<Input>, clips: PathBuf, settings: PathBuf) -> TrayHandler {
+fn tray_handler(control: Control) -> TrayHandler {
     Box::new(move |command| match command {
         TrayCommand::OpenApp => show_app(),
         TrayCommand::SetPaused(paused) => {
-            let _ = inputs.send(Input::SetPaused(paused));
+            control.send(Input::SetPaused(paused));
         }
         TrayCommand::OpenFolder => {
-            if let Err(error) = open_folder(&clips) {
+            if let Err(error) = open_folder(&control.clips_folder()) {
                 tracing::warn!("{error}");
             }
         }
         TrayCommand::OpenSettings => {
-            if let Err(error) = open_settings(&settings) {
+            if let Err(error) = open_app_settings() {
                 tracing::warn!("{error}");
             }
         }
         TrayCommand::Quit => {
             tracing::info!("quit from the tray");
-            let _ = inputs.send(Input::Stop(None));
+            control.send(Input::Stop(None));
         }
     })
 }

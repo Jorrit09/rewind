@@ -1,0 +1,118 @@
+import { Theme } from "../theme.slint";
+import { TextButton } from "../components/text-button.slint";
+
+// One step in the middle of the window: a picture or a choice, its title and the buttons.
+export component Step inherits Rectangle {
+    in property <bool> current;
+    in property <string> title;
+    in property <string> text;
+    in property <bool> problem;
+    in property <string> next-text;
+    in property <bool> next-enabled: true;
+    in property <bool> has-back: true;
+    // The children go under the text instead of above the title.
+    in property <bool> choices-below;
+    // Goes above the title when the children are below.
+    in property <image> picture;
+    callback back();
+    callback next();
+
+    property <float> presence: 0;
+
+    visible: root.presence > 0;
+    opacity: root.presence;
+
+    // The previous step is gone before this one appears.
+    states [
+        shown when root.current: {
+            presence: 1;
+            in {
+                animate presence { duration: Theme.step-duration; delay: Theme.step-duration; easing: ease-out; }
+            }
+            out {
+                animate presence { duration: Theme.step-duration; easing: ease-out; }
+            }
+        }
+    ]
+
+    column := VerticalLayout {
+        width: Theme.onboarding-width;
+        height: self.preferred-height;
+
+        if !root.choices-below: Rectangle {
+            height: content.preferred-height + Theme.space-24;
+        }
+        if root.picture.width > 0: VerticalLayout {
+            padding-bottom: Theme.space-24;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Image {
+                    source: root.picture;
+                    colorize: Theme.faint;
+                    width: Theme.graphics-card-width;
+                    height: Theme.graphics-card-height;
+                }
+            }
+        }
+        words := VerticalLayout {
+            spacing: Theme.space-6;
+
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.headline-size;
+                font-weight: Theme.semibold;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.text;
+                color: root.problem ? Theme.danger : Theme.muted;
+                font-size: Theme.intro-size;
+                line-height-factor: Theme.intro-line-height;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        if root.choices-below: Rectangle {
+            height: Theme.space-24 + content.preferred-height;
+        }
+        HorizontalLayout {
+            alignment: center;
+            padding-top: Theme.space-40 - Theme.space-8;
+            spacing: Theme.space-8;
+
+            if root.has-back: TextButton {
+                quiet: true;
+                text: @tr("Back");
+                clicked => {
+                    if root.current {
+                        root.back();
+                    }
+                }
+            }
+            TextButton {
+                primary: true;
+                text: root.next-text;
+                enabled: root.next-enabled;
+                clicked => {
+                    // A second click can still land here while the step fades out.
+                    if root.current {
+                        root.next();
+                    }
+                }
+            }
+        }
+    }
+
+    content := VerticalLayout {
+        x: column.x;
+        y: column.y + (root.choices-below ? words.y + words.preferred-height + Theme.space-24 : 0px);
+        width: column.width;
+        height: self.preferred-height;
+
+        @children
+    }
+}

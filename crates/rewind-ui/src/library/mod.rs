@@ -1,6 +1,7 @@
 mod backfill;
 mod capture;
 mod clips;
+mod folder;
 mod sidebar;
 mod toast;
 mod trash;
@@ -23,9 +24,12 @@ use rewind_platform_windows::{
 use slint::{ComponentHandle, Weak};
 
 use crate::frame;
+use crate::graphics;
 use crate::grid::Card;
+use crate::settings::SettingsLink;
 use crate::ui::{App, RecorderState, ToastKind};
 use backfill::Missing;
+use folder::{ClipsFolder, FolderRequest};
 use sidebar::{SidebarClips, Status};
 use trash::Trash;
 use update::UpdateProgress;
@@ -37,7 +41,6 @@ const KEEP_UNKNOWN_PICTURES: Duration = Duration::from_secs(3600);
 
 /// Keeps the sidebar and the grid in step with the clips folder, the drive and the recorder.
 pub struct Feed {
-    _clips_watch: Option<FileWatch>,
     _pictures_watch: Option<FileWatch>,
     _messages: Option<AppListener>,
     _requests: Sender<Request>,
@@ -53,6 +56,7 @@ pub enum Request {
     ShowInFolder(PathBuf),
     Trash(PathBuf),
     Restore(PathBuf),
+    Folder(FolderRequest),
 }
 
 struct Snapshot {
@@ -61,21 +65,11 @@ struct Snapshot {
     today: LocalTime,
 }
 
-pub fn start(app: &App, clips: PathBuf) -> Feed {
+pub fn start(app: &App, clips: PathBuf, settings: SettingsLink) -> Feed {
     let (requests, received) = mpsc::channel();
     sidebar::connect(app, requests.clone());
     clips::connect(app, requests.clone());
-    if let Err(error) = fs::create_dir_all(&clips) {
-        tracing::warn!(folder = %clips.display(), "cannot create the clips folder: {error}");
-    }
-    let watch = FileWatch::folder(&clips, {
-        let requests = requests.clone();
-        Box::new(move || {
-            let _ = requests.send(Request::Refresh);
-        })
-    })
-    .inspect_err(|error| tracing::warn!("cannot watch the clips folder: {error}"))
-    .ok();
+    folder::connect(app, &requests);
     let pictures_watch = watch_pictures(app);
     let messages = AppListener::start({
         let requests = requests.clone();
@@ -83,8 +77,17 @@ pub fn start(app: &App, clips: PathBuf) -> Feed {
         Box::new(move |message| match message {
             AppMessage::RecorderChanged => {
                 let _ = requests.send(Request::CheckRecorder);
+                settings.recorder_changed();
             }
             AppMessage::Show => frame::bring_to_front(&app),
+            AppMessage::ShowSettings => {
+                frame::bring_to_front(&app);
+                let _ = app.upgrade_in_event_loop(|app| {
+                    if !app.get_onboarding_shown() {
+                        app.set_settings_shown(true);
+                    }
+                });
+            }
             AppMessage::Quit => {
                 let _ = slint::quit_event_loop();
             }
@@ -94,14 +97,17 @@ pub fn start(app: &App, clips: PathBuf) -> Feed {
     .ok();
     let missing = backfill::start();
     let app = app.as_weak();
+    let own_requests = requests.clone();
     let spawned = thread::Builder::new()
         .name(FEED_THREAD.to_owned())
-        .spawn(move || feed(&app, &clips, &received, missing.as_ref()));
+        .spawn(move || {
+            let folder = ClipsFolder::new(app.clone(), clips, own_requests);
+            feed(&app, folder, &received, missing.as_ref());
+        });
     if let Err(error) = spawned {
         tracing::error!("cannot start the library thread: {error}");
     }
     Feed {
-        _clips_watch: watch,
         _pictures_watch: pictures_watch,
         _messages: messages,
         _requests: requests,
@@ -126,7 +132,7 @@ fn watch_pictures(app: &App) -> Option<FileWatch> {
 
 fn feed(
     app: &Weak<App>,
-    root: &Path,
+    mut folder: ClipsFolder,
     requests: &Receiver<Request>,
     missing: Option<&Sender<Vec<Missing>>>,
 ) {
@@ -138,12 +144,17 @@ fn feed(
     let mut today = None;
     let mut empty = false;
     let mut capture = capture::read();
+    // Only tried while nothing is recorded, and once.
+    let mut card = None;
     loop {
         if library.is_none() {
-            library = Library::open(&paths::library_file(), root)
+            library = Library::open(&paths::library_file(), folder.root())
                 .inspect_err(|error| tracing::warn!("cannot open the library: {error}"))
                 .ok();
             clips_changed |= library.is_some();
+            if let Some(library) = &library {
+                folder.resume_move(library);
+            }
         }
         let now = local_time();
         clips_changed |= today.replace(now.day_number()) != Some(now.day_number());
@@ -163,11 +174,21 @@ fn feed(
         let ready = recorder_update();
         let recorder = sidebar::recorder_state();
         let answers = !matches!(recorder, RecorderState::Unknown | RecorderState::Stopped);
+        match recorder {
+            RecorderState::Recording => card = None,
+            RecorderState::Failed | RecorderState::Stopped => {
+                card.get_or_insert_with(graphics::unsupported);
+            }
+            _ => {}
+        }
         let status = Status {
             recorder,
+            unsupported: card.clone().flatten(),
             update: progress.follow(answers, ready, Instant::now()),
             capture: capture.clone(),
-            space: disk_space(root).ok().map(|space| (space.free, space.total)),
+            space: disk_space(folder.root())
+                .ok()
+                .map(|space| (space.free, space.total)),
         };
         if snapshot.is_some() || shown.as_ref() != Some(&status) {
             shown = Some(status.clone());
@@ -180,7 +201,11 @@ fn feed(
             Err(RecvTimeoutError::Disconnected) => return,
         };
         for request in std::iter::once(first).chain(requests.try_iter()) {
-            clips_changed |= handle(app, &mut library, &mut trash, &mut progress, request);
+            clips_changed |= match request {
+                Request::Folder(request) => folder.handle(request, &mut library),
+                Request::CheckRecorder => folder.follow_settings(&mut library),
+                request => handle(app, &mut library, &mut trash, &mut progress, request),
+            };
         }
     }
 }
@@ -195,7 +220,7 @@ fn handle(
 ) -> bool {
     match request {
         Request::Refresh => {}
-        Request::CheckRecorder => return false,
+        Request::CheckRecorder | Request::Folder(_) => return false,
         Request::InstallUpdate => {
             install_update(progress);
             return false;

@@ -7,6 +7,8 @@ Rewind keeps the last moments of your game in memory and saves them as a clip wh
 - Windows 11
 - An NVIDIA (RTX 20 series or newer) or AMD (RX 5000 series or newer) graphics card
 
+On a PC without such a card the app opens and tells you so, but it cannot record.
+
 ## Install
 
 1. Download `Rewind.App-win-Setup.exe` from the [latest release](https://github.com/Jorrit09/rewind/releases/latest).
@@ -18,13 +20,7 @@ Rewind starts when you sign in and updates itself: a new version downloads in th
 
 ## Set a hotkey
 
-Rewind has no hotkey until you choose one. On the first start the settings file opens: remove the `#` in front of `hotkey` and pick a key, for example:
-
-```toml
-hotkey = "Alt+F10"
-```
-
-Save the file and Rewind uses the new key right away. You can open the settings again from the tray icon: right-click it and choose **Settings**, or click the gear in the app.
+Rewind has no hotkey until you choose one. On the first start it asks for one: press the key you want, on its own or with Ctrl, Alt or Shift. You can change it later in **Settings**.
 
 Press the hotkey to save a clip. Clips go to `Videos\Rewind`, in a folder per game. While you are not playing, Rewind makes saved clips smaller in the background; the original is replaced only once the smaller version has been checked.
 
@@ -39,26 +35,20 @@ Open Rewind from the Start menu or by clicking its tray icon. It keeps recording
 
 ## Settings
 
-All settings live in `%LocalAppData%\Rewind\config.toml`, with a short explanation next to each one. The most useful:
+Click the gear in the app, or right-click the tray icon and choose **Settings**. Changes work right away.
 
-| Setting | Default | What it does |
-| --- | --- | --- |
-| `hotkey` | none | The key that saves a clip |
-| `buffer-seconds` | `45` | How many seconds a clip keeps |
-| `output-dir` | `Videos\Rewind` | Where clips are saved |
-| `microphone` | `true` | Record your microphone as a separate track |
-| `autostart` | `true` | Start Rewind when you sign in |
-| `run-as-admin` | `false` | Start with admin rights, so the hotkey also works in games that run as administrator |
-| `check-for-updates` | `true` | Look for new versions on GitHub |
-| `fps` | `"monitor"` | Frames per second to record, or a number such as `60` for smaller clips |
-| `shrink-clips` | `true` | Make saved clips about half the size while you are not playing |
-| `shrink-fps` | `60` | Frames per second of shrunk clips, or `"original"` to keep them all |
+- **Recording**: your hotkey, the clip length (10 to 600 seconds), the monitor, the frame rate and your microphone.
+- **Clips**: the folder your clips go to, and whether Rewind makes them smaller while you are not playing.
+- **Games**: add a game that Rewind does not recognise, or a program that is not a game.
+- **General**: start with Windows, run as administrator and automatic updates.
 
-If a game is not recognised, add it under `[games]` in the same file.
+If the hotkey does not work in a game, turn on **Run as administrator**: some games run with admin rights themselves.
+
+Prefer a text file? The same settings are in `%LocalAppData%\Rewind\config.toml`, with a short explanation next to each one. **Settings file** under **About** opens it. It also has `shrink-fps`, the frame rate of clips that were made smaller. Rewind applies your changes as soon as you save the file.
 
 ## Privacy
 
-Rewind sends no telemetry. Clips and logs stay on your computer. The only connection it makes is to GitHub, to look for new versions, and you can turn that off with `check-for-updates = false`.
+Rewind sends no telemetry. Clips and logs stay on your computer. The only connection it makes is to GitHub, to look for new versions, and you can turn that off with **Automatic updates** in Settings.
 
 ## License
 

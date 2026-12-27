@@ -1,0 +1,47 @@
+import { Theme } from "../theme.slint";
+import { KeyCap } from "../components/key-cap.slint";
+import { Preferences, HotkeyProblem } from "preferences.slint";
+
+export global HotkeyText {
+    // Why the key that was pressed cannot be used, or empty.
+    out property <string> problem: Preferences.hotkey-problem == HotkeyProblem.taken ? @tr("{} is already taken", Preferences.problem-key)
+        : Preferences.hotkey-problem == HotkeyProblem.needs-modifier ? @tr("Hold Ctrl, Alt or Shift with {}", Preferences.problem-key)
+        : Preferences.hotkey-problem == HotkeyProblem.unusable ? @tr("That key does not work here")
+        : "";
+}
+
+// The hotkey as large keys, or an empty one that waits for a press.
+export component HotkeyKeys inherits Rectangle {
+    in property <bool> waiting;
+
+    if root.waiting: Image {
+        width: Theme.big-key-width;
+        height: Theme.big-key-height;
+        source: @image-url("../icons/key-outline.svg");
+        colorize: Theme.accent;
+
+        Rectangle {
+            border-radius: Theme.radius-key;
+            background: Theme.accent-soft;
+        }
+        Text {
+            text: @tr("Press a key");
+            color: Theme.accent;
+            font-weight: Theme.medium;
+        }
+    }
+    if !root.waiting && Preferences.hotkey.length == 1: KeyCap {
+        big: true;
+        text: Preferences.hotkey[0];
+    }
+    if !root.waiting && Preferences.hotkey.length > 1: HorizontalLayout {
+        width: self.preferred-width;
+        height: self.preferred-height;
+        spacing: Theme.space-6;
+        transform-scale: min(1, (parent.width - 2 * Theme.space-16) / self.preferred-width);
+
+        for key in Preferences.hotkey: KeyCap {
+            text: key;
+        }
+    }
+}

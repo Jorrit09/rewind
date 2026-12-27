@@ -113,6 +113,7 @@ fn describe(handle: HMONITOR, targets: &[TargetName]) -> Option<Display> {
             height: mode.dmPelsHeight,
             refresh_rate: mode.dmDisplayFrequency,
             primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+            left: info.monitorInfo.rcMonitor.left,
         },
     })
 }
