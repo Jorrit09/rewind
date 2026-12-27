@@ -30,6 +30,15 @@ pub fn single_instance(name: &str, wait: Duration) -> windows::core::Result<Opti
     }
 }
 
+/// Makes `instance_running` true for `name`, for as long as anyone holds one.
+pub(crate) struct Presence(#[expect(dead_code)] OwnedHandle);
+
+impl Presence {
+    pub fn announce(name: &str) -> windows::core::Result<Self> {
+        create_shared_mutex(&mutex_name(name)).map(|mutex| Self(OwnedHandle(mutex)))
+    }
+}
+
 pub fn instance_running(name: &str) -> bool {
     unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &mutex_name(name)) }
         .map(OwnedHandle)
@@ -86,6 +95,17 @@ mod tests {
             move || single_instance(&name, Duration::ZERO).unwrap().is_some()
         });
         assert!(third.join().unwrap());
+        assert!(!instance_running(&name));
+    }
+
+    #[test]
+    fn a_presence_lasts_until_the_last_one_is_gone() {
+        let name = format!("RewindTestPresence-{}", std::process::id());
+        let first = Presence::announce(&name).unwrap();
+        let second = Presence::announce(&name).unwrap();
+        drop(first);
+        assert!(instance_running(&name));
+        drop(second);
         assert!(!instance_running(&name));
     }
 }

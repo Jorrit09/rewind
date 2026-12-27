@@ -3,9 +3,11 @@ mod menu;
 
 use std::cell::RefCell;
 use std::io;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use rewind_core::platform::MonitorId;
 use rewind_core::status::RecorderStatus;
 use rewind_core::tray::{TrayCommand, tooltip};
 use rewind_core::update::version_code;
@@ -26,7 +28,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 use crate::remote::{
-    RECORDER_CLASS, WM_ASK_STATUS, WM_ASK_UPDATE, WM_INSTALL_UPDATE, WM_SET_PAUSED, announce_status,
+    RECORDER_CLASS, WM_ASK_MONITOR, WM_ASK_STATUS, WM_ASK_UPDATE, WM_INSTALL_UPDATE, WM_SET_PAUSED,
+    announce_status,
 };
 use crate::win::{MessageThread, hidden_window};
 use icons::{Icon, Taskbar};
@@ -59,12 +62,14 @@ pub struct Tray {
 #[derive(Clone)]
 pub struct TrayPoster {
     statuses: Sender<RecorderStatus>,
+    monitor: Arc<AtomicU32>,
     window: isize,
 }
 
 struct State {
     window: HWND,
     status: RecorderStatus,
+    monitor: Arc<AtomicU32>,
     taskbar: Taskbar,
     icon: Option<Icon>,
     statuses: Receiver<RecorderStatus>,
@@ -81,6 +86,8 @@ impl Tray {
     pub fn start(handler: TrayHandler, info: InfoLines, updates: TrayUpdates) -> io::Result<Self> {
         let (statuses, queue) = channel();
         let (created, window) = channel();
+        let monitor = Arc::<AtomicU32>::default();
+        let shown_monitor = monitor.clone();
         let thread = MessageThread::start(
             "tray",
             move || {
@@ -100,6 +107,7 @@ impl Tray {
                 let mut state = State {
                     window,
                     status: RecorderStatus::Recording,
+                    monitor: shown_monitor,
                     taskbar: icons::taskbar(),
                     icon: None,
                     statuses: queue,
@@ -128,7 +136,11 @@ impl Tray {
         let window = window.recv().map_err(io::Error::other)?;
         Ok(Self {
             thread,
-            poster: TrayPoster { statuses, window },
+            poster: TrayPoster {
+                statuses,
+                monitor,
+                window,
+            },
         })
     }
 
@@ -142,6 +154,14 @@ impl Tray {
 }
 
 impl TrayPoster {
+    /// Keeps which monitor is being recorded, for the app to ask.
+    pub fn set_monitor(&self, monitor: Option<&MonitorId>) {
+        let code = monitor.map_or(0, MonitorId::code);
+        if self.monitor.swap(code, Ordering::Relaxed) != code {
+            announce_status();
+        }
+    }
+
     pub fn set_status(&self, status: RecorderStatus) {
         if self.statuses.send(status).is_err() {
             return;
@@ -163,6 +183,7 @@ fn create_window() -> windows::core::Result<HWND> {
         WM_TRAY,
         WM_CLOSE,
         WM_ASK_STATUS,
+        WM_ASK_MONITOR,
         WM_SET_PAUSED,
         WM_ASK_UPDATE,
         WM_INSTALL_UPDATE,
@@ -201,6 +222,10 @@ unsafe extern "system" fn window_proc(
         WM_ASK_STATUS => {
             let status = with_state(|state| state.status.code()).unwrap_or_default();
             LRESULT(status as isize)
+        }
+        WM_ASK_MONITOR => {
+            let monitor = with_state(|state| state.monitor.load(Ordering::Relaxed));
+            LRESULT(monitor.unwrap_or_default() as isize)
         }
         WM_SET_PAUSED => {
             with_state(|state| (state.handler)(TrayCommand::SetPaused(wparam.0 != 0)));
@@ -327,7 +352,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::remote::{ask_status, ask_update, install_update};
+    use crate::remote::{ask_monitor, ask_status, ask_update, install_update};
 
     fn no_updates() -> TrayUpdates {
         TrayUpdates {
@@ -371,6 +396,10 @@ mod tests {
         let window = HWND(tray.poster.window as *mut _);
         assert_eq!(ask_status(window), Some(RecorderStatus::Recording));
         tray.poster().set_status(RecorderStatus::Paused);
+        assert_eq!(ask_monitor(window), None);
+        let monitor = MonitorId("left".to_owned());
+        tray.poster().set_monitor(Some(&monitor));
+        assert_eq!(ask_monitor(window), Some(monitor.code()));
         for paused in [1, 0] {
             unsafe { PostMessageW(Some(window), WM_SET_PAUSED, WPARAM(paused), LPARAM(0)) }
                 .unwrap();

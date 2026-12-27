@@ -1,0 +1,84 @@
+import { Theme } from "../theme.slint";
+import { NumberField } from "../components/number-field.slint";
+import { Preferences } from "preferences.slint";
+import { LengthChoices } from "length-choices.slint";
+import { Tile } from "tile.slint";
+
+// A longer clip fills more of the ring, up to the longest choice.
+component LengthRing inherits Rectangle {
+    in property <int> seconds;
+    in property <int> full-seconds;
+    property <int> ticks: 60;
+    property <int> lit: Math.round(root.ticks * Math.min(1, root.seconds / root.full-seconds));
+
+    width: Theme.ring-size;
+    height: Theme.ring-size;
+
+    for tick in root.ticks: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: Theme.ring-inset;
+        width: Theme.tick-width;
+        height: Theme.tick-length;
+        border-radius: Theme.tick-width / 2;
+        background: tick < root.lit ? Theme.accent : Theme.border;
+        animate background { duration: Theme.hover-duration; }
+        transform-origin: { x: self.width / 2, y: root.height / 2 - self.y };
+        transform-rotation: tick * 360deg / root.ticks;
+    }
+}
+
+export component LengthTile inherits Tile {
+    callback typed();
+
+    property <bool> editing;
+    property <bool> typed-wrong;
+    property <int> shown: Preferences.clip-seconds;
+
+    title: @tr("Clip length");
+    caption: root.editing ? @tr("Type {} to {} seconds", Preferences.min-seconds, Preferences.max-seconds) : @tr("Seconds before you press it");
+    problem: root.editing && root.typed-wrong;
+
+    ring := Rectangle {
+        y: (Theme.tile-title-y - self.height) / 2;
+        width: Theme.ring-size;
+        height: Theme.ring-size;
+
+        LengthRing {
+            full-seconds: choices.longest;
+            seconds: !root.editing ? Preferences.clip-seconds : root.typed-wrong ? 0 : root.shown;
+        }
+        if !root.editing: Text {
+            y: (parent.height - self.height) / 2 + self.font-size * Theme.digits-drop;
+            text: Preferences.clip-seconds;
+            color: Theme.text;
+            font-size: Theme.number-size;
+            font-weight: Theme.semibold;
+        }
+        if root.editing: field := NumberField {
+            width: parent.width / 2;
+            height: self.width - Theme.space-16;
+            text-size: Theme.number-size;
+            value: Preferences.clip-seconds;
+            minimum: Preferences.min-seconds;
+            maximum: Preferences.max-seconds;
+            label: root.title;
+            init => {
+                root.typed-wrong = false;
+                root.shown = self.value;
+            }
+            changed typed => { root.shown = self.typed; }
+            changed valid => { root.typed-wrong = !self.valid; }
+            accepted(seconds) => { Preferences.set-clip-seconds(seconds); }
+            closed => {
+                root.editing = false;
+                root.typed();
+            }
+        }
+    }
+
+    choices := LengthChoices {
+        y: Theme.tile-control-y;
+        editing: root.editing;
+        custom => { root.editing = true; }
+    }
+}

@@ -16,6 +16,8 @@ pub use capture::{
 };
 pub use games::GameDetector;
 pub use gpu::{GpuInfo, GpuSurface, GpuVendor};
-pub use hotkeys::{HotkeyRegisterError, Hotkeys};
+pub use hotkeys::{HotkeyRegisterError, Hotkeys, KeyPress};
 pub use system::SystemEvent;
-pub use window::{Backdrop, Edge, FrameEvent, FrameHit, FrameLayout, FramePoint, hit_test};
+pub use window::{
+    Backdrop, Edge, FrameEvent, FrameHit, FrameLayout, FramePoint, WindowId, hit_test,
+};

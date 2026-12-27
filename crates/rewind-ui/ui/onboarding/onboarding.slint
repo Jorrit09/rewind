@@ -1,0 +1,227 @@
+import { Theme } from "../theme.slint";
+import { NumberField } from "../components/number-field.slint";
+import { Preferences, HotkeyProblem } from "../settings/preferences.slint";
+import { Opener } from "../components/drop-list.slint";
+import { OpenList } from "../settings/open-list.slint";
+import { Lists } from "../settings/lists.slint";
+import { Card } from "../settings/card.slint";
+import { SettingRow } from "../settings/setting-row.slint";
+import { HotkeyKeys, HotkeyText } from "../settings/hotkey-keys.slint";
+import { LengthChoices } from "../settings/length-choices.slint";
+import { MicrophoneControl } from "../settings/microphone.slint";
+import { GraphicsCard, GraphicsNeeds } from "../components/graphics-card.slint";
+import { Step } from "step.slint";
+
+enum Page { welcome, key, clips, unsupported }
+
+// The first start: what Rewind does, the hotkey, and what a clip holds. A PC that cannot
+// record only gets to see why.
+export component Onboarding inherits Rectangle {
+    callback started();
+    callback finished();
+
+    property <Page> page: GraphicsCard.unsupported ? Page.unsupported : Page.welcome;
+    property <bool> typing-length;
+    property <OpenList> open-list;
+    property <Opener> list-opener;
+    property <bool> has-hotkey: Preferences.hotkey.length > 0;
+
+    // An open list has the focus itself.
+    function take-focus() {
+        if root.open-list == OpenList.none {
+            keys.focus();
+        }
+    }
+
+    // Moves the focus first, so a number that is being typed is kept.
+    function show(page: Page) {
+        keys.focus();
+        root.page = page;
+        if page == Page.key {
+            Preferences.keep-listening();
+        } else {
+            Preferences.stop-listening();
+        }
+    }
+
+    function next() {
+        if root.page == Page.welcome {
+            root.show(Page.key);
+        } else if root.page == Page.key {
+            if root.has-hotkey {
+                root.show(Page.clips);
+            }
+        } else {
+            keys.focus();
+            root.finished();
+        }
+    }
+
+    init => {
+        keys.focus();
+        if root.page != Page.unsupported {
+            root.started();
+        }
+    }
+    changed open-list => { root.take-focus(); }
+
+    // Keeps the app underneath out of reach.
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+
+    keys := FocusScope {
+        focus-on-click: true;
+        key-pressed(event) => {
+            if event.text == Key.Return && !event.repeat {
+                root.next();
+            }
+            accept
+        }
+
+        Image {
+            x: Theme.space-8 + Theme.brand-inset;
+            y: (Theme.brand-height - self.height) / 2;
+            width: Theme.logo-width;
+            height: Theme.logo-height;
+            source: @image-url("../icons/logo.svg");
+            // The welcome step already has the symbol.
+            opacity: root.page == Page.welcome ? 0 : 1;
+            animate opacity { duration: 2 * Theme.step-duration; easing: ease-out; }
+        }
+
+        Step {
+            width: root.width;
+            height: root.height;
+            current: root.page == Page.welcome;
+            title: @tr("Welcome to Rewind");
+            text: @tr("Did something great just happen in your game?\nPress one key and it is saved as a clip.");
+            has-back: false;
+            next-text: @tr("Get started");
+            next => { root.next(); }
+
+            Rectangle {
+                height: Theme.onboarding-symbol-size;
+
+                Image {
+                    width: Theme.onboarding-symbol-size;
+                    height: Theme.onboarding-symbol-size;
+                    source: @image-url("../icons/symbol.svg");
+                }
+            }
+        }
+
+        Step {
+            width: root.width;
+            height: root.height;
+            current: root.page == Page.key;
+            title: @tr("Choose your clip key");
+            text: Preferences.hotkey-problem == HotkeyProblem.taken ? @tr("{} is used by another app. Press a different key.", Preferences.problem-key)
+                : HotkeyText.problem != "" ? HotkeyText.problem
+                : root.has-hotkey ? @tr("Press another key to change it.")
+                : @tr("Press the key you want to use in your games.");
+            problem: HotkeyText.problem != "";
+            next-text: @tr("Continue");
+            next-enabled: root.has-hotkey;
+            back => { root.show(Page.welcome); }
+            next => { root.next(); }
+
+            HotkeyKeys {
+                height: Theme.big-key-height;
+                waiting: !root.has-hotkey;
+            }
+        }
+
+        Step {
+            width: root.width;
+            height: root.height;
+            current: root.page == Page.clips;
+            title: @tr("What goes in a clip?");
+            text: @tr("You can change this later in Settings.");
+            choices-below: true;
+            next-text: @tr("Open Rewind");
+            back => { root.show(Page.key); }
+            next => { root.next(); }
+
+            Card {
+                VerticalLayout {
+                    padding-left: Theme.space-20;
+                    padding-right: Theme.space-20;
+
+                    SettingRow {
+                        title: @tr("Clip length");
+                        description: root.typing-length ? @tr("Type {} to {} seconds", Preferences.min-seconds, Preferences.max-seconds)
+                            : @tr("Saves the last {} seconds", Preferences.clip-seconds);
+
+                        if root.typing-length: NumberField {
+                            width: Theme.small-number-width;
+                            height: Theme.control-height;
+                            value: Preferences.clip-seconds;
+                            minimum: Preferences.min-seconds;
+                            maximum: Preferences.max-seconds;
+                            label: @tr("Clip length");
+                            accepted(seconds) => { Preferences.set-clip-seconds(seconds); }
+                            closed => {
+                                root.typing-length = false;
+                                root.take-focus();
+                            }
+                        }
+                        if !root.typing-length: LengthChoices {
+                            custom => { root.typing-length = true; }
+                        }
+                    }
+                    SettingRow {
+                        title: @tr("Your voice");
+                        description: @tr("Record your microphone too");
+                        last: true;
+
+                        MicrophoneControl {
+                            list-open: root.open-list == OpenList.microphones;
+                            open-list(opener) => {
+                                root.list-opener = opener;
+                                root.open-list = OpenList.microphones;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if GraphicsCard.unsupported: Step {
+            width: root.width;
+            height: root.height;
+            current: root.page == Page.unsupported;
+            title: GraphicsCard.title;
+            text: GraphicsCard.text;
+            choices-below: true;
+            picture: @image-url("../icons/graphics-card.svg");
+            has-back: false;
+            next-text: @tr("Open Rewind");
+            next => { root.next(); }
+
+            GraphicsNeeds { }
+        }
+
+        if root.page != Page.unsupported: HorizontalLayout {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - Theme.onboarding-dots-room;
+            width: self.preferred-width;
+            height: Theme.step-dot-size;
+            spacing: Theme.space-8;
+
+            for page in [Page.welcome, Page.key, Page.clips]: Rectangle {
+                width: root.page == page ? Theme.step-dot-width : Theme.step-dot-size;
+                border-radius: Theme.step-dot-size / 2;
+                background: root.page == page ? Theme.accent : Theme.border;
+                animate width, background { duration: 2 * Theme.step-duration; easing: ease-out; }
+            }
+        }
+
+        Lists {
+            width: root.width;
+            height: root.height;
+            open <=> root.open-list;
+            opener: root.list-opener;
+        }
+    }
+}

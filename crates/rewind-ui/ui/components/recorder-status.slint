@@ -1,21 +1,25 @@
 import { Theme } from "../theme.slint";
 import { PressArea } from "press-area.slint";
 
-export enum RecorderState { unknown, recording, paused, failed, stopped }
+export enum RecorderState { unknown, recording, paused, failed, stopped, unsupported }
 
-// What the recorder is doing. A click pauses or resumes it.
+// What the recorder is doing. A click pauses or resumes it, or tells why it cannot record.
 export component RecorderStatus inherits Rectangle {
     in property <RecorderState> state;
     in property <bool> compact;
     callback set-paused(bool);
+    callback explain();
 
     property <bool> paused: root.state == RecorderState.paused;
-    property <bool> clickable: root.paused || root.state == RecorderState.recording;
+    property <bool> unsupported: root.state == RecorderState.unsupported;
+    property <bool> clickable: root.paused || root.unsupported || root.state == RecorderState.recording;
     property <bool> offering: root.clickable && area.has-hover;
-    property <string> action: root.paused ? @tr("Resume recording") : @tr("Pause recording");
+    property <string> action: root.unsupported ? root.label
+        : root.paused ? @tr("Resume recording") : @tr("Pause recording");
     property <string> label: root.state == RecorderState.recording ? @tr("Recording")
         : root.paused ? @tr("Paused")
         : root.state == RecorderState.failed ? @tr("Not recording")
+        : root.unsupported ? @tr("Can't record on this PC")
         : root.state == RecorderState.stopped ? @tr("Not running")
         : "";
 
@@ -28,7 +32,7 @@ export component RecorderStatus inherits Rectangle {
     accessible-enabled: root.clickable;
     accessible-label: root.label;
     accessible-description: root.clickable ? root.action : "";
-    accessible-action-default => { root.toggle(); }
+    accessible-action-default => { root.act(); }
 
     HorizontalLayout {
         padding-left: root.compact ? 0 : Theme.space-8;
@@ -59,11 +63,13 @@ export component RecorderStatus inherits Rectangle {
     }
 
     area := PressArea {
-        clicked => { root.toggle(); }
+        clicked => { root.act(); }
     }
 
-    function toggle() {
-        if root.clickable {
+    function act() {
+        if root.unsupported {
+            root.explain();
+        } else if root.clickable {
             root.set-paused(!root.paused);
         }
     }

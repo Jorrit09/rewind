@@ -16,6 +16,15 @@ struct Entry {
 struct QueueFile {
     #[serde(default)]
     clip: Vec<Entry>,
+    #[serde(default)]
+    moved: Vec<MovedFolder>,
+}
+
+/// A clips folder that was changed to another one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct MovedFolder {
+    from: PathBuf,
+    to: PathBuf,
 }
 
 /// Clips waiting to be shrunk, oldest first, kept in a file so the queue survives
@@ -24,6 +33,8 @@ struct QueueFile {
 pub struct ShrinkQueue {
     file: PathBuf,
     entries: Vec<Entry>,
+    /// Oldest first, kept until every waiting clip is done.
+    moved: Vec<MovedFolder>,
 }
 
 impl ShrinkQueue {
@@ -36,23 +47,24 @@ impl ShrinkQueue {
             std::thread::sleep(std::time::Duration::from_millis(200));
             std::fs::read_to_string(file)
         });
-        let entries = match read {
+        let queue = match read {
             Ok(text) => match toml::from_str::<QueueFile>(&text) {
-                Ok(queue) => queue.clip,
+                Ok(queue) => queue,
                 Err(error) => {
                     tracing::warn!(file = %file.display(), "starting with an empty shrink queue: {error}");
-                    Vec::new()
+                    QueueFile::default()
                 }
             },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => QueueFile::default(),
             Err(error) => {
                 tracing::warn!(file = %file.display(), "cannot read the shrink queue: {error}");
-                Vec::new()
+                QueueFile::default()
             }
         };
         Self {
             file: file.to_owned(),
-            entries,
+            entries: queue.clip,
+            moved: queue.moved,
         }
     }
 
@@ -75,11 +87,39 @@ impl ShrinkQueue {
         self.save()
     }
 
-    /// The oldest clip that still exists; clips that were moved, renamed or deleted leave the queue.
+    /// Clips that are no longer in `from` are looked for in `to` from now on.
+    pub fn folder_changed(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        if self.entries.is_empty() {
+            return Ok(());
+        }
+        self.moved.push(MovedFolder {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        });
+        self.save()
+    }
+
+    /// The oldest clip that still exists; clips that were renamed or deleted leave the queue.
     pub fn next(&mut self, exists: impl Fn(&Path) -> bool) -> io::Result<Option<PathBuf>> {
-        let before = self.entries.len();
-        self.entries.retain(|entry| exists(&entry.path));
-        if self.entries.len() != before {
+        let before = self.entries.clone();
+        let moved = &self.moved;
+        self.entries.retain_mut(|entry| {
+            if exists(&entry.path) {
+                return true;
+            }
+            let mut path = entry.path.clone();
+            for MovedFolder { from, to } in moved {
+                if let Ok(inside) = path.strip_prefix(from) {
+                    path = to.join(inside);
+                    if exists(&path) {
+                        entry.path = path;
+                        return true;
+                    }
+                }
+            }
+            false
+        });
+        if self.entries != before {
             self.save()?;
         }
         Ok(self.entries.first().map(|entry| entry.path.clone()))
@@ -116,12 +156,16 @@ impl ShrinkQueue {
             .position(|entry| path_key(&entry.path) == key)
     }
 
-    fn save(&self) -> io::Result<()> {
+    fn save(&mut self) -> io::Result<()> {
+        if self.entries.is_empty() {
+            self.moved.clear();
+        }
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let queue = QueueFile {
             clip: self.entries.clone(),
+            moved: self.moved.clone(),
         };
         let text = toml::to_string(&queue).map_err(io::Error::other)?;
         let temporary = self.file.with_extension("toml.tmp");
@@ -216,5 +260,30 @@ mod tests {
         let odd = PathBuf::from(r#"D:\Clips\Ünïcode "quoted" 'game'\clip [1].mp4"#);
         queue.add(&odd).unwrap();
         assert_eq!(ShrinkQueue::load(&file).next(|_| true).unwrap(), Some(odd));
+    }
+
+    #[test]
+    fn clips_follow_a_changed_clips_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, mut queue) = queue_in(dir.path());
+        queue.add(&clip("a")).unwrap();
+        queue.add(&clip("b")).unwrap();
+        let (old, new) = (Path::new(r"D:\Clips"), Path::new(r"E:\New"));
+        queue.folder_changed(old, new).unwrap();
+        let mut queue = ShrinkQueue::load(&file);
+        queue.folder_changed(new, Path::new(r"F:\Newer")).unwrap();
+        let moved = PathBuf::from(r"F:\Newer\Game\a.mp4");
+        assert_eq!(
+            queue.next(|p| p == moved || p == clip("b")).unwrap(),
+            Some(moved.clone())
+        );
+        assert_eq!(queue.len(), 2);
+        assert_eq!(
+            ShrinkQueue::load(&file).next(|_| true).unwrap(),
+            Some(moved.clone())
+        );
+        queue.finished(&moved).unwrap();
+        queue.finished(&clip("b")).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("Clips"));
     }
 }

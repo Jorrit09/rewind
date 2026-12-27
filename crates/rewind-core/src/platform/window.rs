@@ -1,3 +1,7 @@
+/// A window of any app, by the handle the system gave it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowId(pub isize);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backdrop {
     Acrylic,

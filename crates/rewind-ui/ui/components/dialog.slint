@@ -1,0 +1,79 @@
+import { Theme } from "../theme.slint";
+import { Glass } from "glass.slint";
+
+// A panel with a title over the app. Covers the window, so a click anywhere else closes it.
+export component Dialog inherits Rectangle {
+    in property <string> title;
+    in property <string> caption;
+    in-out property <bool> shown;
+    // What is left for the children in a low window.
+    out property <length> room: root.height - 2 * Theme.title-bar-height - header.preferred-height - 2 * Theme.space-24 - Theme.space-20;
+
+    property <float> presence: root.shown ? 1 : 0;
+    animate presence { duration: Theme.toast-duration; easing: ease-out; }
+
+    background: Theme.scrim;
+    visible: root.presence > 0;
+    opacity: root.presence;
+
+    changed shown => {
+        if root.shown {
+            keys.focus();
+        }
+    }
+
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.shown = false;
+            }
+        }
+        scroll-event(event) => { accept }
+    }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape || event.text == Key.Return {
+                root.shown = false;
+            }
+            accept
+        }
+
+        Glass {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: Theme.dialog-width;
+            height: content.preferred-height;
+            accessible-role: groupbox;
+            accessible-label: root.title;
+
+            TouchArea { }
+
+            content := VerticalLayout {
+                width: parent.width;
+                padding: Theme.space-24;
+                padding-bottom: Theme.space-20;
+                spacing: Theme.space-24;
+
+                header := VerticalLayout {
+                    spacing: Theme.space-4;
+
+                    Text {
+                        text: root.title;
+                        color: Theme.text;
+                        font-size: Theme.title-size;
+                        font-weight: Theme.semibold;
+                    }
+                    Text {
+                        text: root.caption;
+                        color: Theme.glass-muted;
+                        font-size: Theme.caption-size;
+                    }
+                }
+
+                @children
+            }
+        }
+    }
+}

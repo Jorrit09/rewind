@@ -1,0 +1,81 @@
+import { Theme } from "../theme.slint";
+
+// A number that is being typed: Enter or clicking away keeps it, Escape does not.
+export component NumberField inherits Rectangle {
+    in property <int> value;
+    in property <int> minimum;
+    in property <int> maximum;
+    in property <string> label;
+    in property <length> text-size: Theme.body-size;
+    out property <int> typed: input.text.is-float() ? input.text.to-float() : 0;
+    out property <bool> valid: root.typed >= root.minimum && root.typed <= root.maximum;
+    callback accepted(int);
+    callback closed();
+
+    property <bool> done;
+    property <string> kept: root.value;
+
+    function finish(keep: bool) {
+        if root.done {
+            return;
+        }
+        root.done = true;
+        if keep && root.valid {
+            root.accepted(root.typed);
+        }
+        root.closed();
+    }
+
+    input := TextInput {
+        y: root.text-size * Theme.digits-drop;
+        width: parent.width;
+        height: parent.height;
+        text: root.value;
+        color: Theme.text;
+        font-size: root.text-size;
+        font-weight: Theme.semibold;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: number;
+        selection-background-color: Theme.selection;
+        selection-foreground-color: Theme.text;
+        accessible-label: root.label;
+
+        init => {
+            self.focus();
+            self.select-all();
+        }
+        edited => {
+            if self.text.character-count > 3 {
+                self.text = root.kept;
+            } else {
+                root.kept = self.text;
+            }
+        }
+        accepted => {
+            if root.valid {
+                root.finish(true);
+            }
+        }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.finish(false);
+                return accept;
+            }
+            reject
+        }
+        changed has-focus => {
+            if !self.has-focus {
+                root.finish(true);
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - self.height;
+        height: Theme.underline-height;
+        border-radius: Theme.radius-full;
+        background: root.valid ? Theme.accent : Theme.danger;
+    }
+}

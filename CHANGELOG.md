@@ -2,6 +2,15 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.6.0
+
+- **Settings in the app** Click the gear to change your hotkey, clip length and more.
+- **A quick start** Rewind helps you choose a hotkey the first time.
+- **Move your clips** Pick another folder and bring your clips along.
+- **Fix how games are found** Add a game Rewind misses, or leave a program out.
+- **Back to your main screen** Close a game and Rewind records your main screen again.
+- **Know if your PC can record** Rewind tells you when your graphics card is not supported.
+
 ## 0.5.0
 
 - **All your clips in one place** Browse them by day or game, and hover a clip to preview it.

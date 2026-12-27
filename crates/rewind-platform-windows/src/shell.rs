@@ -1,5 +1,7 @@
 use std::io;
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use windows::Win32::UI::Shell::{
     ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, ShellExecuteW,
@@ -11,10 +13,13 @@ use rewind_core::status::APP_EXE;
 
 use crate::com::Apartment;
 use crate::elevation::running_as_admin;
+use crate::remote::show_app_settings;
 
 const SHELL_ERROR_LIMIT: isize = 32;
 const NOTEPAD: &str = "notepad.exe";
 const EXPLORER: &str = "explorer.exe";
+const APP_STARTS_WITHIN: Duration = Duration::from_secs(20);
+const CHECK_APP_EVERY: Duration = Duration::from_millis(50);
 
 /// Opens a folder in Explorer, creating it first so a fresh install opens an empty folder.
 pub fn open_folder(path: &Path) -> io::Result<()> {
@@ -35,7 +40,7 @@ pub fn show_in_folder(file: &Path) -> io::Result<()> {
 }
 
 /// Opens a file in the app Windows has for it, or in Notepad when there is none.
-pub fn open_file(path: &Path) -> io::Result<()> {
+fn open_file(path: &Path) -> io::Result<()> {
     let file = HSTRING::from(path);
     shell_open(&file, None)
         .or_else(|_| shell_open(&HSTRING::from(NOTEPAD), Some(&quoted(path))))
@@ -65,8 +70,30 @@ pub fn open_app() -> io::Result<()> {
     opened.map_err(|code| cannot_open(&app, code))
 }
 
+/// Opens the settings in the app. An app that still has to start is told once it listens,
+/// as Explorer cannot pass it an argument.
+pub fn open_app_settings() -> io::Result<()> {
+    if show_app_settings() {
+        return Ok(());
+    }
+    open_app()?;
+    thread::Builder::new()
+        .name("open-settings".to_owned())
+        .spawn(|| {
+            let started = Instant::now();
+            while !show_app_settings() {
+                if started.elapsed() > APP_STARTS_WITHIN {
+                    tracing::warn!("the app did not start, so its settings did not open");
+                    return;
+                }
+                thread::sleep(CHECK_APP_EVERY);
+            }
+        })
+        .map(drop)
+}
+
 /// Opens the settings file, writing the defaults first when there is none yet.
-pub fn open_settings(file: &Path) -> Result<(), String> {
+pub fn open_settings_file(file: &Path) -> Result<(), String> {
     rewind_core::config::create_if_missing(file).map_err(|e| e.to_string())?;
     open_file(file).map_err(|e| e.to_string())
 }

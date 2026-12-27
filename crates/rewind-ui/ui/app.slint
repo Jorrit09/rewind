@@ -1,5 +1,5 @@
 import "fonts/InterVariable.ttf";
-import { Theme } from "theme.slint";
+import { Theme, Easing } from "theme.slint";
 import { CaptionButtons } from "shell/caption-buttons.slint";
 import { Sidebar, Section, GameEntry, StorageLevel } from "shell/sidebar.slint";
 import { ClipGrid, ClipCard, GridRow, DateOrder } from "shell/clip-grid.slint";
@@ -9,9 +9,13 @@ import { PanelHeader } from "shell/panel-header.slint";
 import { ClipMenu } from "components/clip-menu.slint";
 import { RecorderState } from "components/recorder-status.slint";
 import { WhatsNew, ChangeEntry } from "components/whats-new.slint";
+import { Unsupported } from "components/unsupported.slint";
+import { GraphicsCard } from "components/graphics-card.slint";
+import { Settings, Preferences, MonitorEntry, HotkeyProblem, FolderState, FolderProblem, ProgramEntry, ProgramList } from "settings/settings.slint";
+import { Onboarding } from "onboarding/onboarding.slint";
 import { Toast, ToastInfo, ToastKind } from "components/toast.slint";
 
-export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, DateOrder, ToastInfo, ToastKind, RecorderState, ChangeEntry, CaptureInfo }
+export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, DateOrder, ToastInfo, ToastKind, RecorderState, ChangeEntry, CaptureInfo, Preferences, MonitorEntry, HotkeyProblem, FolderState, FolderProblem, ProgramEntry, ProgramList, GraphicsCard }
 
 export component App inherits Window {
     in property <bool> acrylic;
@@ -22,6 +26,8 @@ export component App inherits Window {
     in property <bool> clips-known;
     in property <int> all-clips;
     in property <string> all-size;
+    in property <float> all-bytes;
+    in property <float> storage-total;
     in property <int> favorites;
     in property <[GameEntry]> games;
     in property <string> storage-free;
@@ -45,13 +51,21 @@ export component App inherits Window {
     in property <string> app-version;
     in property <[ChangeEntry]> changes;
     in-out property <bool> whats-new-shown;
+    in-out property <bool> settings-shown;
+    property <float> settings-presence: root.settings-shown ? 1 : 0;
+    // Shown until there is a hotkey.
+    in-out property <bool> onboarding-shown;
+    // The steps fade out before the app fades in.
+    property <float> onboarding-presence: root.onboarding-shown ? 1 : 0;
     property <string> menu-clip;
     property <Point> menu-anchor;
+    property <float> menu-presence: root.menu-clip != "" ? 1 : 0;
     out property <int> grid-columns: clip-grid.columns;
     out property <bool> compact: self.width < Theme.compact-window-width;
     callback minimize-window();
     callback close-window();
-    callback open-settings();
+    callback settings-opened();
+    callback settings-closed();
     callback set-paused(bool);
     callback install-update();
     callback section-changed();
@@ -63,8 +77,20 @@ export component App inherits Window {
     callback trash-clip(string);
     callback restore-clip(string);
     callback top-row-changed(int);
-    callback open-release-notes();
 
+    animate onboarding-presence { duration: Theme.onboarding-duration; }
+    animate menu-presence {
+        duration: root.menu-clip != "" ? Theme.popover-duration : Theme.popover-close-duration;
+        easing: Easing.popover;
+    }
+    animate settings-presence { duration: Theme.toast-duration; easing: ease-out; }
+    changed settings-shown => {
+        if root.settings-shown {
+            root.settings-opened();
+        } else {
+            root.settings-closed();
+        }
+    }
     changed section => {
         root.section-changed();
     }
@@ -94,6 +120,8 @@ export component App inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
+        visible: root.onboarding-presence < 1;
+        opacity: clamp(1 - 2 * root.onboarding-presence, 0, 1);
         padding-right: Theme.space-8;
         padding-bottom: Theme.space-8;
 
@@ -113,8 +141,9 @@ export component App inherits Window {
             section <=> root.section;
             section-game <=> root.section-game;
             section-entry <=> root.section-entry;
-            open-settings => { root.open-settings(); }
+            open-settings => { root.settings-shown = true; }
             set-paused(paused) => { root.set-paused(paused); }
+            explain => { unsupported.shown = true; }
             install-update => { root.install-update(); }
         }
 
@@ -200,7 +229,36 @@ export component App inherits Window {
         version: root.app-version;
         changes: root.changes;
         shown <=> root.whats-new-shown;
-        open-release-notes => { root.open-release-notes(); }
+        open-release-notes => { Preferences.open-release-notes(); }
+    }
+
+    unsupported := Unsupported {
+        width: root.width;
+        height: root.height;
+    }
+
+    if root.settings-shown || root.settings-presence > 0: Settings {
+        width: root.width;
+        height: root.height;
+        opacity: root.settings-presence;
+        compact: root.compact;
+        update-version: root.update-version;
+        clips-size: root.all-size;
+        clips-share: root.storage-total > 0 ? root.all-bytes / root.storage-total : 0;
+        drive-free: root.storage-free;
+        drive-used: root.storage-used;
+        close => { root.settings-shown = false; }
+    }
+
+    if root.onboarding-shown || root.onboarding-presence > 0: Onboarding {
+        width: root.width;
+        height: root.height;
+        opacity: clamp(2 * root.onboarding-presence - 1, 0, 1);
+        started => { root.settings-opened(); }
+        finished => {
+            root.onboarding-shown = false;
+            root.settings-closed();
+        }
     }
 
     CaptionButtons {
@@ -213,10 +271,12 @@ export component App inherits Window {
         close => { root.close-window(); }
     }
 
-    if root.menu-clip != "": ClipMenu {
+    if root.menu-clip != "" || root.menu-presence > 0: ClipMenu {
         width: root.width;
         height: root.height;
         anchor: root.menu-anchor;
+        shown: root.menu-clip != "";
+        presence: root.menu-presence;
         rename => { clip-grid.renaming = root.menu-clip; }
         show-in-folder => { root.show-in-folder(root.menu-clip); }
         trash => { root.trash-clip(root.menu-clip); }

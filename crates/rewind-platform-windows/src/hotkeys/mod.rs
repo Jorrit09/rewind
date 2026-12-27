@@ -1,5 +1,6 @@
 mod hook;
 mod keys;
+mod listen;
 
 use std::collections::HashMap;
 use std::io;
@@ -17,6 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::win::{own_message_queue, quit_message_thread};
+
+pub use listen::KeyListener;
 
 type Callback = Box<dyn FnMut() + Send>;
 

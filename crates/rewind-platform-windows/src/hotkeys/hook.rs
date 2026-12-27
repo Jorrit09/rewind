@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub(super) const WM_LONE_KEY: u32 = WM_APP + 1;
 
 const REINSTALL_EVERY: Duration = Duration::from_secs(60);
-const NAVIGATION: [u16; 6] = [
+pub(super) const NAVIGATION: [u16; 6] = [
     VK_PRIOR.0,
     VK_NEXT.0,
     VK_HOME.0,

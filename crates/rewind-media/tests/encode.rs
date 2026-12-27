@@ -30,6 +30,14 @@ fn start_capture(capture: &mut WgcCapture) -> Receiver<(GpuFrame, Timestamp)> {
 }
 
 #[test]
+#[ignore = "needs an NVIDIA or AMD GPU"]
+fn the_encoder_opens_on_a_blank_frame() {
+    let gpu = encoder_gpu().expect("no NVIDIA or AMD GPU");
+    let frame = GpuFrame::blank(1920, 1080).unwrap();
+    open_encoder(gpu.vendor, &frame, EncoderSettings::default()).unwrap();
+}
+
+#[test]
 #[ignore = "needs an NVIDIA or AMD GPU and a desktop session"]
 fn encodes_captured_frames_on_the_gpu() {
     let gpu = encoder_gpu().expect("no NVIDIA or AMD GPU");

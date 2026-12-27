@@ -47,9 +47,7 @@ fn backfill(wanted: &Receiver<Vec<Missing>>) {
         queue.reverse();
         while let Some(next) = queue.pop() {
             if wanted_now(&next, &tried) {
-                while fullscreen_app() && !own_window_in_front() {
-                    thread::sleep(WAIT_WHILE_GAMING);
-                }
+                wait_while_gaming();
                 tried.insert(next.clip.clone());
                 make(&next);
             }
@@ -58,6 +56,13 @@ fn backfill(wanted: &Receiver<Vec<Missing>>) {
                 break;
             }
         }
+    }
+}
+
+/// Holds back work on the disk while a game fills the screen.
+pub fn wait_while_gaming() {
+    while fullscreen_app() && !own_window_in_front() {
+        thread::sleep(WAIT_WHILE_GAMING);
     }
 }
 

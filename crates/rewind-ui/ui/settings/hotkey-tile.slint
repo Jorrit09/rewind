@@ -1,0 +1,33 @@
+import { Theme } from "../theme.slint";
+import { TextButton } from "../components/text-button.slint";
+import { Preferences } from "preferences.slint";
+import { HotkeyKeys, HotkeyText } from "hotkey-keys.slint";
+import { Tile } from "tile.slint";
+
+export component HotkeyTile inherits Tile {
+    title: @tr("Hotkey");
+    caption: !Preferences.listening ? (Preferences.hotkey.length > 0 ? @tr("Press it to save a clip") : @tr("Choose a key to save clips"))
+        : HotkeyText.problem != "" ? HotkeyText.problem
+        : @tr("On its own or with Ctrl, Alt, Shift");
+    problem: Preferences.listening && HotkeyText.problem != "";
+
+    HotkeyKeys {
+        y: 0;
+        width: parent.width;
+        height: Theme.tile-title-y;
+        waiting: Preferences.listening;
+    }
+
+    TextButton {
+        y: Theme.tile-control-y;
+        quiet: Preferences.listening;
+        text: Preferences.listening ? @tr("Cancel") : Preferences.hotkey.length > 0 ? @tr("Change") : @tr("Choose");
+        clicked => {
+            if Preferences.listening {
+                Preferences.stop-listening();
+            } else {
+                Preferences.listen();
+            }
+        }
+    }
+}

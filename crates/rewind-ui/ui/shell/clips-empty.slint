@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { EmptyState } from "../components/empty-state.slint";
+import { GraphicsCard } from "../components/graphics-card.slint";
 import { KeyCap } from "../components/key-cap.slint";
 
 export struct CaptureInfo {
@@ -13,22 +14,24 @@ export struct CaptureInfo {
 export component ClipsEmpty inherits EmptyState {
     // Without keys while no hotkey is known.
     in property <CaptureInfo> capture;
+    property <[string]> keys: GraphicsCard.unsupported ? [] : root.capture.keys;
 
-    title: @tr("No clips yet");
-    text: root.capture.keys.length == 0 ? @tr("Your saved clips show up here.")
+    title: GraphicsCard.unsupported ? GraphicsCard.title : @tr("No clips yet");
+    text: GraphicsCard.unsupported ? GraphicsCard.text
+        : root.keys.length == 0 ? @tr("Your saved clips show up here.")
         : @tr("Press {0} while you play to\nsave the last {1} seconds.", root.capture.hotkey, root.capture.seconds);
     // A row of keys would cover the length.
-    duration: root.capture.keys.length > 1 ? "" : root.capture.duration;
-    below-card: root.capture.keys.length == 0 ? 0px : Theme.space-12;
+    duration: root.keys.length > 1 || GraphicsCard.unsupported ? "" : root.capture.duration;
+    below-card: root.keys.length == 0 ? 0px : Theme.space-12;
 
-    keys := HorizontalLayout {
+    HorizontalLayout {
         x: root.card-center - self.width / 2;
         y: root.card-bottom - self.height / 2;
         width: self.preferred-width;
         height: self.preferred-height;
         spacing: Theme.space-6;
 
-        for key in root.capture.keys: KeyCap {
+        for key in root.keys: KeyCap {
             text: key;
         }
     }

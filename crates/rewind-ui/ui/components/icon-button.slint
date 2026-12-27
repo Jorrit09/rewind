@@ -6,6 +6,7 @@ export component IconButton inherits Rectangle {
     in property <string> label;
     in property <length> size: Theme.icon-button-size;
     in property <length> icon-size: Theme.icon-size;
+    out property <bool> hovered: area.has-hover;
     callback clicked();
 
     width: root.size;

@@ -1,0 +1,296 @@
+import { Theme } from "../theme.slint";
+import { GameIcon } from "../components/game-icon.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { RenameField } from "../components/rename-field.slint";
+import { TextButton } from "../components/text-button.slint";
+import { ThinScrollBar } from "../components/scroll-bar.slint";
+import { PressArea } from "../components/press-area.slint";
+import { DropList, ListItem, ListDivider, Opener } from "../components/drop-list.slint";
+import { Preferences, ProgramEntry, ProgramList } from "preferences.slint";
+import { OpenList } from "open-list.slint";
+import { Card, CardTitle } from "card.slint";
+
+component ProgramRow inherits Rectangle {
+    in property <ProgramEntry> program;
+    in property <bool> can-rename;
+    in property <bool> renaming;
+    callback rename();
+    callback renamed(string);
+    callback cancelled();
+    callback remove();
+
+    property <bool> active: area.has-hover || pencil.hovered || cross.hovered || root.renaming;
+
+    height: Theme.program-row-height;
+    border-radius: Theme.radius-md;
+    background: root.active ? Theme.selected : transparent;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: list-item;
+    accessible-label: root.program.name;
+
+    area := PressArea { }
+
+    HorizontalLayout {
+        padding-left: Theme.brand-inset;
+        padding-right: Theme.space-6;
+        spacing: Theme.space-12;
+
+        VerticalLayout {
+            alignment: center;
+
+            GameIcon {
+                width: Theme.program-icon-size;
+                height: Theme.program-icon-size;
+                border-radius: Theme.radius-sm;
+                icon: root.program.icon;
+                letter: root.program.letter;
+                letter-size: Theme.caption-size;
+                active: true;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: root.renaming ? 0 : Theme.space-2;
+
+            if root.renaming: RenameField {
+                text: root.program.name;
+                label: @tr("Game name");
+                accepted(name) => { root.renamed(name); }
+                cancelled => { root.cancelled(); }
+            }
+            if !root.renaming: Text {
+                text: root.program.name;
+                color: Theme.text;
+                font-weight: Theme.medium;
+                overflow: elide;
+            }
+            if !root.renaming: Text {
+                text: root.program.exe;
+                color: Theme.muted;
+                font-size: Theme.caption-size;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                spacing: Theme.space-2;
+
+                pencil := IconButton {
+                    visible: root.can-rename && root.active && !root.renaming;
+                    icon: @image-url("../icons/pencil.svg");
+                    icon-size: Theme.small-icon-size;
+                    label: @tr("Rename {}", root.program.name);
+                    clicked => { root.rename(); }
+                }
+                cross := IconButton {
+                    icon: @image-url("../icons/close.svg");
+                    icon-size: Theme.caption-icon-size;
+                    label: @tr("Remove {}", root.program.name);
+                    clicked => { root.remove(); }
+                }
+            }
+        }
+    }
+}
+
+component ProgramsTile inherits Card {
+    in property <ProgramList> list;
+    in property <[ProgramEntry]> programs;
+    in property <string> title;
+    in property <string> caption;
+    in property <string> empty-text;
+    in property <string> add-text;
+    callback add(Opener);
+    callback typed();
+
+    property <string> renaming;
+    property <length> list-y: Theme.space-20 + name.preferred-height + Theme.space-12;
+    property <length> list-height: root.height - root.list-y - add-button.height - Theme.space-20 - Theme.space-12;
+
+    height: Theme.programs-tile-height;
+
+    name := CardTitle {
+        x: Theme.space-20;
+        y: Theme.space-20;
+        width: parent.width - 2 * Theme.space-20;
+        height: self.preferred-height;
+        title: root.title;
+        caption: root.caption;
+    }
+
+    if root.programs.length == 0: Text {
+        y: root.list-y;
+        width: parent.width;
+        height: root.list-height;
+        text: root.empty-text;
+        color: Theme.faint;
+        font-size: Theme.caption-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    view := Flickable {
+        x: Theme.space-20 - Theme.brand-inset;
+        y: root.list-y;
+        width: parent.width - 2 * self.x;
+        height: root.list-height;
+        content-width: self.width;
+        content-height: rows.preferred-height;
+
+        rows := VerticalLayout {
+            width: parent.width;
+            spacing: Theme.space-4;
+
+            for program in root.programs: ProgramRow {
+                program: program;
+                can-rename: root.list == ProgramList.games;
+                renaming: root.renaming == program.exe;
+                rename => { root.renaming = program.exe; }
+                renamed(name) => {
+                    root.renaming = "";
+                    root.typed();
+                    Preferences.rename-game(program.exe, name);
+                }
+                cancelled => {
+                    root.renaming = "";
+                    root.typed();
+                }
+                remove => { Preferences.remove-program(root.list, program.exe); }
+            }
+        }
+    }
+    ThinScrollBar {
+        x: parent.width - (view.x + self.width) / 2;
+        y: view.y;
+        height: view.height;
+        visible-length: view.height;
+        content-length: view.content-height;
+        offset <=> view.content-y;
+    }
+
+    add-button := TextButton {
+        x: Theme.space-20;
+        y: parent.height - self.height - Theme.space-20;
+        text: root.add-text;
+        // Before the click, so the list does not change while it opens.
+        hovered => { Preferences.list-programs(); }
+        clicked => {
+            root.add({ left: self.absolute-position.x, bottom: self.absolute-position.y + self.height, width: self.width });
+        }
+    }
+}
+
+export component GamesPage inherits HorizontalLayout {
+    callback open-list(OpenList, Opener);
+    // A name field closed and no longer has the focus.
+    callback typed();
+
+    spacing: Theme.space-16;
+
+    init => { Preferences.list-programs(); }
+
+    ProgramsTile {
+        list: ProgramList.games;
+        programs: Preferences.added-games;
+        title: @tr("Added games");
+        caption: @tr("Clips get their own folder");
+        empty-text: @tr("No games added");
+        add-text: @tr("Add game");
+        add(opener) => {
+            root.open-list(OpenList.games, opener);
+        }
+        typed => { root.typed(); }
+    }
+    ProgramsTile {
+        list: ProgramList.ignored;
+        programs: Preferences.ignored-programs;
+        title: @tr("Not a game");
+        caption: @tr("Clips go to Desktop");
+        empty-text: @tr("No programs added");
+        add-text: @tr("Add program");
+        add(opener) => {
+            root.open-list(OpenList.ignored, opener);
+        }
+    }
+}
+
+// The programs that are open right now, or a file to choose, over everything else.
+export component OpenPrograms inherits DropList {
+    in property <ProgramList> list;
+
+    at-left: true;
+    upward: true;
+    list-width: Theme.programs-list-width;
+    count: root.file-item + 1;
+    choose(item) => {
+        if item == root.file-item {
+            Preferences.pick-program(root.list);
+        } else {
+            Preferences.add-program(root.list, Preferences.open-programs[item].exe);
+        }
+        root.close();
+    }
+
+    property <int> file-item: Preferences.open-programs.length;
+
+    if Preferences.open-programs.length > 0: Rectangle {
+        height: Theme.list-header-height;
+
+        Text {
+            x: Theme.space-12 - Theme.list-padding;
+            height: parent.height;
+            text: @tr("Open right now");
+            color: Theme.muted;
+            font-size: Theme.caption-size;
+            vertical-alignment: center;
+        }
+    }
+    if Preferences.open-programs.length > 0: Rectangle {
+        height: min(programs.preferred-height, Theme.list-max-rows-height);
+
+        property <int> stepped-to: root.stepped-to;
+        changed stepped-to => {
+            if self.stepped-to >= 0 && self.stepped-to < root.file-item {
+                view.content-y = clamp(view.content-y, self.height - (self.stepped-to + 1) * Theme.list-tall-row-height, -self.stepped-to * Theme.list-tall-row-height);
+            }
+        }
+
+        view := Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-width: self.width;
+            content-height: programs.preferred-height;
+
+            programs := VerticalLayout {
+                width: parent.width;
+
+                for program[index] in Preferences.open-programs: ListItem {
+                    title: program.name;
+                    detail: program.exe;
+                    icon: program.icon;
+                    letter: program.letter;
+                    current: root.current == index;
+                    hovered => { root.hover(index); }
+                    clicked => { root.choose(index); }
+                }
+            }
+        }
+        ThinScrollBar {
+            x: parent.width - self.width;
+            height: parent.height;
+            visible-length: view.height;
+            content-length: view.content-height;
+            offset <=> view.content-y;
+        }
+    }
+    if Preferences.open-programs.length > 0: ListDivider { }
+    ListItem {
+        title: @tr("Choose a file");
+        current: root.current == root.file-item;
+        hovered => { root.hover(root.file-item); }
+        clicked => { root.choose(root.file-item); }
+    }
+}

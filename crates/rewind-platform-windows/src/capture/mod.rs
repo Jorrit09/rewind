@@ -11,6 +11,7 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 
 pub use texture::GpuFrame;
 
+use crate::com::keep_loaded;
 use session::Session;
 
 #[derive(Debug, thiserror::Error)]
@@ -55,6 +56,7 @@ impl Capture for WgcCapture {
             return Err(CaptureError::AlreadyRunning);
         }
         self.stop();
+        keep_loaded();
         if !session::is_supported() {
             return Err(CaptureError::Unsupported);
         }

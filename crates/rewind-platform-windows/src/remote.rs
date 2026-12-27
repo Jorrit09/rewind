@@ -7,8 +7,8 @@ use rewind_core::update::version_from_code;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, DefWindowProcW, DestroyWindow, FindWindowExW, FindWindowW,
-    PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WINDOW_EX_STYLE, WM_APP, WM_CLOSE,
-    WS_POPUP,
+    GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, SMTO_ABORTIFHUNG,
+    SendMessageTimeoutW, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -20,10 +20,12 @@ pub(crate) const WM_ASK_STATUS: u32 = WM_APP + 3;
 pub(crate) const WM_SET_PAUSED: u32 = WM_APP + 4;
 pub(crate) const WM_ASK_UPDATE: u32 = WM_APP + 5;
 pub(crate) const WM_INSTALL_UPDATE: u32 = WM_APP + 6;
+pub(crate) const WM_ASK_MONITOR: u32 = WM_APP + 7;
 /// The app's hidden window, which hears from the recorder and from a second start.
 const APP_CLASS: PCWSTR = w!("RewindApp");
 const WM_STATUS_CHANGED: u32 = WM_APP + 1;
 const WM_SHOW: u32 = WM_APP + 2;
+const WM_SHOW_SETTINGS: u32 = WM_APP + 8;
 const ANSWER_WITHIN: Duration = Duration::from_millis(500);
 /// Starting the installer can take a while, as a virus scanner may check it first.
 const INSTALL_WITHIN: Duration = Duration::from_secs(10);
@@ -32,6 +34,7 @@ const INSTALL_WITHIN: Duration = Duration::from_secs(10);
 pub enum AppMessage {
     RecorderChanged,
     Show,
+    ShowSettings,
     Quit,
 }
 
@@ -57,6 +60,23 @@ pub fn set_recorder_paused(paused: bool) -> bool {
     recorder().is_some_and(|window| post(window, WM_SET_PAUSED, usize::from(paused)))
 }
 
+/// The `MonitorId::code` of the monitor the running recorder records.
+pub fn recorder_monitor() -> Option<u32> {
+    ask_monitor(recorder()?)
+}
+
+/// Whether a window of the app is in front.
+pub fn app_in_front() -> bool {
+    let process = |window: HWND| {
+        let mut process = 0;
+        unsafe { GetWindowThreadProcessId(window, Some(&raw mut process)) };
+        process
+    };
+    let front = process(unsafe { GetForegroundWindow() });
+    front != 0
+        && unsafe { FindWindowW(APP_CLASS, PCWSTR::null()) }.is_ok_and(|app| process(app) == front)
+}
+
 /// The downloaded version that the running recorder can install.
 pub fn recorder_update() -> Option<String> {
     ask_update(recorder()?)
@@ -70,6 +90,12 @@ pub fn install_recorder_update() -> bool {
 
 pub(crate) fn ask_status(window: HWND) -> Option<RecorderStatus> {
     ask(window, WM_ASK_STATUS, ANSWER_WITHIN).and_then(RecorderStatus::from_code)
+}
+
+pub(crate) fn ask_monitor(window: HWND) -> Option<u32> {
+    ask(window, WM_ASK_MONITOR, ANSWER_WITHIN)
+        .and_then(|code| u32::try_from(code).ok())
+        .filter(|code| *code != 0)
 }
 
 pub(crate) fn ask_update(window: HWND) -> Option<String> {
@@ -96,14 +122,25 @@ fn ask(window: HWND, message: u32, within: Duration) -> Option<usize> {
     (answered.0 != 0).then_some(answer)
 }
 
-pub(crate) fn announce_status() {
+/// Has the app look again at what the recorder does and at the settings.
+pub fn announce_status() {
     tell_app(WM_STATUS_CHANGED);
 }
 
 /// Brings the running app to the front, for a second start of it.
 pub fn show_running_app() -> bool {
+    bring_up_app(WM_SHOW)
+}
+
+/// Brings the running app to the front with its settings open. Returns false when the app
+/// is not running.
+pub(crate) fn show_app_settings() -> bool {
+    bring_up_app(WM_SHOW_SETTINGS)
+}
+
+fn bring_up_app(message: u32) -> bool {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    tell_app(WM_SHOW)
+    tell_app(message)
 }
 
 /// Asks a running app to close. Returns false when none is running.
@@ -166,6 +203,7 @@ unsafe extern "system" fn window_proc(
     let heard = match message {
         WM_STATUS_CHANGED => AppMessage::RecorderChanged,
         WM_SHOW => AppMessage::Show,
+        WM_SHOW_SETTINGS => AppMessage::ShowSettings,
         WM_CLOSE => AppMessage::Quit,
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     };
@@ -180,8 +218,6 @@ unsafe extern "system" fn window_proc(
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::channel;
-
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
     use super::*;
 
@@ -203,6 +239,7 @@ mod tests {
         for (message, expected) in [
             (WM_STATUS_CHANGED, AppMessage::RecorderChanged),
             (WM_SHOW, AppMessage::Show),
+            (WM_SHOW_SETTINGS, AppMessage::ShowSettings),
             (WM_CLOSE, AppMessage::Quit),
         ] {
             assert!(post(window, message, 0));

@@ -1,0 +1,32 @@
+import { Theme } from "../theme.slint";
+import { Card } from "card.slint";
+
+// One setting with a picture of it above its name.
+export component Tile inherits Card {
+    in property <string> title;
+    in property <string> caption;
+    in property <bool> problem;
+
+    height: Theme.tile-height;
+
+    Text {
+        y: Theme.tile-title-y;
+        width: parent.width;
+        text: root.title;
+        color: Theme.text;
+        font-weight: Theme.medium;
+        horizontal-alignment: center;
+    }
+    Text {
+        x: Theme.space-8;
+        y: Theme.tile-caption-y;
+        width: parent.width - 2 * Theme.space-8;
+        text: root.caption;
+        color: root.problem ? Theme.danger : Theme.muted;
+        font-size: Theme.caption-size;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+
+    @children
+}

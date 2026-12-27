@@ -1,0 +1,56 @@
+import { Theme } from "../theme.slint";
+import { Select } from "../components/select.slint";
+import { Toggle } from "../components/toggle.slint";
+import { DropList, ListItem, ListDivider, Opener } from "../components/drop-list.slint";
+import { Preferences } from "preferences.slint";
+
+export component MicrophoneControl inherits HorizontalLayout {
+    in property <bool> list-open;
+    callback open-list(Opener);
+
+    spacing: Theme.space-8;
+
+    if Preferences.microphone: Select {
+        label: @tr("Microphone");
+        text: Preferences.microphone-index >= 0 ? Preferences.microphones[Preferences.microphone-index]
+            : Preferences.microphone-index == -1 ? @tr("Windows default")
+            : @tr("Not connected");
+        open: root.list-open;
+        pressed(opener) => { root.open-list(opener); }
+    }
+    VerticalLayout {
+        alignment: center;
+
+        Toggle {
+            label: @tr("Microphone");
+            on: Preferences.microphone;
+            toggled(on) => { Preferences.set-microphone(on); }
+        }
+    }
+}
+
+export component MicrophoneList inherits DropList {
+    count: Preferences.microphones.length + 1;
+    chosen: Preferences.microphone-index + 1;
+    choose(item) => {
+        Preferences.choose-microphone(item - 1);
+        root.close();
+    }
+
+    ListItem {
+        title: @tr("Windows default");
+        detail: @tr("Follows your Windows choice");
+        checked: Preferences.microphone-index == -1;
+        current: root.current == 0;
+        hovered => { root.hover(0); }
+        clicked => { root.choose(0); }
+    }
+    if Preferences.microphones.length > 0: ListDivider { }
+    for name[index] in Preferences.microphones: ListItem {
+        title: name;
+        checked: Preferences.microphone-index == index;
+        current: root.current == index + 1;
+        hovered => { root.hover(index + 1); }
+        clicked => { root.choose(index + 1); }
+    }
+}

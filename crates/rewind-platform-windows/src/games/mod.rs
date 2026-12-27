@@ -1,11 +1,12 @@
 mod catalog;
+mod open;
 mod process;
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rewind_core::games::{FocusedGame, Game, GameRules, GameSource, PathKey, Signals, identify};
-use rewind_core::platform::GameDetector;
+use rewind_core::platform::{GameDetector, WindowId};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -13,13 +14,16 @@ use windows::Win32::UI::Shell::{
     QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, IsWindow, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS,
 };
 
 use crate::capture::monitor_id;
 use crate::elevation::process_runs_as_admin;
 use crate::win::MessageThread;
 use catalog::Catalog;
+
+pub use open::{Program, open_programs};
 
 #[derive(Debug, thiserror::Error)]
 #[error("cannot follow the foreground window: {0}")]
@@ -104,6 +108,11 @@ impl GameDetector for WinGameDetector {
     }
 }
 
+/// Whether a window is still open, also when it is minimized or behind others.
+pub fn window_exists(window: WindowId) -> bool {
+    unsafe { IsWindow(Some(HWND(window.0 as *mut _))) }.as_bool()
+}
+
 const SHELL_APPS: [&str; 6] = [
     "explorer.exe",
     "shellexperiencehost.exe",
@@ -151,6 +160,7 @@ impl Shared {
             game,
             monitor: monitor_id(monitor),
             runs_as_admin: process_runs_as_admin(pid).unwrap_or(false),
+            window: WindowId(window.0 as isize),
         })
     }
 

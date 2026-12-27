@@ -1,0 +1,47 @@
+import { Theme } from "../theme.slint";
+
+// One setting on a line: its name, what it does, and the control on the right.
+export component SettingRow inherits VerticalLayout {
+    in property <string> title;
+    in property <string> description;
+    in property <bool> last;
+
+    HorizontalLayout {
+        min-height: Theme.settings-row-height;
+        padding-top: Theme.space-12;
+        padding-bottom: Theme.space-12;
+        spacing: Theme.space-16;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: Theme.space-2;
+
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-weight: Theme.medium;
+            }
+            Text {
+                text: root.description;
+                color: Theme.muted;
+                font-size: Theme.caption-size;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+
+            HorizontalLayout {
+                spacing: Theme.space-8;
+
+                @children
+            }
+        }
+    }
+    if !root.last: Rectangle {
+        height: 1px;
+        background: Theme.selected;
+    }
+}

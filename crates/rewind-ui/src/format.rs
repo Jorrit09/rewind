@@ -1,3 +1,5 @@
+use std::path::Path;
+
 const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
 const STEP: f64 = 1024.0;
 const SHOWN_BELOW: f64 = 1000.0;
@@ -17,6 +19,30 @@ pub fn size_text(bytes: u64) -> String {
     } else {
         format!("{value:.1} {unit}")
     }
+}
+
+/// The letter that stands for a game or program without an icon.
+pub fn letter(name: &str) -> String {
+    name.chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_default()
+}
+
+/// A folder that fits in about `room` letters. Leaves out folders in the middle, as the
+/// drive and the last folders say the most.
+pub fn short_folder(folder: &Path, room: usize) -> String {
+    let full = folder.display().to_string();
+    let network = if full.starts_with("\\\\") { "\\\\" } else { "" };
+    let parts: Vec<&str> = full.split('\\').filter(|part| !part.is_empty()).collect();
+    if full.chars().count() <= room || parts.len() < 3 {
+        return full;
+    }
+    let shortest = parts.len() - 1;
+    (2..=shortest)
+        .map(|from| format!("{network}{}\\…\\{}", parts[0], parts[from..].join("\\")))
+        .find(|short| short.chars().count() <= room)
+        .unwrap_or_else(|| format!("…\\{}", parts[shortest]))
 }
 
 #[cfg(test)]
@@ -39,6 +65,25 @@ mod tests {
             (u64::MAX, "16777216 TB"),
         ] {
             assert_eq!(size_text(bytes), text, "{bytes}");
+        }
+    }
+
+    #[test]
+    fn long_folders_lose_their_middle() {
+        for (folder, short) in [
+            ("D:\\Clips", "D:\\Clips"),
+            ("D:\\", "D:\\"),
+            ("C:\\Users\\Sam\\Videos\\Rewind", "C:\\…\\Videos\\Rewind"),
+            (
+                "C:\\Users\\Sam\\A long folder name",
+                "…\\A long folder name",
+            ),
+            (
+                "\\\\server\\share\\games\\my clips",
+                "\\\\server\\…\\my clips",
+            ),
+        ] {
+            assert_eq!(short_folder(Path::new(folder), 20), short);
         }
     }
 }
