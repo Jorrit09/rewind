@@ -17,8 +17,25 @@ use windows::core::Result;
 
 use crate::event::OwnedEvent;
 
-const FORMAT: AudioFormat = AudioFormat::STANDARD;
+pub(super) const FORMAT: AudioFormat = AudioFormat::STANDARD;
+/// Windows converts between the device's own format and [`FORMAT`].
+pub(super) const STREAM_FLAGS: u32 = AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+    | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+    | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
 const BUFFER_TICKS: i64 = 2_000_000;
+
+pub(super) fn wave_format() -> WAVEFORMATEX {
+    let block = FORMAT.channels * 4;
+    WAVEFORMATEX {
+        wFormatTag: WAVE_FORMAT_IEEE_FLOAT as u16,
+        nChannels: FORMAT.channels,
+        nSamplesPerSec: FORMAT.sample_rate,
+        nAvgBytesPerSec: FORMAT.sample_rate * u32::from(block),
+        nBlockAlign: block,
+        wBitsPerSample: 32,
+        cbSize: 0,
+    }
+}
 
 pub(super) struct Client {
     id: String,
@@ -32,19 +49,7 @@ pub(super) struct Client {
 impl Client {
     pub fn open(device: &IMMDevice, id: String, kind: AudioSourceKind) -> Result<Self> {
         let audio: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }?;
-        let block = FORMAT.channels * 4;
-        let format = WAVEFORMATEX {
-            wFormatTag: WAVE_FORMAT_IEEE_FLOAT as u16,
-            nChannels: FORMAT.channels,
-            nSamplesPerSec: FORMAT.sample_rate,
-            nAvgBytesPerSec: FORMAT.sample_rate * u32::from(block),
-            nBlockAlign: block,
-            wBitsPerSample: 32,
-            cbSize: 0,
-        };
-        let mut flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK
-            | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
-            | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        let mut flags = STREAM_FLAGS;
         if kind == AudioSourceKind::SystemOutput {
             flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
         }
@@ -54,7 +59,7 @@ impl Client {
                 flags,
                 BUFFER_TICKS,
                 0,
-                &format,
+                &wave_format(),
                 None,
             )
         }?;

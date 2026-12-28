@@ -1,5 +1,5 @@
 mod backend;
-mod d3d11;
+pub(crate) mod d3d11;
 mod ffmpeg;
 
 use std::sync::Arc;

@@ -9,7 +9,7 @@ use slint::{ComponentHandle, Model, ModelRc};
 
 use super::{Request, toast};
 use crate::grid::{Card, Grid, Pictures, Shown};
-use crate::ui::{App, DateOrder, Section};
+use crate::ui::{App, DateOrder, Days, Playback, Section};
 
 pub fn connect(app: &App, requests: Sender<Request>) {
     let weak = app.as_weak();
@@ -25,10 +25,11 @@ pub fn connect(app: &App, requests: Sender<Request>) {
             if let Some(Some(strip)) = hovered {
                 app.set_hover_strip(strip);
             }
+            app.global::<Playback>().invoke_list_changed();
         });
     }));
     app.set_strip_frames(i32::try_from(STRIP_FRAMES).unwrap_or(0));
-    app.set_date_order(match date_order() {
+    app.global::<Days>().set_date_order(match date_order() {
         naming::DateOrder::DayMonth => DateOrder::DayMonth,
         naming::DateOrder::MonthDay => DateOrder::MonthDay,
         naming::DateOrder::YearFirst => DateOrder::YearFirst,
@@ -70,7 +71,7 @@ pub fn connect(app: &App, requests: Sender<Request>) {
                 return;
             }
             let name = safe_name(&name);
-            with_grid(&app, |grid| grid.set_title(&clip, &name));
+            change_grid(&app, |grid| grid.set_title(&clip, &name));
             let _ = requests.send(Request::Rename(PathBuf::from(clip.as_str()), name));
         }
     });
@@ -152,9 +153,10 @@ fn change_grid(app: &App, change: impl FnOnce(&Grid)) {
     }) {
         app.set_sticky_row(sticky);
     }
+    app.global::<Playback>().invoke_list_changed();
 }
 
-fn with_grid<T>(app: &App, use_grid: impl FnOnce(&Grid) -> T) -> Option<T> {
+pub fn with_grid<T>(app: &App, use_grid: impl FnOnce(&Grid) -> T) -> Option<T> {
     let rows = app.get_rows();
     rows.as_any().downcast_ref::<Grid>().map(use_grid)
 }

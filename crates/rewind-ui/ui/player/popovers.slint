@@ -1,0 +1,173 @@
+import { Theme, Easing } from "../theme.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { Popover } from "../components/popover.slint";
+import { PressArea } from "../components/press-area.slint";
+import { Slider } from "../components/slider.slint";
+import { Playback, PlayerPopover } from "playback.slint";
+
+component PlayerPopoverBase inherits Popover {
+    anchor: Playback.popover-anchor;
+    upward: true;
+    solid: true;
+    opener-height: Theme.player-bar-height;
+    gap: Theme.space-8;
+    surface-width: Theme.player-popover-width;
+    close => { Playback.popover = PlayerPopover.none; }
+}
+
+component SoundRow inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> label;
+    in property <float> value;
+    callback moved(float);
+
+    height: Theme.sound-row-height;
+    spacing: Theme.space-8;
+
+    Image {
+        width: Theme.icon-size;
+        source: root.icon;
+        image-fit: contain;
+        colorize: Theme.text;
+    }
+    Text {
+        width: Theme.sound-label-width;
+        text: root.label;
+        color: Theme.text;
+        font-weight: Theme.medium;
+        vertical-alignment: center;
+    }
+    Slider {
+        horizontal-stretch: 1;
+        label: root.label;
+        value: root.value;
+        moved(value) => { root.moved(value); }
+    }
+}
+
+component SoundPopover inherits PlayerPopoverBase {
+    surface-height: rows.preferred-height;
+
+    rows := VerticalLayout {
+        padding-left: Theme.space-16;
+        padding-right: Theme.space-16;
+        padding-top: Theme.space-6;
+        padding-bottom: Theme.space-6;
+
+        SoundRow {
+            icon: @image-url("../icons/volume.svg");
+            label: Playback.sound-tracks > 1 ? @tr("Game") : @tr("Sound");
+            value: Playback.game-volume;
+            moved(value) => {
+                Playback.game-volume = value;
+                Playback.change-volume(0, value);
+            }
+        }
+        if Playback.sound-tracks > 1: SoundRow {
+            icon: @image-url("../icons/microphone.svg");
+            label: @tr("Microphone");
+            value: Playback.microphone-volume;
+            moved(value) => {
+                Playback.microphone-volume = value;
+                Playback.change-volume(1, value);
+            }
+        }
+    }
+}
+
+component SpeedChoice inherits Rectangle {
+    in property <float> speed;
+    property <bool> chosen: Playback.speed == root.speed;
+
+    height: Theme.player-button-size;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-md;
+    background: root.chosen ? Theme.choice : area.has-hover ? Theme.selected : transparent;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: button;
+    accessible-label: label.text;
+    accessible-action-default => { Playback.change-speed(root.speed); }
+
+    label := Text {
+        text: @tr("{}×", root.speed);
+        color: root.chosen || area.has-hover ? Theme.text : Theme.muted;
+        font-weight: Theme.medium;
+    }
+    area := PressArea {
+        clicked => { Playback.change-speed(root.speed); }
+    }
+}
+
+component SpeedPopover inherits PlayerPopoverBase {
+    surface-height: rows.preferred-height;
+
+    rows := VerticalLayout {
+        padding: Theme.space-8;
+        spacing: Theme.space-8;
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+
+            for speed in [0.25, 0.5, 1, 1.5, 2]: SpeedChoice {
+                speed: speed;
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        HorizontalLayout {
+            padding-left: Theme.space-8;
+            spacing: Theme.space-4;
+
+            Text {
+                horizontal-stretch: 1;
+                text: @tr("Frame by frame");
+                color: Theme.text;
+                font-weight: Theme.medium;
+                vertical-alignment: center;
+            }
+            IconButton {
+                size: Theme.player-button-size;
+                icon: @image-url("../icons/chevron-left.svg");
+                icon-color: Theme.text;
+                label: @tr("Previous frame");
+                clicked => { Playback.step(false); }
+            }
+            IconButton {
+                size: Theme.player-button-size;
+                icon: @image-url("../icons/chevron-right.svg");
+                icon-color: Theme.text;
+                label: @tr("Next frame");
+                clicked => { Playback.step(true); }
+            }
+        }
+    }
+}
+
+// The popovers of the control bar, on top of everything.
+export component PlayerPopovers inherits Rectangle {
+    property <float> sound-presence: Playback.popover == PlayerPopover.sound ? 1 : 0;
+    property <float> speed-presence: Playback.popover == PlayerPopover.speed ? 1 : 0;
+    animate sound-presence {
+        duration: Playback.popover == PlayerPopover.sound ? Theme.popover-duration : Theme.popover-close-duration;
+        easing: Easing.popover;
+    }
+    animate speed-presence {
+        duration: Playback.popover == PlayerPopover.speed ? Theme.popover-duration : Theme.popover-close-duration;
+        easing: Easing.popover;
+    }
+
+    if Playback.popover == PlayerPopover.sound || root.sound-presence > 0: SoundPopover {
+        width: root.width;
+        height: root.height;
+        shown: Playback.popover == PlayerPopover.sound;
+        presence: root.sound-presence;
+    }
+    if Playback.popover == PlayerPopover.speed || root.speed-presence > 0: SpeedPopover {
+        width: root.width;
+        height: root.height;
+        shown: Playback.popover == PlayerPopover.speed;
+        presence: root.speed-presence;
+    }
+}

@@ -6,9 +6,14 @@ export component PressArea inherits TouchArea {
         focus-on-click: false;
     }
 
+    // For who handles `pointer-event` itself, which replaces the one here.
+    public function take-focus() {
+        sink.focus();
+    }
+
     pointer-event(event) => {
         if event.kind == PointerEventKind.down {
-            sink.focus();
+            root.take-focus();
         }
     }
 }

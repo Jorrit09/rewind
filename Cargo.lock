@@ -3759,14 +3759,14 @@ dependencies = [
 
 [[package]]
 name = "rewind-build"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "embed-resource",
 ]
 
 [[package]]
 name = "rewind-core"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "dirs",
  "serde",
@@ -3782,7 +3782,7 @@ dependencies = [
 
 [[package]]
 name = "rewind-library"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "rewind-core",
  "rusqlite",
@@ -3793,7 +3793,7 @@ dependencies = [
 
 [[package]]
 name = "rewind-media"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "rewind-core",
  "rewind-platform-windows",
@@ -3805,7 +3805,7 @@ dependencies = [
 
 [[package]]
 name = "rewind-platform-windows"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "rewind-core",
  "tempfile",
@@ -3818,7 +3818,7 @@ dependencies = [
 
 [[package]]
 name = "rewind-recorder"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "rewind-build",
  "rewind-core",
@@ -3831,7 +3831,7 @@ dependencies = [
 
 [[package]]
 name = "rewind-ui"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "image",
  "rewind-build",

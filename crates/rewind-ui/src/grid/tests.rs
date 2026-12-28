@@ -24,6 +24,7 @@ fn named(day: Option<LocalTime>, clip: &str) -> Card {
         title: "clip".into(),
         details: SharedString::default(),
         details_in_game: SharedString::default(),
+        details_without_size: SharedString::default(),
         duration: SharedString::default(),
         seconds: 0.0,
         favorite: false,

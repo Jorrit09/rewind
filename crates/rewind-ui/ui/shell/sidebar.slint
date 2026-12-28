@@ -50,6 +50,8 @@ export component Sidebar inherits VerticalLayout {
     out property <string> shown-size: root.section == Section.all ? root.all-size
         : root.section == Section.favorites ? ""
         : root.section-entry.size;
+    // A section was clicked, also the one that already shows.
+    callback chosen();
     callback open-settings();
     callback set-paused(bool);
     callback explain();
@@ -93,7 +95,10 @@ export component Sidebar inherits VerticalLayout {
         count: root.all-clips;
         compact: root.compact;
         selected: root.section == Section.all;
-        clicked => { root.section = Section.all; }
+        clicked => {
+            root.section = Section.all;
+            root.chosen();
+        }
 
         NavIcon {
             source: @image-url("../icons/film.svg");
@@ -106,7 +111,10 @@ export component Sidebar inherits VerticalLayout {
         count: root.favorites;
         compact: root.compact;
         selected: root.section == Section.favorites;
-        clicked => { root.section = Section.favorites; }
+        clicked => {
+            root.section = Section.favorites;
+            root.chosen();
+        }
 
         NavIcon {
             source: @image-url("../icons/star.svg");
@@ -154,6 +162,7 @@ export component Sidebar inherits VerticalLayout {
                         root.section = Section.game;
                         root.section-game = game.folder;
                         root.section-entry = game;
+                        root.chosen();
                     }
 
                     if game.desktop: NavIcon {

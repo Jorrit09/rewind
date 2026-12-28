@@ -20,6 +20,7 @@ mod hotkeys;
 mod icon;
 mod instance;
 mod picker;
+mod player;
 mod region;
 mod registry;
 mod remote;
@@ -35,7 +36,7 @@ mod watch;
 mod win;
 
 pub use activity::{CpuMeter, fullscreen_app, on_battery, own_window_in_front};
-pub use audio::{AudioError, WasapiAudio};
+pub use audio::{AudioError, WasapiAudio, WasapiPlayback};
 pub use autostart::{AutostartError, StartupListAutostart, TaskSchedulerAutostart};
 pub use banner::{Banner, BannerPoster};
 pub use capture::{CaptureError, GpuFrame, WgcCapture};
@@ -52,6 +53,7 @@ pub use hotkeys::{KeyListener, WinHotkeys};
 pub use icon::{IconImage, exe_icon};
 pub use instance::{InstanceLock, instance_running, single_instance};
 pub use picker::{pick_folder, pick_program};
+pub use player::{VideoDevice, VideoScreen, keep_screen_on};
 pub use region::date_order;
 pub use remote::{
     AppListener, AppMessage, announce_status, app_in_front, ask_app_to_quit, ask_running_to_quit,

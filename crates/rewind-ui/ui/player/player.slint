@@ -1,0 +1,147 @@
+import { Theme } from "../theme.slint";
+import { Days } from "../components/day-heading.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { PressArea } from "../components/press-area.slint";
+import { RenameField } from "../components/rename-field.slint";
+import { ControlBar } from "control-bar.slint";
+import { Playback } from "playback.slint";
+import { VideoView } from "video-view.slint";
+
+component Header inherits HorizontalLayout {
+    in property <bool> menu-open;
+    in-out property <bool> renaming;
+    callback set-favorite(bool);
+    callback rename(string);
+    callback open-menu(Point);
+
+    height: Theme.player-header-height;
+    spacing: Theme.space-12;
+
+    VerticalLayout {
+        alignment: center;
+
+        IconButton {
+            size: Theme.player-button-size;
+            icon: @image-url("../icons/chevron-left.svg");
+            label: @tr("Back to the clips");
+            clicked => { Playback.leave(); }
+        }
+    }
+    PressArea {
+        horizontal-stretch: 1;
+        double-clicked => { root.renaming = true; }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: Theme.space-2;
+
+            Rectangle {
+                height: title.preferred-height;
+
+                title := Text {
+                    x: 0;
+                    width: parent.width;
+                    text: Playback.clip.title;
+                    color: Theme.text;
+                    font-size: Theme.heading-size;
+                    font-weight: Theme.semibold;
+                    overflow: elide;
+                    opacity: root.renaming ? 0 : 1;
+                }
+                if root.renaming: RenameField {
+                    width: parent.width;
+                    y: (parent.height - self.height) / 2;
+                    text: Playback.clip.title;
+                    accepted(name) => {
+                        root.renaming = false;
+                        if name != Playback.clip.title {
+                            root.rename(name);
+                        }
+                    }
+                    cancelled => { root.renaming = false; }
+                }
+            }
+            Text {
+                text: @tr("0 day, 1 time, game and size" => "{0} {1}", Days.name(Playback.clip.kind, Playback.clip.day, Playback.clip.month, Playback.clip.year), Playback.clip.details);
+                color: Theme.faint;
+                font-size: Theme.caption-size;
+                overflow: elide;
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+
+        HorizontalLayout {
+            spacing: Theme.space-4;
+
+            IconButton {
+                size: Theme.player-button-size;
+                icon: Playback.clip.favorite ? @image-url("../icons/star-fill.svg") : @image-url("../icons/star.svg");
+                icon-color: Playback.clip.favorite ? Theme.favorite : Theme.muted;
+                hover-color: Playback.clip.favorite ? Theme.favorite : Theme.text;
+                label: Playback.clip.favorite ? @tr("Remove from favorites") : @tr("Add to favorites");
+                clicked => { root.set-favorite(!Playback.clip.favorite); }
+            }
+            IconButton {
+                size: Theme.player-button-size;
+                icon: @image-url("../icons/more.svg");
+                label: @tr("More");
+                open: root.menu-open;
+                clicked => {
+                    root.open-menu({
+                        x: self.absolute-position.x + self.width,
+                        y: self.absolute-position.y + self.height,
+                    });
+                }
+            }
+        }
+    }
+}
+
+// Plays a clip where the list of clips was.
+export component Player inherits Rectangle {
+    in property <int> strip-frames;
+    in property <bool> menu-open;
+    in-out property <bool> renaming <=> header.renaming;
+    callback set-favorite(bool);
+    callback rename(string);
+    callback open-menu(Point);
+    callback open-in-folder();
+
+    property <length> room: self.width - 2 * Theme.space-24;
+    property <length> video-top: Theme.player-header-top + Theme.player-header-height + Theme.player-gap;
+    property <length> most-height: self.height - self.video-top - Theme.player-bar-height - 2 * Theme.player-bar-gap;
+    property <length> video-height: min(self.most-height, self.room / Playback.aspect);
+    property <length> left-over: self.most-height - self.video-height;
+    property <length> bar-gap: min(Theme.player-bar-gap-max, Theme.player-bar-gap + self.left-over / 2);
+    property <length> bar-top: self.height - self.bar-gap - Theme.player-bar-height;
+
+    header := Header {
+        x: Theme.space-24;
+        y: Theme.player-header-top;
+        width: root.room;
+        menu-open: root.menu-open;
+        set-favorite(on) => { root.set-favorite(on); }
+        rename(name) => { root.rename(name); }
+        open-menu(corner) => { root.open-menu(corner); }
+    }
+
+    view := VideoView {
+        x: Theme.space-24;
+        y: root.video-top;
+        width: root.room;
+        height: root.bar-top - root.bar-gap - self.y;
+        radius: Theme.radius-md;
+        in-view: !Playback.full-screen;
+        open-in-folder => { root.open-in-folder(); }
+    }
+
+    // Not wider than the video on a very wide window, where the timeline would be a long way off.
+    ControlBar {
+        x: (root.width - self.width) / 2;
+        y: root.bar-top;
+        width: min(root.room, max(Theme.player-bar-width, view.video-width));
+        strip-frames: root.strip-frames;
+    }
+}

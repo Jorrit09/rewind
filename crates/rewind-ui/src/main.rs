@@ -11,6 +11,8 @@ mod library;
 #[cfg(windows)]
 mod onboarding;
 #[cfg(windows)]
+mod player;
+#[cfg(windows)]
 mod settings;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod storage;
@@ -87,6 +89,8 @@ fn run() -> Result<(), slint::PlatformError> {
     app.on_close_window(|| {
         let _ = slint::quit_event_loop();
     });
+    #[cfg(windows)]
+    player::connect(&app);
     #[cfg(windows)]
     let _library = library::start(
         &app,

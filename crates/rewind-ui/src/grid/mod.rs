@@ -33,6 +33,7 @@ pub struct Card {
     pub title: SharedString,
     pub details: SharedString,
     pub details_in_game: SharedString,
+    pub details_without_size: SharedString,
     pub duration: SharedString,
     pub seconds: f32,
     pub favorite: bool,
@@ -50,8 +51,9 @@ impl Card {
             clip: clip.path.clone(),
             game: clip.game.clone(),
             title: clip.name.as_str().into(),
-            details: details_text(local, clip.game.as_deref(), &size).into(),
-            details_in_game: details_text(local, None, &size).into(),
+            details: details_text(local, clip.game.as_deref(), Some(&size)).into(),
+            details_in_game: details_text(local, None, Some(&size)).into(),
+            details_without_size: details_text(local, clip.game.as_deref(), None).into(),
             duration: duration.map(duration_text).unwrap_or_default().into(),
             seconds: duration.map_or(0.0, |d| d.as_secs_f32()),
             favorite: clip.favorite,
@@ -174,6 +176,27 @@ impl Grid {
         let card = self.all.borrow_mut().remove(index);
         self.rebuild(false);
         Some((card.title, self.pictures.get(&card.poster)))
+    }
+
+    /// The place in the shown list of a clip, which keeps its poster when it gets another name.
+    pub fn place_of(&self, clip: &Path, poster: &Path) -> Option<usize> {
+        find(&self.cards.borrow(), clip, poster)
+    }
+
+    /// A clip by its place in the shown list.
+    pub fn at_place(&self, place: usize) -> Option<Card> {
+        self.cards.borrow().get(place).cloned()
+    }
+
+    /// A clip that may not be in the shown list any more.
+    pub fn card_of(&self, clip: &Path, poster: &Path) -> Option<Card> {
+        let all = self.all.borrow();
+        find(&all, clip, poster).and_then(|index| all.get(index).cloned())
+    }
+
+    /// How the day of a clip is named: the kind of heading and the date in it.
+    pub fn day_of(&self, card: &Card) -> (i32, Option<LocalTime>) {
+        heading(card.day, self.today.get())
     }
 
     fn change_card(&self, clip: &str, change: impl Fn(&mut Card)) {
@@ -360,6 +383,11 @@ impl Model for Grid {
     fn as_any(&self) -> &dyn Any {
         self
     }
+}
+
+fn find(cards: &[Card], clip: &Path, poster: &Path) -> Option<usize> {
+    let by = |same: &dyn Fn(&Card) -> bool| cards.iter().position(same);
+    by(&|card| card.clip == clip).or_else(|| by(&|card| card.poster == poster))
 }
 
 /// The day the row at the top of the list belongs to; while a day's own heading is at the top,
