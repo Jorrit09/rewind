@@ -20,11 +20,19 @@ pub(super) struct Stream {
     thread: Option<JoinHandle<()>>,
 }
 
+pub(super) type Started = SyncSender<Result<(), AudioError>>;
+
 impl Stream {
     pub fn start(
         kind: AudioSourceKind,
         device: AudioDevice,
         sink: Box<dyn AudioSink>,
+    ) -> Result<Self, AudioError> {
+        Self::spawn(move |stop, started| run(kind, device, sink, stop, started))
+    }
+
+    pub fn spawn(
+        run: impl FnOnce(&OwnedEvent, Started) + Send + 'static,
     ) -> Result<Self, AudioError> {
         let stop = Arc::new(OwnedEvent::new(true)?);
         let (started, result) = sync_channel(1);
@@ -32,7 +40,7 @@ impl Stream {
             .name("audio-capture".to_owned())
             .spawn({
                 let stop = stop.clone();
-                move || run(kind, device, sink, &stop, started)
+                move || run(&stop, started)
             })
             .map_err(|e| windows::core::Error::new(E_FAIL, e.to_string()))?;
         match result.recv() {
@@ -65,7 +73,7 @@ impl Drop for Stream {
     }
 }
 
-const RETRY: Duration = Duration::from_secs(1);
+pub(super) const RETRY: Duration = Duration::from_secs(1);
 
 struct Endpoints {
     kind: AudioSourceKind,
@@ -186,7 +194,7 @@ fn run(
     device: AudioDevice,
     sink: Box<dyn AudioSink>,
     stop: &OwnedEvent,
-    started: SyncSender<Result<(), AudioError>>,
+    started: Started,
 ) {
     let _apartment = match Apartment::multi_threaded() {
         Ok(apartment) => apartment,

@@ -39,11 +39,18 @@ impl AudioFormat {
 
 const TICKS_PER_SECOND: u64 = 10_000_000;
 
-pub const GAME_TRACK: usize = 0;
+/// Everything the speakers play. The game and the rest are only apart while a game is open.
+pub const SYSTEM_TRACK: usize = 0;
 pub const MICROPHONE_TRACK: usize = 1;
+pub const GAME_TRACK: usize = 2;
+pub const OTHER_TRACK: usize = 3;
+pub const TRACK_COUNT: usize = 4;
 
-pub const MIXED_TRACK_NAME: &str = "Game and microphone";
+pub const MIXED_TRACK_NAME: &str = "All sound";
+/// The mix in clips from before the other sound had its own track.
+pub const OLD_MIXED_TRACK_NAME: &str = "Game and microphone";
 pub const GAME_TRACK_NAME: &str = "Game";
+pub const OTHER_TRACK_NAME: &str = "Other sound";
 pub const MICROPHONE_TRACK_NAME: &str = "Microphone";
 
 #[cfg(test)]

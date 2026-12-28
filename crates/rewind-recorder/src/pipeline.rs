@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use rewind_core::audio::AudioFormat;
+use rewind_core::audio::{AudioFormat, TRACK_COUNT};
 use rewind_core::banner::BannerMessage;
 use rewind_core::buffer::{AudioPacket, ReplayBuffer, VideoPacket};
 use rewind_core::config::Config;
@@ -25,7 +25,7 @@ use rewind_platform_windows::{
 };
 
 use crate::screen::Screen;
-use crate::sound::Microphone;
+use crate::sound::Sounds;
 use crate::stats::Stats;
 
 const RETRY_AFTER: Duration = Duration::from_secs(3);
@@ -54,7 +54,6 @@ pub struct Settings {
     pub vendor: GpuVendor,
     pub encoder: EncoderSettings,
     pub window: Duration,
-    pub audio_tracks: usize,
     pub output_dir: PathBuf,
     pub start_paused: bool,
     pub warn_admin_games: bool,
@@ -69,7 +68,7 @@ pub fn run(
     saver: &Saver,
     banner: Option<BannerPoster>,
     tray: Option<TrayPoster>,
-    microphone: &mut Microphone,
+    sounds: &mut Sounds,
 ) -> Ended {
     let mut pipeline = Pipeline {
         settings,
@@ -78,7 +77,7 @@ pub fn run(
         paused: false,
         reported: None,
         encoder_settings: settings.encoder,
-        buffer: ReplayBuffer::new(settings.window, settings.audio_tracks),
+        buffer: ReplayBuffer::new(settings.window, TRACK_COUNT),
         encoder: None,
         retry_at: None,
         packets: Vec::new(),
@@ -89,7 +88,7 @@ pub fn run(
     let mut game_screen: Option<(WindowId, MonitorId)> = None;
     let mut next_check = Instant::now() + CHECK_SCREEN_EVERY;
     if settings.start_paused {
-        microphone.stop();
+        sounds.stop();
         pipeline.pause(screen);
     }
     pipeline.report_status(screen);
@@ -102,6 +101,7 @@ pub fn run(
         };
         if Instant::now() >= next_check {
             next_check = Instant::now() + CHECK_SCREEN_EVERY;
+            sounds.game.stop_when_closed();
             let game_closed = game_screen
                 .take_if(|(window, _)| !window_exists(*window))
                 .is_some();
@@ -130,11 +130,11 @@ pub fn run(
             Input::SetPaused(false) => {
                 tracing::info!("recording resumed");
                 pipeline.paused = false;
-                microphone.start();
+                sounds.start();
                 pipeline.follow(screen, game_screen.as_ref().map(|(_, monitor)| monitor));
             }
             Input::SetPaused(true) => {
-                microphone.stop();
+                sounds.stop();
                 pipeline.pause(screen);
             }
             Input::Resumed => {
@@ -146,6 +146,10 @@ pub fn run(
             Input::Focus(focused, at) => {
                 if let Some(focused) = &focused {
                     pipeline.warn_if_admin(focused);
+                    sounds.game.follow(focused);
+                    if !pipeline.paused {
+                        sounds.game.start();
+                    }
                 }
                 let (game, monitor) = focused.map_or((None, None), |f| {
                     (Some(f.game), f.monitor.map(|monitor| (f.window, monitor)))

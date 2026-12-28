@@ -1,14 +1,42 @@
 use std::sync::mpsc::Sender;
 
-use rewind_core::audio::{AudioFormat, AudioStamper, MICROPHONE_TRACK};
+use rewind_core::audio::{AudioFormat, AudioStamper, GAME_TRACK, MICROPHONE_TRACK, OTHER_TRACK};
 use rewind_core::config::Config;
-use rewind_core::platform::{AudioDevice, AudioEvent, AudioSource, AudioSourceKind};
-use rewind_platform_windows::WasapiAudio;
+use rewind_core::games::{FocusedGame, GameSource};
+use rewind_core::platform::{
+    AudioDevice, AudioEvent, AudioSource, AudioSourceKind, ProcessId, ProgramSound, WindowId,
+};
+use rewind_platform_windows::{WasapiAudio, window_exists};
 
 use crate::pipeline::Input;
 
+/// What is recorded besides the sound of the speakers.
+pub struct Sounds {
+    pub game: GameSound,
+    microphone: Microphone,
+}
+
+impl Sounds {
+    pub fn new(config: &Config, inputs: &Sender<Input>) -> Self {
+        Self {
+            game: GameSound::new(inputs.clone()),
+            microphone: Microphone::new(config, inputs.clone()),
+        }
+    }
+
+    pub fn start(&mut self) {
+        self.microphone.start();
+        self.game.start();
+    }
+
+    pub fn stop(&mut self) {
+        self.microphone.stop();
+        self.game.stop();
+    }
+}
+
 /// The microphone track; closed while recording is paused so Windows stops showing it in use.
-pub struct Microphone {
+struct Microphone {
     source: WasapiAudio,
     device: Option<AudioDevice>,
     inputs: Sender<Input>,
@@ -63,12 +91,98 @@ impl Microphone {
     }
 }
 
+/// The sound of the open game apart from everything else that plays.
+pub struct GameSound {
+    game: WasapiAudio,
+    other: WasapiAudio,
+    open: Option<(ProcessId, WindowId)>,
+    inputs: Sender<Input>,
+}
+
+impl GameSound {
+    pub fn new(inputs: Sender<Input>) -> Self {
+        Self {
+            game: WasapiAudio::default(),
+            other: WasapiAudio::default(),
+            open: None,
+            inputs,
+        }
+    }
+
+    /// Remembers the game; `start` records it.
+    pub fn follow(&mut self, focused: &FocusedGame) {
+        if !replaces(self.open, focused, window_exists) {
+            return;
+        }
+        let same = self.open.is_some_and(|(open, _)| open == focused.process);
+        self.open = Some((focused.process, focused.window));
+        if !same {
+            self.stop();
+        }
+    }
+
+    pub fn start(&mut self) {
+        let Some((process, _)) = self.open else {
+            return;
+        };
+        if self.game.is_running() && self.other.is_running() {
+            return;
+        }
+        self.stop();
+        let started = self
+            .game
+            .start_program(
+                ProgramSound::Only(process),
+                Box::new(sink(self.inputs.clone(), GAME_TRACK)),
+            )
+            .and_then(|()| {
+                self.other.start_program(
+                    ProgramSound::AllExcept(process),
+                    Box::new(sink(self.inputs.clone(), OTHER_TRACK)),
+                )
+            });
+        if let Err(error) = started {
+            tracing::warn!("cannot record the game apart from other sound: {error}");
+            self.stop();
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.game.stop();
+        self.other.stop();
+    }
+
+    pub fn stop_when_closed(&mut self) {
+        if self
+            .open
+            .take_if(|(_, window)| !window_exists(*window))
+            .is_some()
+        {
+            self.stop();
+        }
+    }
+}
+
+/// A program that is only a game because it fills the screen does not replace an open game.
+fn replaces(
+    open: Option<(ProcessId, WindowId)>,
+    focused: &FocusedGame,
+    exists: impl Fn(WindowId) -> bool,
+) -> bool {
+    open.is_none_or(|(process, window)| {
+        process == focused.process
+            || focused.game.source != GameSource::Fullscreen
+            || !exists(window)
+    })
+}
+
 pub fn sink(inputs: Sender<Input>, track: usize) -> impl FnMut(AudioEvent<'_>) + Send {
     let mut stamper = AudioStamper::new(AudioFormat::STANDARD);
-    let source = if track == MICROPHONE_TRACK {
-        "microphone"
-    } else {
-        "audio output"
+    let source = match track {
+        MICROPHONE_TRACK => "microphone",
+        GAME_TRACK => "game",
+        OTHER_TRACK => "other sound",
+        _ => "audio output",
     };
     move |event| match event {
         AudioEvent::Chunk(chunk) => match stamper.stamp(&chunk) {
@@ -86,5 +200,41 @@ pub fn sink(inputs: Sender<Input>, track: usize) -> impl FnMut(AudioEvent<'_>) +
             tracing::warn!(source, "audio device lost, waiting for it to come back");
             stamper.resync();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use rewind_core::games::Game;
+
+    use super::*;
+
+    fn focused(process: u32, source: GameSource) -> FocusedGame {
+        FocusedGame {
+            game: Game {
+                name: "Game".to_owned(),
+                exe: PathBuf::from("game.exe"),
+                source,
+            },
+            monitor: None,
+            runs_as_admin: false,
+            window: WindowId(7),
+            process: ProcessId(process),
+        }
+    }
+
+    #[test]
+    fn an_open_game_keeps_its_track_when_a_program_fills_the_screen() {
+        let open = Some((ProcessId(1), WindowId(5)));
+        let video = focused(2, GameSource::Fullscreen);
+        assert!(!replaces(open, &video, |_| true));
+        assert!(replaces(open, &video, |_| false));
+        assert!(replaces(None, &video, |_| true));
+        assert!(replaces(open, &focused(2, GameSource::Steam), |_| true));
+        assert!(replaces(open, &focused(1, GameSource::Fullscreen), |_| {
+            true
+        }));
     }
 }

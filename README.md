@@ -29,7 +29,7 @@ Press the hotkey to save a clip. Clips go to `Videos\Rewind`, in a folder per ga
 Open Rewind from the Start menu or by clicking its tray icon. It keeps recording when you close the window.
 
 - Browse your clips by day or by game, and hover a clip to preview it.
-- Click a clip to play it. Drag the timeline to find a moment, and use the buttons for full screen, speed and the sound of the game and your microphone.
+- Click a clip to play it. Drag the timeline to find a moment, and use the buttons for full screen, speed and the sound of the game, other programs and your microphone.
 - In the player, use Space to pause, the arrow keys to skip, Ctrl with the arrow keys for the previous or next clip, `,` and `.` to go frame by frame, F for full screen and Esc to go back.
 - Click a clip's star to keep it in **Favorites**.
 - Right-click a clip to rename it, open its folder or move it to the trash.

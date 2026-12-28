@@ -13,7 +13,7 @@ use rewind_core::naming::CLIP_EXTENSION;
 use rsmpeg::ffi;
 
 use crate::encoder::VideoFormat;
-use crate::mux::{MuxError, write_mp4};
+use crate::mux::{MuxError, write_mp4_on};
 
 const MAX_SUFFIX: u32 = 1_000;
 
@@ -73,15 +73,17 @@ pub struct Saver {
 }
 
 impl Saver {
-    pub fn start(on_thread_start: impl FnOnce() + Send + 'static) -> io::Result<Self> {
+    pub fn start(on_thread_start: impl Fn() + Send + Sync + 'static) -> io::Result<Self> {
         let (jobs, queue) = channel::<(SaveRequest, SaveDone)>();
         let worker = std::thread::Builder::new()
             .name(SAVER_THREAD.to_owned())
             .spawn(move || {
                 on_thread_start();
                 for (request, done) in queue {
-                    let result = panic::catch_unwind(AssertUnwindSafe(|| save_now(&request)))
-                        .unwrap_or(Err(SaveError::Crashed));
+                    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+                        save_on(&request, &on_thread_start)
+                    }))
+                    .unwrap_or(Err(SaveError::Crashed));
                     done(result);
                 }
             })?;
@@ -111,11 +113,23 @@ impl Drop for Saver {
 }
 
 pub fn save_now(request: &SaveRequest) -> Result<PathBuf, SaveError> {
+    save_on(request, &|| {})
+}
+
+fn save_on(
+    request: &SaveRequest,
+    on_thread_start: &(dyn Fn() + Sync),
+) -> Result<PathBuf, SaveError> {
     fs::create_dir_all(&request.dir)?;
     let (partial, target) = reserve(&request.dir, &request.stem)?;
-    let written = write_mp4(&partial, &request.clip, request.audio_format)
-        .map_err(SaveError::from)
-        .and_then(|()| finish(&partial, &target));
+    let written = write_mp4_on(
+        &partial,
+        &request.clip,
+        request.audio_format,
+        on_thread_start,
+    )
+    .map_err(SaveError::from)
+    .and_then(|()| finish(&partial, &target));
     if let Err(error) = written {
         let _ = fs::remove_file(&partial);
         return Err(error);

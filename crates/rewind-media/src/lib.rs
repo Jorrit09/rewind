@@ -18,7 +18,7 @@ pub use encoder::{
 pub use icon::save_icon;
 pub use log::quiet_ffmpeg_logs;
 pub use mux::{MuxError, write_mp4};
-pub use player::{MAX_TRACKS, Player, PlayerError, Status, VideoFrame};
+pub use player::{Player, PlayerError, SoundTrack, Status, VideoFrame};
 pub use save::{SAVER_THREAD, SaveDone, SaveError, SaveRequest, Saver, save_now};
 pub use shrink::{ShrinkError, ShrinkSettings, is_shrunk, shrink, verify};
 pub use thumbnail::{PictureError, make_thumbnails};

@@ -1,7 +1,7 @@
 use std::ptr;
 
 use rewind_core::audio::AudioFormat;
-use rewind_core::platform::{AudioChunk, AudioEvent, AudioSink, AudioSourceKind};
+use rewind_core::platform::{AudioChunk, AudioEvent, AudioSink, AudioSourceKind, ProgramSound};
 use rewind_core::time::Timestamp;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Media::Audio::{
@@ -15,6 +15,7 @@ use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
 use windows::Win32::System::Com::CLSCTX_ALL;
 use windows::core::Result;
 
+use super::program;
 use crate::event::OwnedEvent;
 
 pub(super) const FORMAT: AudioFormat = AudioFormat::STANDARD;
@@ -53,6 +54,19 @@ impl Client {
         if kind == AudioSourceKind::SystemOutput {
             flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
         }
+        Self::start(audio, flags, id)
+    }
+
+    pub fn open_program(sound: ProgramSound) -> Result<Self> {
+        let audio = program::activate(sound)?;
+        Self::start(
+            audio,
+            STREAM_FLAGS | AUDCLNT_STREAMFLAGS_LOOPBACK,
+            String::new(),
+        )
+    }
+
+    fn start(audio: IAudioClient, flags: u32, id: String) -> Result<Self> {
         unsafe {
             audio.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,

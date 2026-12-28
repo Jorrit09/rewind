@@ -2,6 +2,11 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.7.1
+
+- **Turn the game down, not your friends** The game now has its own volume in new clips. Voice chat, music and everything else are under Other sound.
+- **Clips in the right folder** A game that was missed while it was starting is now found within a few seconds.
+
 ## 0.7.0
 
 - **Watch clips in Rewind** Click a clip to play it right away, also in full screen.

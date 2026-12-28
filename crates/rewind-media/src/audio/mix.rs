@@ -1,4 +1,6 @@
-use rewind_core::audio::{GAME_TRACK_NAME, MICROPHONE_TRACK_NAME, MIXED_TRACK_NAME};
+use rewind_core::audio::{
+    GAME_TRACK_NAME, MICROPHONE_TRACK_NAME, MIXED_TRACK_NAME, OTHER_TRACK_NAME,
+};
 
 const KNEE: f32 = 0.8;
 
@@ -8,29 +10,39 @@ pub(crate) struct NamedTrack {
     pub pcm: Vec<f32>,
 }
 
-/// With a microphone the mix comes first, as players pick the first track, followed by each
-/// source on its own for editing.
-pub(crate) fn arrange(game: Vec<f32>, microphone: Option<Vec<f32>>) -> Vec<NamedTrack> {
-    let Some(microphone) = microphone else {
-        return vec![NamedTrack {
-            name: GAME_TRACK_NAME,
-            pcm: game,
-        }];
+/// The sound of a clip, all of the same length.
+#[derive(Debug, Default)]
+pub(crate) struct Sources {
+    pub system: Vec<f32>,
+    /// The game and the other sound, when a game was open.
+    pub split: Option<(Vec<f32>, Vec<f32>)>,
+    pub microphone: Option<Vec<f32>>,
+}
+
+/// With more than one source the mix comes first, as players pick the first track, followed by
+/// each source on its own for editing.
+pub(crate) fn arrange(sources: Sources) -> Vec<NamedTrack> {
+    let named = |name, pcm| NamedTrack { name, pcm };
+    let Sources {
+        system,
+        split,
+        microphone,
+    } = sources;
+    let mut tracks = Vec::new();
+    let mixed = match &microphone {
+        Some(microphone) => Some(mix(&system, microphone)),
+        None => split.is_some().then(|| system.clone()),
     };
-    vec![
-        NamedTrack {
-            name: MIXED_TRACK_NAME,
-            pcm: mix(&game, &microphone),
-        },
-        NamedTrack {
-            name: GAME_TRACK_NAME,
-            pcm: game,
-        },
-        NamedTrack {
-            name: MICROPHONE_TRACK_NAME,
-            pcm: microphone,
-        },
-    ]
+    tracks.extend(mixed.map(|pcm| named(MIXED_TRACK_NAME, pcm)));
+    match split {
+        Some((game, other)) => {
+            tracks.push(named(GAME_TRACK_NAME, game));
+            tracks.push(named(OTHER_TRACK_NAME, other));
+        }
+        None => tracks.push(named(OTHER_TRACK_NAME, system)),
+    }
+    tracks.extend(microphone.map(|pcm| named(MICROPHONE_TRACK_NAME, pcm)));
+    tracks
 }
 
 fn mix(a: &[f32], b: &[f32]) -> Vec<f32> {
@@ -103,7 +115,11 @@ mod tests {
         };
         let game = fill_gaps(&[packet(0, 0.25), packet(10, 0.25)], format, at(0), at(20));
         let microphone = fill_gaps(&[packet(10, 0.5)], format, at(0), at(20));
-        let tracks = arrange(game, Some(microphone));
+        let tracks = arrange(Sources {
+            system: game,
+            microphone: Some(microphone),
+            ..Sources::default()
+        });
         assert!(tracks.iter().all(|t| t.pcm.len() == 1_920));
         assert_eq!(tracks[0].pcm[0], 0.25);
         assert_eq!(tracks[0].pcm[960], 0.75);
@@ -111,17 +127,49 @@ mod tests {
         assert_eq!(tracks[2].pcm[960], 0.5);
     }
 
-    #[test]
-    fn tracks_depend_on_the_microphone() {
-        let alone = arrange(vec![0.1], None);
-        assert_eq!(alone.len(), 1);
-        assert_eq!(alone[0].name, "Game");
+    fn names(tracks: &[NamedTrack]) -> Vec<&str> {
+        tracks.iter().map(|track| track.name).collect()
+    }
 
-        let both = arrange(vec![0.1, 0.2], Some(vec![0.3, 0.0]));
-        let names: Vec<_> = both.iter().map(|t| t.name).collect();
-        assert_eq!(names, ["Game and microphone", "Game", "Microphone"]);
-        assert_eq!(both[0].pcm, mix(&[0.1, 0.2], &[0.3, 0.0]));
-        assert_eq!(both[1].pcm, [0.1, 0.2]);
-        assert_eq!(both[2].pcm, [0.3, 0.0]);
+    #[test]
+    fn one_source_is_one_track() {
+        let tracks = arrange(Sources {
+            system: vec![0.1],
+            ..Sources::default()
+        });
+        assert_eq!(names(&tracks), ["Other sound"]);
+    }
+
+    #[test]
+    fn the_microphone_adds_a_mix() {
+        let tracks = arrange(Sources {
+            system: vec![0.1, 0.2],
+            split: None,
+            microphone: Some(vec![0.3, 0.0]),
+        });
+        assert_eq!(names(&tracks), ["All sound", "Other sound", "Microphone"]);
+        assert_eq!(tracks[0].pcm, mix(&[0.1, 0.2], &[0.3, 0.0]));
+        assert_eq!(tracks[1].pcm, [0.1, 0.2]);
+        assert_eq!(tracks[2].pcm, [0.3, 0.0]);
+    }
+
+    #[test]
+    fn a_game_gets_its_own_track() {
+        let sources = |microphone| Sources {
+            system: vec![0.5],
+            split: Some((vec![0.2], vec![0.3])),
+            microphone,
+        };
+        let alone = arrange(sources(None));
+        assert_eq!(names(&alone), ["All sound", "Game", "Other sound"]);
+        assert_eq!(alone[0].pcm, [0.5]);
+        let spoken = arrange(sources(Some(vec![0.1])));
+        assert_eq!(
+            names(&spoken),
+            ["All sound", "Game", "Other sound", "Microphone"]
+        );
+        assert_eq!(spoken[0].pcm, [0.6]);
+        assert_eq!(spoken[1].pcm, [0.2]);
+        assert_eq!(spoken[2].pcm, [0.3]);
     }
 }
