@@ -156,12 +156,76 @@ component SpeedPopover inherits PlayerPopoverBase {
     }
 }
 
-// The popovers of the control bar, on top of everything.
+component SaveChoice inherits Rectangle {
+    in property <string> text;
+    in property <string> explanation;
+    callback clicked();
+
+    border-radius: Theme.radius-md;
+    background: area.has-hover ? Theme.selected : transparent;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-description: root.explanation;
+    accessible-action-default => { root.clicked(); }
+
+    VerticalLayout {
+        padding-left: Theme.space-12;
+        padding-right: Theme.space-12;
+        padding-top: Theme.space-8;
+        padding-bottom: Theme.space-8;
+        spacing: Theme.space-2;
+
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-weight: Theme.medium;
+        }
+        Text {
+            text: root.explanation;
+            color: Theme.muted;
+            font-size: Theme.caption-size;
+        }
+    }
+    area := PressArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component SavePopover inherits PlayerPopoverBase {
+    upward: false;
+    opener-height: Theme.player-button-size;
+    surface-width: Theme.save-menu-width;
+    surface-height: rows.preferred-height;
+
+    rows := VerticalLayout {
+        padding: Theme.space-6;
+        spacing: Theme.space-2;
+
+        SaveChoice {
+            text: @tr("Save as new clip");
+            explanation: @tr("Keeps the original");
+            clicked => { Playback.save(false); }
+        }
+        SaveChoice {
+            text: @tr("Replace this clip");
+            explanation: @tr("Keeps only this part");
+            clicked => { Playback.save(true); }
+        }
+    }
+}
+
+// The popovers of the player, on top of everything.
 export component PlayerPopovers inherits Rectangle {
     property <float> sound-presence: Playback.popover == PlayerPopover.sound ? 1 : 0;
     property <float> speed-presence: Playback.popover == PlayerPopover.speed ? 1 : 0;
+    property <float> save-presence: Playback.popover == PlayerPopover.save ? 1 : 0;
     animate sound-presence {
         duration: Playback.popover == PlayerPopover.sound ? Theme.popover-duration : Theme.popover-close-duration;
+        easing: Easing.popover;
+    }
+    animate save-presence {
+        duration: Playback.popover == PlayerPopover.save ? Theme.popover-duration : Theme.popover-close-duration;
         easing: Easing.popover;
     }
     animate speed-presence {
@@ -180,5 +244,11 @@ export component PlayerPopovers inherits Rectangle {
         height: root.height;
         shown: Playback.popover == PlayerPopover.speed;
         presence: root.speed-presence;
+    }
+    if Playback.popover == PlayerPopover.save || root.save-presence > 0: SavePopover {
+        width: root.width;
+        height: root.height;
+        shown: Playback.popover == PlayerPopover.save;
+        presence: root.save-presence;
     }
 }

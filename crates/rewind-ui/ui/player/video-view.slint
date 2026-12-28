@@ -101,7 +101,7 @@ export component VideoView inherits Rectangle {
 
     previous := RoundButton {
         x: root.arrows-x + root.arrow-inset;
-        visible: Playback.clip.has-previous;
+        visible: Playback.clip.has-previous && !Playback.trimming;
         opacity: root.arrows ? 1 : 0;
         animate opacity { duration: Theme.hover-duration; }
         icon: @image-url("../icons/chevron-left.svg");
@@ -110,7 +110,7 @@ export component VideoView inherits Rectangle {
     }
     next := RoundButton {
         x: root.width - root.arrows-x - root.arrow-inset - self.width;
-        visible: Playback.clip.has-next;
+        visible: Playback.clip.has-next && !Playback.trimming;
         opacity: root.arrows ? 1 : 0;
         animate opacity { duration: Theme.hover-duration; }
         icon: @image-url("../icons/chevron-right.svg");

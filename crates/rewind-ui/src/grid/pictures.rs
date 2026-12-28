@@ -96,7 +96,7 @@ impl Pictures {
     }
 }
 
-fn decode(path: &Path) -> Decoded {
+pub fn decode(path: &Path) -> Decoded {
     let data = std::fs::read(path).ok()?;
     let picture = image::load_from_memory_with_format(&data, ImageFormat::Jpeg)
         .ok()?

@@ -3,8 +3,10 @@ import { Days } from "../components/day-heading.slint";
 import { IconButton } from "../components/icon-button.slint";
 import { PressArea } from "../components/press-area.slint";
 import { RenameField } from "../components/rename-field.slint";
+import { TextButton } from "../components/text-button.slint";
 import { ControlBar } from "control-bar.slint";
 import { Playback } from "playback.slint";
+import { SaveButton } from "save-button.slint";
 import { VideoView } from "video-view.slint";
 
 component Header inherits HorizontalLayout {
@@ -40,13 +42,23 @@ component Header inherits HorizontalLayout {
 
                 title := Text {
                     x: 0;
-                    width: parent.width;
+                    width: min(self.preferred-width, parent.width - star.width - Theme.space-4);
                     text: Playback.clip.title;
                     color: Theme.text;
                     font-size: Theme.heading-size;
                     font-weight: Theme.semibold;
                     overflow: elide;
                     opacity: root.renaming ? 0 : 1;
+                }
+                star := IconButton {
+                    x: title.width + Theme.space-4;
+                    size: Theme.star-button-size;
+                    visible: !root.renaming;
+                    icon: Playback.clip.favorite ? @image-url("../icons/star-fill.svg") : @image-url("../icons/star.svg");
+                    icon-color: Playback.clip.favorite ? Theme.favorite : Theme.muted;
+                    hover-color: Playback.clip.favorite ? Theme.favorite : Theme.text;
+                    label: Playback.clip.favorite ? @tr("Remove from favorites") : @tr("Add to favorites");
+                    clicked => { root.set-favorite(!Playback.clip.favorite); }
                 }
                 if root.renaming: RenameField {
                     width: parent.width;
@@ -75,14 +87,13 @@ component Header inherits HorizontalLayout {
         HorizontalLayout {
             spacing: Theme.space-4;
 
-            IconButton {
-                size: Theme.player-button-size;
-                icon: Playback.clip.favorite ? @image-url("../icons/star-fill.svg") : @image-url("../icons/star.svg");
-                icon-color: Playback.clip.favorite ? Theme.favorite : Theme.muted;
-                hover-color: Playback.clip.favorite ? Theme.favorite : Theme.text;
-                label: Playback.clip.favorite ? @tr("Remove from favorites") : @tr("Add to favorites");
-                clicked => { root.set-favorite(!Playback.clip.favorite); }
+            if Playback.trimming: TextButton {
+                height: Theme.player-button-size;
+                text: @tr("Cancel");
+                quiet: true;
+                clicked => { Playback.stop-trimming(); }
             }
+            if Playback.trimming: SaveButton { }
             IconButton {
                 size: Theme.player-button-size;
                 icon: @image-url("../icons/more.svg");
@@ -118,9 +129,9 @@ export component Player inherits Rectangle {
     property <length> bar-top: self.height - self.bar-gap - Theme.player-bar-height;
 
     header := Header {
-        x: Theme.space-24;
+        x: Theme.space-24 - Theme.player-overhang;
         y: Theme.player-header-top;
-        width: root.room;
+        width: root.room + 2 * Theme.player-overhang;
         menu-open: root.menu-open;
         set-favorite(on) => { root.set-favorite(on); }
         rename(name) => { root.rename(name); }
@@ -139,9 +150,9 @@ export component Player inherits Rectangle {
 
     // Not wider than the video on a very wide window, where the timeline would be a long way off.
     ControlBar {
-        x: (root.width - self.width) / 2;
+        x: (root.width - self.width + Theme.player-overhang) / 2;
         y: root.bar-top;
-        width: min(root.room, max(Theme.player-bar-width, view.video-width));
+        width: min(root.room, max(Theme.player-bar-width, view.video-width)) + Theme.player-overhang;
         strip-frames: root.strip-frames;
     }
 }

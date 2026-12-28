@@ -17,5 +17,6 @@ pub mod status;
 pub mod thumbnail;
 pub mod time;
 pub mod tray;
+pub mod unfinished;
 pub mod update;
 pub mod whats_new;

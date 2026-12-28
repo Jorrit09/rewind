@@ -81,6 +81,7 @@ export component App inherits Window {
     callback show-in-folder(string);
     callback trash-clip(string);
     callback restore-clip(string);
+    callback watch-clip(string);
     callback top-row-changed(int);
 
     animate onboarding-presence { duration: Theme.onboarding-duration; }
@@ -259,6 +260,7 @@ export component App inherits Window {
                         info: root.toast;
                         shown <=> root.toast-shown;
                         undo(clip) => { root.restore-clip(clip); }
+                        watch(clip) => { root.watch-clip(clip); }
                     }
                 }
             }

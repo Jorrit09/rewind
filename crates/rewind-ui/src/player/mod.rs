@@ -106,6 +106,23 @@ pub fn connect(app: &App) {
             }
         }
     });
+    playback.on_play_part({
+        let session = session.clone();
+        move |from, to| {
+            if let Some(engine) = &session.borrow().engine {
+                let part = (to > from).then(|| (f64::from(from), f64::from(to)));
+                engine.player.set_range(part);
+            }
+        }
+    });
+    playback.on_file_changed({
+        let (app, session) = (app.as_weak(), session.clone());
+        move |clip| {
+            if let Some(app) = app.upgrade() {
+                open_again(&app, &session, Path::new(clip.as_str()));
+            }
+        }
+    });
     playback.on_change_speed({
         let (app, session) = (app.as_weak(), session.clone());
         move |speed| {
@@ -173,8 +190,26 @@ fn open(app: &App, session: &Shared, place: usize, card: &Card) {
     playback.set_duration(card.seconds);
     playback.set_playing(started);
     playback.set_failed(!started);
+    playback.invoke_forget_part();
     playback.set_open(true);
     follow_list(app, session);
+}
+
+/// Shows the new version of the open clip from its start, playing when it was.
+fn open_again(app: &App, session: &Shared, clip: &Path) {
+    let session = session.borrow();
+    if session
+        .current
+        .as_ref()
+        .is_none_or(|open| open.clip != clip)
+    {
+        return;
+    }
+    let playback = app.global::<Playback>();
+    playback.invoke_forget_part();
+    if let Some(engine) = &session.engine {
+        engine.player.open(clip, playback.get_playing());
+    }
 }
 
 fn close(app: &App, session: &Shared) {
@@ -186,6 +221,7 @@ fn close(app: &App, session: &Shared) {
         }
     }
     let playback = app.global::<Playback>();
+    playback.invoke_forget_part();
     playback.set_open(false);
     playback.set_playing(false);
     playback.set_has_picture(false);

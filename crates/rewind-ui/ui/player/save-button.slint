@@ -1,0 +1,54 @@
+import { Theme } from "../theme.slint";
+import { PressArea } from "../components/press-area.slint";
+import { Playback, PlayerPopover } from "playback.slint";
+
+// Opens the choice between a new clip and replacing this one.
+export component SaveButton inherits Rectangle {
+    width: content.preferred-width;
+    height: Theme.player-button-size;
+    border-radius: Theme.radius-md;
+    background: area.has-hover || Playback.popover == PlayerPopover.save ? Theme.on-close : Theme.text;
+    opacity: Playback.can-save ? 1 : Theme.disabled-opacity;
+    accessible-role: button;
+    accessible-label: label.text;
+    accessible-enabled: Playback.can-save;
+    accessible-action-default => { root.choose(); }
+
+    function choose() {
+        if Playback.can-save {
+            Playback.popover-anchor = {
+                x: root.absolute-position.x + root.width,
+                y: root.absolute-position.y + root.height,
+            };
+            Playback.popover = PlayerPopover.save;
+        }
+    }
+
+    content := HorizontalLayout {
+        padding-left: Theme.space-12;
+        padding-right: Theme.space-8;
+        spacing: Theme.space-4;
+
+        label := Text {
+            text: Playback.saving ? @tr("Saving") : @tr("Save");
+            color: Theme.on-text;
+            font-weight: Theme.medium;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                source: @image-url("../icons/chevron-down.svg");
+                width: Theme.icon-size;
+                height: Theme.icon-size;
+                colorize: Theme.on-text;
+            }
+        }
+    }
+
+    area := PressArea {
+        enabled: Playback.can-save;
+        clicked => { root.choose(); }
+    }
+}

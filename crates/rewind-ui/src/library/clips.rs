@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
 
@@ -96,6 +96,20 @@ pub fn connect(app: &App, requests: Sender<Request>) {
     });
     app.on_restore_clip(move |clip| {
         let _ = requests.send(Request::Restore(PathBuf::from(clip.as_str())));
+    });
+    app.on_watch_clip({
+        let app = app.as_weak();
+        move |clip| {
+            let Some(app) = app.upgrade() else { return };
+            let listed = with_grid(&app, |grid| {
+                grid.place_of(Path::new(clip.as_str()), Path::new(""))
+            });
+            if listed.flatten().is_none() {
+                app.set_section(Section::All);
+                change_grid(&app, |grid| grid.show(Shown::All));
+            }
+            app.global::<Playback>().invoke_play(clip);
+        }
     });
     app.on_top_row_changed({
         let app = app.as_weak();

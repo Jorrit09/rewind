@@ -51,6 +51,32 @@ pub fn verify(original: &Path, shrunk: &Path) -> Result<(), ShrinkError> {
     )
 }
 
+/// What a part of a clip should turn out to be.
+pub(crate) struct Piece {
+    pub seconds: f64,
+    pub sounds: usize,
+}
+
+/// Checks that a part of a clip was written completely.
+pub(crate) fn verify_piece(clip: &Path, expected: &Piece) -> Result<(), ShrinkError> {
+    let mut input = AVFormatContextInput::open(&c_path(clip)?)?;
+    let summary = Summary::read(&mut input);
+    let duration_us = (expected.seconds * 1_000_000.0) as i64;
+    if summary.duration_us.abs_diff(duration_us) > DURATION_SLACK_US.unsigned_abs()
+        || summary.video_codecs.len() != 1
+        || summary.audio_codecs.len() != expected.sounds
+    {
+        return Err(ShrinkError::Mismatch(format!(
+            "{} µs with {} audio tracks instead of {duration_us} µs with {}",
+            summary.duration_us,
+            summary.audio_codecs.len(),
+            expected.sounds
+        )));
+    }
+    decodes_video(&mut input, 0)?;
+    decodes_video(&mut input, duration_us.saturating_sub(1_000_000).max(0))
+}
+
 /// Whether a clip is already AV1 with Opus audio, so shrinking it again gains little.
 pub fn is_shrunk(clip: &Path) -> Result<bool, ShrinkError> {
     let summary = Summary::read(&mut AVFormatContextInput::open(&c_path(clip)?)?);

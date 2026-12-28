@@ -65,27 +65,33 @@ export component ControlBar inherits HorizontalLayout {
     }
 
     height: Theme.player-bar-height;
-    spacing: Theme.space-12;
+    // The first button has room around its text already.
+    spacing: Theme.space-2;
 
-    PlayButton { }
-    Text {
-        width: root.time-width;
-        text: Clock.text(Math.floor(Playback.position));
-        color: Theme.text;
-        font-weight: Theme.medium;
-        horizontal-alignment: right;
-        vertical-alignment: center;
-    }
-    timeline := Timeline {
+    HorizontalLayout {
         horizontal-stretch: 1;
-        strip-frames: root.strip-frames;
-    }
-    Text {
-        width: root.time-width;
-        text: Playback.clip.duration != "" ? Playback.clip.duration : Clock.text(Math.floor(Playback.duration));
-        color: Theme.muted;
-        font-weight: Theme.medium;
-        vertical-alignment: center;
+        spacing: Theme.space-12;
+
+        PlayButton { }
+        Text {
+            width: root.time-width;
+            text: Clock.text(Math.floor(Playback.position));
+            color: Theme.text;
+            font-weight: Theme.medium;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        timeline := Timeline {
+            horizontal-stretch: 1;
+            strip-frames: root.strip-frames;
+        }
+        Text {
+            width: root.time-width;
+            text: Playback.clip.duration != "" ? Playback.clip.duration : Clock.text(Math.floor(Playback.duration));
+            color: Theme.muted;
+            font-weight: Theme.medium;
+            vertical-alignment: center;
+        }
     }
     VerticalLayout {
         alignment: center;
@@ -107,6 +113,22 @@ export component ControlBar inherits HorizontalLayout {
             }
             IconButton {
                 size: Theme.player-button-size;
+                icon: @image-url("../icons/scissors.svg");
+                icon-color: Theme.text;
+                label: Playback.trimming ? @tr("Stop trimming") : @tr("Trim");
+                active: Playback.trimming;
+                enabled: Playback.can-trim;
+                clicked => {
+                    if Playback.trimming {
+                        Playback.stop-trimming();
+                    } else {
+                        Playback.trim();
+                    }
+                }
+            }
+            IconButton {
+                size: Theme.player-button-size;
+                enabled: !Playback.trimming;
                 icon: Playback.full-screen ? @image-url("../icons/leave-full-screen.svg") : @image-url("../icons/full-screen.svg");
                 icon-color: Theme.text;
                 label: Playback.full-screen ? @tr("Leave full screen") : @tr("Full screen");

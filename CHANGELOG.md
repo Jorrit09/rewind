@@ -2,6 +2,12 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.8.0
+
+- **Keep the best part** Click the scissors in the player, drag the start and end, and save. It keeps the quality of your clip.
+- **New clip or replace** Save the part next to the original, or keep only that part. You can undo a replace.
+- **Hear and see your cut** Only the part you chose plays, over and over, until it is right.
+
 ## 0.7.1
 
 - **Turn the game down, not your friends** The game now has its own volume in new clips. Voice chat, music and everything else are under Other sound.

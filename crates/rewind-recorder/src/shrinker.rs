@@ -5,11 +5,10 @@ use std::time::{Duration, Instant};
 
 use rewind_core::config::ShrinkFps;
 use rewind_core::paths;
-use rewind_core::shrink::{
-    Activity, IdleRules, ShrinkJob, ShrinkOutcome, ShrinkQueue, leftover_files, shrinking_path,
-};
+use rewind_core::shrink::{Activity, IdleRules, ShrinkJob, ShrinkOutcome, ShrinkQueue};
 use rewind_core::thumbnail::Thumbnails;
 use rewind_core::tray;
+use rewind_core::unfinished::{leftover_files, shrinking_path};
 use rewind_media::{is_shrunk, verify};
 use rewind_platform_windows::{
     ChildProcess, CpuMeter, ReplaceError, fullscreen_app, on_battery, replace_file,
@@ -42,10 +41,16 @@ struct Progress {
 }
 
 struct Running {
-    clip: PathBuf,
-    output: PathBuf,
+    file: Shrinking,
     process: ChildProcess,
     started: Instant,
+}
+
+struct Shrinking {
+    clip: PathBuf,
+    output: PathBuf,
+    /// The pictures of the clip, named after its size and time, so they tell when it changes.
+    pictures: Option<Thumbnails>,
 }
 
 impl Shrinker {
@@ -127,7 +132,7 @@ impl Shrinker {
         let mut rules = IdleRules::default();
         let mut cpu = CpuMeter::default();
         let mut running: Option<Running> = None;
-        let mut replacing: Option<(PathBuf, PathBuf)> = None;
+        let mut replacing: Option<Shrinking> = None;
         let mut child_cpu = Duration::ZERO;
         loop {
             std::thread::sleep(TICK);
@@ -150,8 +155,8 @@ impl Shrinker {
             if let Some(mut current) = running.take() {
                 if !allowed {
                     current.process.stop();
-                    let _ = std::fs::remove_file(&current.output);
-                    tracing::info!(clip = %current.clip.display(), reason = reason(enabled, folder_changed, &activity), "shrinking stopped, it starts again later");
+                    let _ = std::fs::remove_file(&current.file.output);
+                    tracing::info!(clip = %current.file.clip.display(), reason = reason(enabled, folder_changed, &activity), "shrinking stopped, it starts again later");
                     self.progress().running = false;
                     child_cpu = Duration::ZERO;
                     continue;
@@ -173,8 +178,8 @@ impl Shrinker {
                 }
             }
 
-            if let Some((clip, output)) = replacing.take() {
-                replacing = self.replace(clip, output);
+            if let Some(file) = replacing.take() {
+                replacing = self.replace(file);
                 if replacing.is_some() {
                     continue;
                 }
@@ -223,6 +228,7 @@ impl Shrinker {
                 }
             }
             let output = shrinking_path(&clip);
+            let pictures = pictures_of(&clip);
             let job = ShrinkJob {
                 input: clip.clone(),
                 output: output.clone(),
@@ -233,8 +239,11 @@ impl Shrinker {
                     tracing::info!(clip = %clip.display(), "shrinking a clip");
                     self.progress().running = true;
                     Some(Running {
-                        clip,
-                        output,
+                        file: Shrinking {
+                            clip,
+                            output,
+                            pictures,
+                        },
                         process,
                         started: Instant::now(),
                     })
@@ -247,35 +256,45 @@ impl Shrinker {
         }
     }
 
-    fn finished(&self, run: Running, outcome: ShrinkOutcome) -> Option<(PathBuf, PathBuf)> {
+    fn finished(&self, run: Running, outcome: ShrinkOutcome) -> Option<Shrinking> {
         self.progress().running = false;
         let seconds = run.started.elapsed().as_secs();
+        let file = run.file;
         match outcome {
-            ShrinkOutcome::Shrunk => match verify(&run.clip, &run.output) {
+            ShrinkOutcome::Shrunk => match verify(&file.clip, &file.output) {
                 Ok(()) => {
-                    tracing::info!(clip = %run.clip.display(), seconds, "clip shrunk, replacing it");
-                    return Some((run.clip, run.output));
+                    tracing::info!(clip = %file.clip.display(), seconds, "clip shrunk, replacing it");
+                    return Some(file);
                 }
                 Err(error) => {
-                    tracing::warn!(clip = %run.clip.display(), "the shrunk clip did not pass the check: {error}");
-                    let _ = std::fs::remove_file(&run.output);
-                    self.give_up_once(&run.clip);
+                    tracing::warn!(clip = %file.clip.display(), "the shrunk clip did not pass the check: {error}");
+                    let _ = std::fs::remove_file(&file.output);
+                    self.give_up_once(&file.clip);
                 }
             },
             ShrinkOutcome::NotSmaller => {
-                tracing::info!(clip = %run.clip.display(), "the shrunk clip was not smaller, keeping the original");
-                self.leave_queue(&run.clip);
+                tracing::info!(clip = %file.clip.display(), "the shrunk clip was not smaller, keeping the original");
+                self.leave_queue(&file.clip);
             }
             ShrinkOutcome::Failed => {
-                let _ = std::fs::remove_file(&run.output);
-                self.give_up_once(&run.clip);
+                let _ = std::fs::remove_file(&file.output);
+                self.give_up_once(&file.clip);
             }
         }
         None
     }
 
-    fn replace(&self, clip: PathBuf, output: PathBuf) -> Option<(PathBuf, PathBuf)> {
-        let pictures = Thumbnails::of_clip(&paths::thumbnails_dir(), &clip).ok();
+    fn replace(&self, file: Shrinking) -> Option<Shrinking> {
+        let Shrinking {
+            clip,
+            output,
+            pictures,
+        } = file;
+        if pictures_of(&clip) != pictures {
+            tracing::info!(clip = %clip.display(), "the clip changed while it was shrunk, leaving it for now");
+            let _ = std::fs::remove_file(&output);
+            return None;
+        }
         match replace_file(&clip, &output) {
             Ok(()) => {
                 keep_pictures(pictures, &clip);
@@ -284,7 +303,11 @@ impl Shrinker {
                 self.leave_queue(&clip);
                 None
             }
-            Err(ReplaceError::InUse) => Some((clip, output)),
+            Err(ReplaceError::InUse) => Some(Shrinking {
+                clip,
+                output,
+                pictures,
+            }),
             Err(error) => {
                 tracing::warn!(clip = %clip.display(), "cannot replace the clip: {error}");
                 let _ = std::fs::remove_file(&output);
@@ -316,9 +339,12 @@ impl Shrinker {
     }
 }
 
+fn pictures_of(clip: &Path) -> Option<Thumbnails> {
+    Thumbnails::of_clip(&paths::thumbnails_dir(), clip).ok()
+}
+
 fn keep_pictures(before: Option<Thumbnails>, clip: &Path) {
-    let after = Thumbnails::of_clip(&paths::thumbnails_dir(), clip);
-    if let (Some(before), Ok(after)) = (before, after)
+    if let (Some(before), Some(after)) = (before, pictures_of(clip))
         && before.exist()
         && let Err(error) = before.move_to(&after)
     {
@@ -345,9 +371,9 @@ fn reason(enabled: bool, folder_changed: bool, activity: &Activity) -> &'static 
 fn remove_leftovers(clips_dir: &Path) {
     for leftover in leftover_files(clips_dir) {
         match std::fs::remove_file(&leftover) {
-            Ok(()) => tracing::info!(file = %leftover.display(), "removed a half-shrunk clip"),
+            Ok(()) => tracing::info!(file = %leftover.display(), "removed a half-written clip"),
             Err(error) => {
-                tracing::warn!(file = %leftover.display(), "cannot remove a half-shrunk clip: {error}")
+                tracing::warn!(file = %leftover.display(), "cannot remove a half-written clip: {error}")
             }
         }
     }

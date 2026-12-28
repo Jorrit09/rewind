@@ -9,6 +9,47 @@ component Tick inherits Rectangle {
     border-radius: self.width / 2;
 }
 
+// An end of the part that is kept.
+component Handle inherits Rectangle {
+    in property <string> label;
+    in property <float> time;
+    // How much of the area to take the handle by is on the left of it.
+    in property <length> room-left;
+    in property <length> room-right;
+    callback moved-to(/* middle, within the parent */ length);
+    callback released();
+
+    property <length> grabbed;
+
+    width: Theme.trim-handle-width;
+    border-radius: self.width / 2;
+    background: Theme.accent;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: Clock.text(Math.floor(root.time));
+
+    Rectangle {
+        width: Theme.trim-grip-width;
+        height: Theme.trim-grip-height;
+        border-radius: self.width / 2;
+        background: Theme.on-text;
+    }
+    area := PressArea {
+        x: -root.room-left;
+        width: root.room-left + root.width + root.room-right;
+        mouse-cursor: ew-resize;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                area.take-focus();
+                root.grabbed = self.mouse-x + self.x - root.width / 2;
+            } else if event.kind == PointerEventKind.cancel || (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                root.released();
+            }
+        }
+        moved => { root.moved-to(root.x + self.x + self.mouse-x - root.grabbed); }
+    }
+}
+
 // The clip as a row of ticks, one for every half second or further apart for a long clip.
 export component Timeline inherits Rectangle {
     in property <int> strip-frames;
@@ -27,10 +68,22 @@ export component Timeline inherits Rectangle {
     property <int> ticks: Math.floor(root.duration / root.step) + 1;
     property <bool> pointing: (area.has-hover || area.pressed) && Playback.duration > 0 && !Playback.failed;
     property <float> pointer: clamp((area.mouse-x - Theme.playhead-width / 2) / root.travel, 0, 1);
-    property <float> played: area.pressed ? root.pointer : clamp(Playback.position / root.duration, 0, 1);
+    property <float> played: area.pressed ? Playback.in-part(root.pointer * root.duration) / root.duration : clamp(Playback.position / root.duration, 0, 1);
     // The last tick that is played, and the last one the pointer is past.
     property <int> played-tick: Math.floor(root.played * root.duration / root.step + 0.001);
     property <int> pointer-tick: root.pointing ? Math.floor(root.pointer * root.duration / root.step) : -1;
+
+    pure function place(time: float) -> length {
+        Theme.playhead-width / 2 + root.travel * (time / root.duration)
+    }
+
+    pure function time-at(x: length) -> float {
+        (x - Theme.playhead-width / 2) / root.travel * root.duration
+    }
+
+    pure function kept(time: float) -> bool {
+        time >= Playback.trim-start - 0.001 && time <= Playback.trim-end + 0.001
+    }
 
     pure function fits(step: float) -> bool {
         root.duration / step * Theme.timeline-tick-room <= root.width
@@ -40,11 +93,19 @@ export component Timeline inherits Rectangle {
     accessible-label: @tr("Timeline");
     accessible-value: Clock.text(Math.floor(Playback.position));
 
+    if Playback.trimming: Rectangle {
+        x: root.place(Playback.trim-start);
+        width: root.place(Playback.trim-end) - self.x;
+        border-radius: Theme.radius-md;
+        background: Theme.accent-soft;
+    }
     if Playback.duration > 0: Rectangle {
         for tick in root.ticks: Tick {
-            x: Theme.playhead-width / 2 - self.width / 2 + root.travel * (tick * root.step / root.duration);
+            x: root.place(tick * root.step) - self.width / 2;
             height: Math.mod(tick, 10) == 0 ? Theme.timeline-tall-tick : Theme.timeline-tick;
-            background: tick <= root.played-tick ? Theme.accent
+            opacity: Playback.trimming && !root.kept(tick * root.step) ? Theme.trim-outside-opacity : 1;
+            background: Playback.trimming ? (root.kept(tick * root.step) ? Theme.accent : Theme.tick)
+                : tick <= root.played-tick ? Theme.accent
                 : tick <= root.pointer-tick ? Theme.tick-hover
                 : Theme.tick;
         }
@@ -67,14 +128,39 @@ export component Timeline inherits Rectangle {
         pointer-event(event) => {
             if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
                 area.take-focus();
-                Playback.scrub(root.pointer * root.duration);
+                Playback.scrub(Playback.in-part(root.pointer * root.duration));
             } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
-                Playback.seek(root.pointer * root.duration);
+                Playback.seek(Playback.in-part(root.pointer * root.duration));
             } else if event.kind == PointerEventKind.cancel {
                 Playback.seek(Playback.position);
             }
         }
-        moved => { Playback.scrub(root.pointer * root.duration); }
+        moved => { Playback.scrub(Playback.in-part(root.pointer * root.duration)); }
+    }
+
+    if Playback.trimming: Handle {
+        x: root.place(Playback.trim-start) - self.width / 2;
+        label: @tr("Start of the part");
+        time: Playback.trim-start;
+        room-left: Theme.trim-handle-room;
+        moved-to(x) => { Playback.move-start(root.time-at(x)); }
+        released => { Playback.check-start(); }
+    }
+    if Playback.trimming: Handle {
+        x: root.place(Playback.trim-end) - self.width / 2;
+        label: @tr("End of the part");
+        time: Playback.trim-end;
+        room-right: Theme.trim-handle-room;
+        moved-to(x) => { Playback.move-end(root.time-at(x)); }
+        released => { Playback.check-end(); }
+    }
+    if Playback.trimming && !root.pointing: Text {
+        x: clamp((root.place(Playback.trim-start) + root.place(Playback.trim-end) - self.width) / 2, 0px, root.width - self.width);
+        y: -self.height - Theme.space-2;
+        text: Clock.length(Playback.trim-end - Playback.trim-start);
+        color: Theme.accent;
+        font-size: Theme.caption-size;
+        font-weight: Theme.medium;
     }
 
     if root.pointing: preview := Rectangle {

@@ -1,4 +1,7 @@
+use std::ffi::CStr;
+
 use rsmpeg::avcodec::{AVCodec, AVCodecContext};
+use rsmpeg::avformat::AVStreamRef;
 use rsmpeg::avutil::AVHWFramesContext;
 use rsmpeg::ffi;
 
@@ -8,35 +11,40 @@ use crate::open::open_with;
 const MAX_FPS: i32 = 240;
 const FALLBACK_FPS: f64 = 60.0;
 
-/// An AV1 encoder: the GPU one where the card has it, which keeps the processor free,
-/// otherwise SVT-AV1 on the processor. Both lose little on game footage.
-/// Without `maxrate`, NVENC caps the bitrate at the lowest AV1 level that fits the picture and `cq` does nothing.
-struct Choice {
-    name: &'static std::ffi::CStr,
-    pixel_format: ffi::AVPixelFormat,
-    options: &'static [(&'static std::ffi::CStr, &'static std::ffi::CStr)],
+/// An encoder with the settings to use it with. The ones with `cuda` run on an NVIDIA card.
+pub(crate) struct Choice {
+    pub name: &'static CStr,
+    pub cuda: bool,
+    pub pixel_format: ffi::AVPixelFormat,
+    pub options: &'static [(&'static CStr, &'static CStr)],
 }
 
-const NVENC: Choice = Choice {
-    name: c"av1_nvenc",
-    pixel_format: ffi::AV_PIX_FMT_P010LE,
-    options: &[
-        (c"preset", c"p3"),
-        (c"tune", c"hq"),
-        (c"rc", c"vbr"),
-        (c"cq", c"35"),
-        (c"maxrate", c"300M"),
-        (c"rc-lookahead", c"32"),
-        (c"lookahead_level", c"1"),
-        (c"highbitdepth", c"1"),
-    ],
-};
-
-const SVT: Choice = Choice {
-    name: c"libsvtav1",
-    pixel_format: ffi::AV_PIX_FMT_YUV420P10LE,
-    options: &[(c"crf", c"38"), (c"preset", c"8")],
-};
+/// AV1 on the graphics card where it can, which keeps the processor free, otherwise SVT-AV1 on
+/// the processor. Both lose little on game footage.
+/// Without `maxrate`, NVENC caps the bitrate at the lowest AV1 level that fits the picture and `cq` does nothing.
+pub(crate) const SMALL: &[Choice] = &[
+    Choice {
+        name: c"av1_nvenc",
+        cuda: true,
+        pixel_format: ffi::AV_PIX_FMT_P010LE,
+        options: &[
+            (c"preset", c"p3"),
+            (c"tune", c"hq"),
+            (c"rc", c"vbr"),
+            (c"cq", c"35"),
+            (c"maxrate", c"300M"),
+            (c"rc-lookahead", c"32"),
+            (c"lookahead_level", c"1"),
+            (c"highbitdepth", c"1"),
+        ],
+    },
+    Choice {
+        name: c"libsvtav1",
+        cuda: false,
+        pixel_format: ffi::AV_PIX_FMT_YUV420P10LE,
+        options: &[(c"crf", c"38"), (c"preset", c"8")],
+    },
+];
 
 /// What the encoder needs to know about the video it gets.
 pub(crate) struct Picture {
@@ -46,6 +54,34 @@ pub(crate) struct Picture {
     pub fps: Option<f64>,
     pub sample_aspect_ratio: ffi::AVRational,
     pub colors: Colors,
+}
+
+impl Picture {
+    pub fn of(
+        codecpar: &ffi::AVCodecParameters,
+        time_base: ffi::AVRational,
+        fps: Option<f64>,
+    ) -> Self {
+        Self {
+            width: codecpar.width,
+            height: codecpar.height,
+            time_base,
+            fps,
+            sample_aspect_ratio: codecpar.sample_aspect_ratio,
+            colors: Colors {
+                range: codecpar.color_range,
+                primaries: codecpar.color_primaries,
+                transfer: codecpar.color_trc,
+                space: codecpar.color_space,
+                chroma_location: codecpar.chroma_location,
+            },
+        }
+    }
+}
+
+pub(crate) fn average_fps(stream: &AVStreamRef) -> Option<f64> {
+    let average = stream.avg_frame_rate;
+    (average.num > 0 && average.den > 0).then(|| f64::from(average.num) / f64::from(average.den))
 }
 
 #[derive(Clone, Copy)]
@@ -62,22 +98,19 @@ pub(crate) struct Colors {
 pub(crate) fn open(
     picture: &Picture,
     gpu: Option<&AVHWFramesContext>,
+    choices: &[Choice],
 ) -> Result<(AVCodecContext, ffi::AVPixelFormat), ShrinkError> {
-    let choices: &[Choice] = if gpu.is_some() {
-        &[NVENC]
-    } else if gpu::cuda_available() {
-        &[NVENC, SVT]
-    } else {
-        &[SVT]
-    };
-    let mut last_error = ShrinkError::MissingCodec("AV1");
+    let mut last_error = ShrinkError::MissingCodec("encoder for this video");
     for choice in choices {
+        if choice.cuda != gpu.is_some() && !(choice.cuda && gpu::cuda_available()) {
+            continue;
+        }
         let Some(codec) = AVCodec::find_encoder_by_name(choice.name) else {
             continue;
         };
         match open_one(&codec, choice, picture, gpu) {
             Ok(encoder) => {
-                tracing::info!(encoder = ?choice.name, on_gpu = gpu.is_some(), "shrinking with");
+                tracing::info!(encoder = ?choice.name, on_gpu = gpu.is_some(), "encoding with");
                 return Ok(encoder);
             }
             Err(error) => {

@@ -4,6 +4,11 @@ export global Clock {
         (value < 10 ? "0" : "") + value
     }
 
+    // The length of a part, such as 7.5 s, or like a time from a minute on.
+    pure public function length(seconds: float) -> string {
+        seconds >= 59.95 ? root.text(Math.round(seconds)) : @tr("{} s", Math.round(seconds * 10) / 10)
+    }
+
     pure public function text(seconds: int) -> string {
         seconds >= 3600
             ? Math.floor(seconds / 3600) + ":" + root.two-digits(Math.mod(Math.floor(seconds / 60), 60)) + ":" + root.two-digits(Math.mod(seconds, 60))
