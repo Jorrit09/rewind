@@ -8,9 +8,10 @@ use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 use rsmpeg::swscale::SwsContext;
 
-use super::{PlayerError, source};
+use super::PlayerError;
 use crate::open::open_with;
 use crate::shrink::gpu;
+use crate::source;
 
 /// Pictures that wait to be shown, on top of what the decoder itself needs.
 const EXTRA_SURFACES: i32 = 6;
@@ -78,7 +79,7 @@ impl VideoReader {
         let index = input
             .streams()
             .iter()
-            .position(is_video)
+            .position(source::is_video)
             .ok_or(PlayerError::NoVideo)?;
         source::keep_streams(&mut input, |stream| stream == index);
         let (decoder, base) = decoder(&input, index, on_gpu.then_some(device))?;
@@ -151,11 +152,6 @@ impl VideoReader {
             }
         }
     }
-}
-
-fn is_video(stream: &rsmpeg::avformat::AVStreamRef<'_>) -> bool {
-    let cover = ffi::AV_DISPOSITION_ATTACHED_PIC as i32;
-    stream.codecpar().codec_type == ffi::AVMEDIA_TYPE_VIDEO && stream.disposition & cover == 0
 }
 
 fn decoder(

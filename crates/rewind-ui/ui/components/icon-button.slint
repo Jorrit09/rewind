@@ -10,6 +10,8 @@ export component IconButton inherits Rectangle {
     in property <color> hover-color: Theme.text;
     // Its popover is open.
     in property <bool> open;
+    // What it turns on is on.
+    in property <bool> active;
     in property <bool> enabled: true;
     out property <bool> hovered: area.has-hover;
     callback clicked();
@@ -18,7 +20,7 @@ export component IconButton inherits Rectangle {
     height: root.size;
     border-radius: Theme.radius-sm;
     opacity: root.enabled ? 1 : Theme.disabled-opacity;
-    background: root.open ? Theme.button-hover : area.pressed ? Theme.hover : area.has-hover ? Theme.selected : transparent;
+    background: root.active ? (area.has-hover ? Theme.accent-hover : Theme.accent-soft) : root.open ? Theme.button-hover : area.pressed ? Theme.hover : area.has-hover ? Theme.selected : transparent;
     animate background { duration: Theme.hover-duration; }
     accessible-role: button;
     accessible-label: root.label;
@@ -28,7 +30,7 @@ export component IconButton inherits Rectangle {
         source: root.icon;
         width: root.icon-size;
         height: root.icon-size;
-        colorize: area.has-hover ? root.hover-color : root.icon-color;
+        colorize: root.active ? Theme.accent : area.has-hover ? root.hover-color : root.icon-color;
     }
 
     area := PressArea {

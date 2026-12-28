@@ -2,16 +2,26 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 const SHRINKING_SUFFIX: &str = ".shrinking";
+const TRIMMING_SUFFIX: &str = ".trimming";
 
 /// Where a clip is shrunk to before it replaces the original. The name does not end in `.mp4`,
 /// so nothing mistakes it for a clip.
 pub fn shrinking_path(clip: &Path) -> PathBuf {
+    with_suffix(clip, SHRINKING_SUFFIX)
+}
+
+/// Where a part of a clip is written to before it becomes a clip itself.
+pub fn trimming_path(clip: &Path) -> PathBuf {
+    with_suffix(clip, TRIMMING_SUFFIX)
+}
+
+fn with_suffix(clip: &Path, suffix: &str) -> PathBuf {
     let mut name = clip.file_name().map(OsString::from).unwrap_or_default();
-    name.push(SHRINKING_SUFFIX);
+    name.push(suffix);
     clip.with_file_name(name)
 }
 
-/// Half-written shrink results in the clips folder and its game folders, left by a crash.
+/// Half-written clips in the clips folder and its game folders, left by a crash.
 pub fn leftover_files(clips_dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut dirs = vec![clips_dir.to_owned()];
@@ -26,7 +36,7 @@ pub fn leftover_files(clips_dir: &Path) -> Vec<PathBuf> {
                 let path = entry.path();
                 match entry.file_type() {
                     Ok(kind) if kind.is_dir() => next.push(path),
-                    Ok(kind) if kind.is_file() && is_shrinking(&path) => found.push(path),
+                    Ok(kind) if kind.is_file() && is_unfinished(&path) => found.push(path),
                     _ => {}
                 }
             }
@@ -37,10 +47,14 @@ pub fn leftover_files(clips_dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-fn is_shrinking(path: &Path) -> bool {
+fn is_unfinished(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.ends_with(SHRINKING_SUFFIX) && name.len() > SHRINKING_SUFFIX.len())
+        .is_some_and(|name| {
+            [SHRINKING_SUFFIX, TRIMMING_SUFFIX]
+                .iter()
+                .any(|suffix| name.ends_with(suffix) && name.len() > suffix.len())
+        })
 }
 
 #[cfg(test)]
@@ -66,7 +80,8 @@ mod tests {
         fs::create_dir_all(&deeper).unwrap();
         let top = dir.path().join("a.mp4.shrinking");
         let inside = game.join("b.mp4.shrinking");
-        for path in [&top, &inside] {
+        let trimmed = trimming_path(&game.join("b.mp4"));
+        for path in [&top, &inside, &trimmed] {
             fs::write(path, b"x").unwrap();
         }
         fs::write(game.join("b.mp4"), b"x").unwrap();
@@ -75,7 +90,7 @@ mod tests {
         fs::create_dir(game.join("d.mp4.shrinking")).unwrap();
 
         let mut found = leftover_files(dir.path());
-        let mut expected = vec![top, inside];
+        let mut expected = vec![top, inside, trimmed];
         found.sort();
         expected.sort();
         assert_eq!(found, expected);

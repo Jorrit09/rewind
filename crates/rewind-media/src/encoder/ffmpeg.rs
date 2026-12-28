@@ -12,6 +12,7 @@ use rsmpeg::ffi;
 use super::backend::{Backend, backends};
 use super::{EncodeError, EncoderSettings, VideoEncoder, VideoFormat, d3d11};
 use crate::open::open_with;
+use crate::packet;
 
 const TICKS_PER_SECOND: i32 = 10_000_000;
 
@@ -70,7 +71,7 @@ impl FfmpegEncoder {
             dts: timestamp(packet.dts)?,
             duration,
             keyframe: packet.flags & ffi::AV_PKT_FLAG_KEY as i32 != 0,
-            data: packet_data(packet).into(),
+            data: packet::bytes(packet).into(),
         })
     }
 }
@@ -151,7 +152,7 @@ fn open_backend(
         tracing::warn!(encoder = ?backend.name, unused = ?unused.get_string(b'=', b',').ok(), "unused encoder options");
     }
 
-    let extradata = extradata(&context);
+    let extradata = unsafe { packet::slice(context.extradata, context.extradata_size) }.into();
     let format = Arc::new(VideoFormat {
         codec: backend.codec,
         encoder: backend.name.to_str().unwrap_or_default(),
@@ -174,22 +175,6 @@ fn open_backend(
         frame_duration: Duration::from_secs(1) / settings.fps.max(1),
         last_keyframe: None,
     })
-}
-
-fn extradata(context: &AVCodecContext) -> Arc<[u8]> {
-    let size = usize::try_from(context.extradata_size).unwrap_or_default();
-    if context.extradata.is_null() || size == 0 {
-        return Arc::from([]);
-    }
-    unsafe { std::slice::from_raw_parts(context.extradata, size) }.into()
-}
-
-fn packet_data(packet: &AVPacket) -> &[u8] {
-    let size = usize::try_from(packet.size).unwrap_or_default();
-    if packet.data.is_null() || size == 0 {
-        return &[];
-    }
-    unsafe { std::slice::from_raw_parts(packet.data, size) }
 }
 
 fn timestamp(value: i64) -> Result<Timestamp, EncodeError> {

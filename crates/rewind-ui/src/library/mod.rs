@@ -5,6 +5,7 @@ mod folder;
 mod sidebar;
 mod toast;
 mod trash;
+mod trim;
 mod update;
 
 use std::fs;
@@ -32,6 +33,7 @@ use backfill::Missing;
 use folder::{ClipsFolder, FolderRequest};
 use sidebar::{SidebarClips, Status};
 use trash::Trash;
+use trim::Trimmed;
 use update::UpdateProgress;
 
 const CHECK_EVERY: Duration = Duration::from_secs(5);
@@ -56,6 +58,7 @@ pub enum Request {
     ShowInFolder(PathBuf),
     Trash(PathBuf),
     Restore(PathBuf),
+    Trimmed(Trimmed),
     Folder(FolderRequest),
 }
 
@@ -69,6 +72,7 @@ pub fn start(app: &App, clips: PathBuf, settings: SettingsLink) -> Feed {
     let (requests, received) = mpsc::channel();
     sidebar::connect(app, requests.clone());
     clips::connect(app, requests.clone());
+    trim::connect(app, requests.clone());
     folder::connect(app, &requests);
     let pictures_watch = watch_pictures(app);
     let messages = AppListener::start({
@@ -247,12 +251,14 @@ fn handle(
                 toast::failed(app, ToastKind::TrashFailed, &clip);
             }
         }
-        Request::Restore(clip) => {
-            if let Err(error) = trash.restore(library.as_mut(), &clip) {
+        Request::Restore(clip) => match trash.restore(library.as_mut(), &clip) {
+            Ok(()) => trim::file_changed(app, &clip),
+            Err(error) => {
                 tracing::warn!(clip = %clip.display(), "cannot restore the clip: {error}");
                 toast::failed(app, ToastKind::RestoreFailed, &clip);
             }
-        }
+        },
+        Request::Trimmed(trimmed) => trim::place(app, library.as_ref(), trash, trimmed),
     }
     true
 }

@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn a_part_plays_over_and_over() {
+    let now = Instant::now();
+    let mut state = State {
+        duration: 10.0,
+        range: Some((2.0, 4.0)),
+        playing: true,
+        ..State::default()
+    };
+    state.clock.set(3.9, now);
+    state.clock.run(now);
+    assert!(state.frame(now).is_none() && state.target.is_none());
+    let later = now + Duration::from_millis(200);
+    state.frame(later);
+    assert_eq!(state.target, Some(Target::At(2.0)));
+    assert!(state.playing && state.holding);
+
+    state.pause(later);
+    state.clock.set(4.0, later);
+    state.holding = false;
+    state.target = None;
+    state.play(later);
+    assert_eq!(state.target, Some(Target::At(2.0)));
+
+    state.open(None, later);
+    assert_eq!(state.range, None);
+}
+
+#[test]
 fn a_part_without_pictures_does_not_stop_the_clock() {
     let now = Instant::now();
     let mut state = State {

@@ -2,18 +2,20 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use rsmpeg::avformat::{AVFormatContextInput, AVIOContextContainer, AVIOContextCustom};
+use rsmpeg::avformat::{
+    AVFormatContextInput, AVIOContextContainer, AVIOContextCustom, AVStreamRef,
+};
 use rsmpeg::avutil::AVMem;
 use rsmpeg::ffi;
 
-use super::PlayerError;
+use crate::player::PlayerError;
 
 const READ_SIZE: usize = 256 * 1024;
 const MICROSECONDS: f64 = 1_000_000.0;
 
 /// Opens a clip without getting in the way of renaming or deleting it: FFmpeg's own file access
 /// would keep Windows from doing either.
-pub(super) fn open(path: &Path) -> Result<AVFormatContextInput, PlayerError> {
+pub(crate) fn open(path: &Path) -> Result<AVFormatContextInput, PlayerError> {
     let mut file = File::open(path)?;
     let mut seeker = file.try_clone()?;
     let size = i64::try_from(file.metadata()?.len()).unwrap_or(i64::MAX);
@@ -52,7 +54,7 @@ pub(super) fn open(path: &Path) -> Result<AVFormatContextInput, PlayerError> {
 }
 
 /// Reads only the streams for which `wanted` says so.
-pub(super) fn keep_streams(input: &mut AVFormatContextInput, wanted: impl Fn(usize) -> bool) {
+pub(crate) fn keep_streams(input: &mut AVFormatContextInput, wanted: impl Fn(usize) -> bool) {
     for (index, stream) in input.streams_mut().iter_mut().enumerate() {
         if !wanted(index) {
             unsafe { (*stream.as_mut_ptr()).discard = ffi::AVDISCARD_ALL };
@@ -60,12 +62,18 @@ pub(super) fn keep_streams(input: &mut AVFormatContextInput, wanted: impl Fn(usi
     }
 }
 
-pub(super) fn duration(input: &AVFormatContextInput) -> f64 {
+/// Whether the stream is the video itself and not a cover picture.
+pub(crate) fn is_video(stream: &AVStreamRef<'_>) -> bool {
+    let cover = ffi::AV_DISPOSITION_ATTACHED_PIC as i32;
+    stream.codecpar().codec_type == ffi::AVMEDIA_TYPE_VIDEO && stream.disposition & cover == 0
+}
+
+pub(crate) fn duration(input: &AVFormatContextInput) -> f64 {
     input.duration.max(0) as f64 / MICROSECONDS
 }
 
 /// When the clip starts, which is rarely not zero.
-pub(super) fn start(input: &AVFormatContextInput) -> f64 {
+pub(crate) fn start(input: &AVFormatContextInput) -> f64 {
     if input.start_time == ffi::AV_NOPTS_VALUE {
         0.0
     } else {
@@ -74,11 +82,11 @@ pub(super) fn start(input: &AVFormatContextInput) -> f64 {
 }
 
 /// Goes to the keyframe at or before `at` seconds in the clip.
-pub(super) fn seek(input: &mut AVFormatContextInput, at: f64) -> Result<(), PlayerError> {
+pub(crate) fn seek(input: &mut AVFormatContextInput, at: f64) -> Result<(), PlayerError> {
     let to = ((at.max(0.0) + start(input)) * MICROSECONDS) as i64;
     Ok(input.seek(-1, to, ffi::AVSEEK_FLAG_BACKWARD as i32)?)
 }
 
-pub(super) fn seconds(timestamp: i64, base: ffi::AVRational) -> f64 {
+pub(crate) fn seconds(timestamp: i64, base: ffi::AVRational) -> f64 {
     timestamp as f64 * f64::from(base.num) / f64::from(base.den.max(1))
 }

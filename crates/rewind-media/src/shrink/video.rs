@@ -1,11 +1,10 @@
-use rsmpeg::avcodec::{AVCodec, AVCodecContext, AVPacket};
+use rsmpeg::avcodec::{AVCodecContext, AVPacket};
 use rsmpeg::avformat::AVStreamRef;
-use rsmpeg::avutil::AVFrame;
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
-use rsmpeg::swscale::SwsContext;
 
-use super::encoder::{self, Colors, Picture};
+use super::decode::{self, Converter};
+use super::encoder::{self, Picture};
 use super::frame_limit::FrameLimit;
 use super::gpu;
 use super::output::Output;
@@ -15,10 +14,9 @@ pub(crate) struct VideoTranscoder {
     pub index: usize,
     decoder: AVCodecContext,
     encoder: AVCodecContext,
-    pixel_format: ffi::AVPixelFormat,
     pub on_gpu: bool,
     _gpu_frames: Option<rsmpeg::avutil::AVHWFramesContext>,
-    converter: Option<(i32, SwsContext)>,
+    converter: Converter,
     limit: Option<FrameLimit>,
     last_pts: Option<i64>,
     preroll: Preroll,
@@ -59,49 +57,24 @@ impl VideoTranscoder {
         on_gpu: bool,
     ) -> Result<Self, ShrinkError> {
         let codecpar = stream.codecpar();
-        let average = stream.avg_frame_rate;
-        let source_fps = (average.num > 0 && average.den > 0)
-            .then(|| f64::from(average.num) / f64::from(average.den));
+        let source_fps = encoder::average_fps(stream);
         let fps = match (source_fps, settings.max_fps) {
             (Some(source), Some(max)) => Some(source.min(f64::from(max))),
             (None, Some(max)) => Some(f64::from(max)),
             (source, None) => source,
         };
-        let picture = Picture {
-            width: codecpar.width,
-            height: codecpar.height,
-            time_base: stream.time_base,
-            fps,
-            sample_aspect_ratio: codecpar.sample_aspect_ratio,
-            colors: Colors {
-                range: codecpar.color_range,
-                primaries: codecpar.color_primaries,
-                transfer: codecpar.color_trc,
-                space: codecpar.color_space,
-                chroma_location: codecpar.chroma_location,
-            },
-        };
+        let picture = Picture::of(&codecpar, stream.time_base, fps);
         let gpu = on_gpu.then(|| gpu::frames(&codecpar)).flatten();
+        let choices = encoder::SMALL;
         let (gpu, (encoder, pixel_format)) = match gpu {
-            Some(gpu) => match encoder::open(&picture, Some(&gpu.1)) {
+            Some(gpu) => match encoder::open(&picture, Some(&gpu.1), choices) {
                 Ok(opened) => (Some(gpu), opened),
-                Err(_) => (None, encoder::open(&picture, None)?),
+                Err(_) => (None, encoder::open(&picture, None, choices)?),
             },
-            None => (None, encoder::open(&picture, None)?),
+            None => (None, encoder::open(&picture, None, choices)?),
         };
 
-        let decoder_codec = match &gpu {
-            Some((name, _)) => AVCodec::find_decoder_by_name(name),
-            None => AVCodec::find_decoder(codecpar.codec_id),
-        }
-        .ok_or(ShrinkError::MissingCodec("video"))?;
-        let mut decoder = AVCodecContext::new(&decoder_codec);
-        decoder.apply_codecpar(&codecpar)?;
-        if let Some((_, frames)) = &gpu {
-            gpu::decode_into(&mut decoder, frames);
-        }
-        decoder.set_pkt_timebase(stream.time_base);
-        decoder.open(None)?;
+        let decoder = decode::open(&codecpar, stream.time_base, gpu.as_ref())?;
 
         let ticks_per_second = f64::from(stream.time_base.den) / f64::from(stream.time_base.num);
         let limit = settings
@@ -113,10 +86,9 @@ impl VideoTranscoder {
             index,
             decoder,
             encoder,
-            pixel_format,
             on_gpu: gpu.is_some(),
             _gpu_frames: gpu.map(|(_, frames)| frames),
-            converter: None,
+            converter: Converter::new(pixel_format),
             limit,
             last_pts: None,
             preroll: Preroll::default(),
@@ -160,50 +132,12 @@ impl VideoTranscoder {
                 continue;
             }
             frame.set_pts(pts);
-            let frame = self.convert(frame)?;
+            let frame = self.converter.convert(frame)?;
             self.encoder.send_frame(Some(&frame))?;
             drain(&mut self.encoder, self.index, output)?;
         }
         self.encoder.send_frame(None)?;
         drain(&mut self.encoder, self.index, output)
-    }
-
-    fn convert(&mut self, frame: AVFrame) -> Result<AVFrame, ShrinkError> {
-        if frame.format == self.pixel_format {
-            return Ok(frame);
-        }
-        let source = frame.format;
-        if self
-            .converter
-            .as_ref()
-            .is_none_or(|(format, _)| *format != source)
-        {
-            let context = SwsContext::get_context(
-                frame.width,
-                frame.height,
-                source,
-                frame.width,
-                frame.height,
-                self.pixel_format,
-                ffi::SWS_BICUBIC,
-                None,
-                None,
-                None,
-            )
-            .ok_or(ShrinkError::MissingCodec("pixel format conversion"))?;
-            self.converter = Some((source, context));
-        }
-        let Some((_, converter)) = self.converter.as_mut() else {
-            return Err(ShrinkError::MissingCodec("pixel format conversion"));
-        };
-        let mut converted = AVFrame::new();
-        converted.set_format(self.pixel_format);
-        converted.set_width(frame.width);
-        converted.set_height(frame.height);
-        converted.alloc_buffer()?;
-        converter.scale_frame(&frame, 0, frame.height, &mut converted)?;
-        converted.set_pts(frame.pts);
-        Ok(converted)
     }
 }
 

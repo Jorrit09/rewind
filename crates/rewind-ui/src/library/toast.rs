@@ -12,6 +12,7 @@ pub fn trashed(app: &App, clip: SharedString, title: SharedString, poster: Image
             clip,
             title,
             poster,
+            seconds: 0.0,
         },
     );
 }
@@ -29,12 +30,13 @@ pub fn failed(app: &Weak<App>, kind: ToastKind, clip: &Path) {
                 clip,
                 title,
                 poster: Image::default(),
+                seconds: 0.0,
             },
         );
     });
 }
 
-fn show(app: &App, info: ToastInfo) {
+pub fn show(app: &App, info: ToastInfo) {
     app.set_toast(info);
     app.set_toast_shown(true);
 }

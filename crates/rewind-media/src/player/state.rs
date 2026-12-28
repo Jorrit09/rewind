@@ -70,6 +70,8 @@ pub(super) struct State {
     /// When the picture that shows now belongs.
     pub shown: f64,
     pub duration: f64,
+    /// The part that plays over and over, from its start to its end.
+    pub range: Option<(f64, f64)>,
     pub aspect: f32,
     pub failed: bool,
     pub sound: Sound,
@@ -138,6 +140,7 @@ impl State {
         self.clock.set(0.0, now);
         self.holding = true;
         self.duration = 0.0;
+        self.range = None;
         self.aspect = 0.0;
         self.sound.parts.clear();
         self.failed = false;
@@ -188,7 +191,7 @@ impl State {
     pub fn play(&mut self, now: Instant) {
         self.playing = true;
         if self.at_end(now) && !self.holding {
-            self.seek(Target::At(0.0), now);
+            self.seek(Target::At(self.beginning()), now);
         } else if !self.holding && !self.clock.running() {
             self.start(now);
         }
@@ -218,12 +221,23 @@ impl State {
     }
 
     fn at_end(&self, now: Instant) -> bool {
-        self.duration > 0.0 && self.clock.at(now) >= self.duration
+        self.duration > 0.0 && self.clock.at(now) >= self.end()
+    }
+
+    fn beginning(&self) -> f64 {
+        self.range.map_or(0.0, |(start, _)| start)
+    }
+
+    fn end(&self) -> f64 {
+        self.range
+            .map_or(self.duration, |(_, end)| end.min(self.duration))
     }
 
     /// The picture for this moment when it is another one than before.
     pub fn frame(&mut self, now: Instant) -> Option<VideoFrame> {
-        if self.at_end(now) && self.clock.running() {
+        if self.at_end(now) && self.clock.running() && self.range.is_some() {
+            self.seek(Target::At(self.beginning()), now);
+        } else if self.at_end(now) && self.clock.running() {
             self.pause(now);
             self.clock.set(self.duration, now);
         }
@@ -237,7 +251,7 @@ impl State {
             && self.target.is_none()
             && at - frame.time > TOO_LATE
             && self.frames.is_empty()
-            && at + SKIP_AHEAD < self.duration
+            && at + SKIP_AHEAD < self.end()
         {
             self.clear_frames();
             self.target = Some(Target::At(at + SKIP_AHEAD));
@@ -261,7 +275,9 @@ impl State {
     /// Pauses and goes one picture on, unless that is not decoded yet.
     pub fn step(&mut self, now: Instant) {
         self.pause(now);
-        if let Some(next) = self.frames.front() {
+        if let Some(next) = self.frames.front()
+            && self.range.is_none_or(|(_, end)| next.time < end)
+        {
             self.clock.set(next.time, now);
         }
     }

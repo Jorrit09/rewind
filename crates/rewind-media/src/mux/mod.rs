@@ -16,6 +16,8 @@ use rsmpeg::ffi;
 
 use crate::audio::{Sources, arrange, fill_gaps, split};
 use crate::encoder::{VideoCodec, VideoFormat};
+use crate::mp4::Mp4File;
+use crate::packet;
 
 const TICKS: AVRational = AVRational {
     num: 1,
@@ -142,20 +144,11 @@ fn write_file(
     start: Timestamp,
     layout: Layout,
 ) -> Result<(), MuxError> {
-    let mut output = AVFormatContextOutput::builder()
-        .format_name(c"mp4")
-        .build()?;
-    let file = OutputFile::open(path)?;
-    unsafe {
-        let context = output.as_mut_ptr();
-        (*context).url = ffi::av_strdup(path.as_ptr());
-        (*context).pb = file.0;
-    }
+    let mut output = Mp4File::create(path)?;
     let written = write_streams(&mut output, clip, audio, start, layout);
-    unsafe { (*output.as_mut_ptr()).pb = std::ptr::null_mut() };
-    let closed = file.close();
+    let closed = output.close();
     written?;
-    closed
+    Ok(closed?)
 }
 
 fn write_streams(
@@ -257,35 +250,6 @@ fn write_streams(
     }
 }
 
-struct OutputFile(*mut ffi::AVIOContext);
-
-impl OutputFile {
-    fn open(path: &CStr) -> Result<Self, MuxError> {
-        let mut io = std::ptr::null_mut();
-        let code = unsafe { ffi::avio_open(&mut io, path.as_ptr(), ffi::AVIO_FLAG_WRITE as i32) };
-        if code < 0 {
-            return Err(RsmpegError::AVError(code).into());
-        }
-        Ok(Self(io))
-    }
-
-    fn close(mut self) -> Result<(), MuxError> {
-        let code = unsafe { ffi::avio_closep(&mut self.0) };
-        if code < 0 {
-            return Err(RsmpegError::AVError(code).into());
-        }
-        Ok(())
-    }
-}
-
-impl Drop for OutputFile {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe { ffi::avio_closep(&mut self.0) };
-        }
-    }
-}
-
 fn add_video_stream(
     output: &mut AVFormatContextOutput,
     format: &VideoFormat,
@@ -310,15 +274,7 @@ fn add_video_stream(
         ffi::AV_PIX_FMT_YUV420P
     };
     if !format.extradata.is_empty() {
-        let size = format.extradata.len();
-        let padded = size + ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize;
-        let data = unsafe { ffi::av_mallocz(padded) }.cast::<u8>();
-        if data.is_null() {
-            return Err(RsmpegError::AVError(ffi::AVERROR(ffi::ENOMEM)).into());
-        }
-        unsafe { std::ptr::copy_nonoverlapping(format.extradata.as_ptr(), data, size) };
-        par.extradata = data;
-        par.extradata_size = i32::try_from(size).map_err(RsmpegError::TryFromIntError)?;
+        packet::set_extradata(par, &format.extradata)?;
     }
     Ok(())
 }
@@ -333,15 +289,7 @@ fn write_video(
 ) -> Result<(), MuxError> {
     let Some(source) = packet else { return Ok(()) };
     pacer.wrote(source.data.len());
-    let mut packet = AVPacket::new();
-    let size = i32::try_from(source.data.len()).map_err(RsmpegError::TryFromIntError)?;
-    unsafe {
-        let raw = packet.as_mut_ptr();
-        if ffi::av_new_packet(raw, size) < 0 {
-            return Err(RsmpegError::AVError(ffi::AVERROR(ffi::ENOMEM)).into());
-        }
-        std::ptr::copy_nonoverlapping(source.data.as_ptr(), (*raw).data, source.data.len());
-    }
+    let mut packet = packet::with_bytes(&source.data)?;
     packet.set_pts(ticks_since(source.pts, start));
     packet.set_dts(ticks_since(source.dts, start));
     let duration = shown_until.map_or(source.duration, |until| {

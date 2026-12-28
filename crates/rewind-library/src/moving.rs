@@ -74,7 +74,7 @@ pub fn move_clips(
 }
 
 /// Moves a file without ever replacing another one, also to another drive.
-pub(crate) fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+pub fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     match fs::hard_link(from, to) {
         Ok(()) => return remove_original(from, to),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
@@ -112,6 +112,35 @@ fn copy_complete(from: &Path, to: &Path) -> io::Result<()> {
     let file = File::options().write(true).open(to)?;
     file.set_times(times(&original)?)?;
     file.sync_all()
+}
+
+/// Makes `to` as old as `from`, so it belongs to the same day.
+pub fn copy_times(from: &Path, to: &Path) -> io::Result<()> {
+    let times = times(&fs::metadata(from)?)?;
+    File::options().write(true).open(to)?.set_times(times)
+}
+
+/// Moves a new version of `clip` into its folder under the first free number behind its name.
+pub fn place_next_to(clip: &Path, file: &Path) -> io::Result<PathBuf> {
+    let name = clip.file_stem().unwrap_or_default().to_string_lossy();
+    let name = without_number(&name);
+    for number in 2..=MAX_NAME_NUMBER {
+        let target = clip.with_file_name(format!("{}.{CLIP_EXTENSION}", numbered(name, number)));
+        match move_file(file, &target) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            result => return result.map(|()| target),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+fn without_number(name: &str) -> &str {
+    name.strip_suffix(')')
+        .and_then(|name| name.rsplit_once(" ("))
+        .filter(|(name, number)| {
+            !name.is_empty() && number.parse::<u32>().is_ok_and(|number| number > 1)
+        })
+        .map_or(name, |(name, _)| name)
 }
 
 fn times(original: &fs::Metadata) -> io::Result<FileTimes> {
@@ -229,6 +258,35 @@ mod tests {
         assert_eq!((moved.moved, moved.left), (1, 2));
         let moved = move_clips(&from, &to, |_| true).unwrap();
         assert_eq!((moved.moved, moved.left), (2, 0));
+    }
+
+    #[test]
+    fn a_new_version_gets_the_next_number_and_the_same_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = write(dir.path().join("Goal.mp4"), "clip");
+        let then = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        File::options()
+            .write(true)
+            .open(&clip)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+        for (of, expected) in [
+            ("Goal", "Goal (2).mp4"),
+            ("Goal", "Goal (3).mp4"),
+            ("Goal (2)", "Goal (4).mp4"),
+            ("Goal (best)", "Goal (best) (2).mp4"),
+            ("(2)", "(2) (2).mp4"),
+        ] {
+            let file = write(dir.path().join("part.trimming"), "part");
+            copy_times(&clip, &file).unwrap();
+            let of = dir.path().join(format!("{of}.mp4"));
+            let placed = place_next_to(&of, &file).unwrap();
+            assert_eq!(placed, dir.path().join(expected));
+            assert_eq!(fs::metadata(&placed).unwrap().modified().unwrap(), then);
+            assert!(!file.exists());
+        }
+        assert_eq!(read(clip), "clip");
     }
 
     #[test]

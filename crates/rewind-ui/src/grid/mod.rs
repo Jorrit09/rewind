@@ -14,7 +14,7 @@ use slint::{Image, Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecM
 
 use crate::format::size_text;
 use crate::ui::{ClipCard, GridRow};
-pub use pictures::{Decoded, Pictures};
+pub use pictures::{Decoded, Pictures, decode};
 use text::details_text;
 pub use text::duration_text;
 

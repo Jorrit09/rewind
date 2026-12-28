@@ -12,7 +12,8 @@ use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 use rsmpeg::swresample::SwrContext;
 
-use super::{PlayerError, source};
+use super::PlayerError;
+use crate::source;
 
 /// A sound with its own volume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

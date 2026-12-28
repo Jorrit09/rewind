@@ -1,9 +1,10 @@
 mod audio;
-mod encoder;
+pub(crate) mod decode;
+pub(crate) mod encoder;
 mod frame_limit;
 pub(crate) mod gpu;
-mod output;
-mod verify;
+pub(crate) mod output;
+pub(crate) mod verify;
 mod video;
 
 use std::ffi::CString;
@@ -101,12 +102,12 @@ fn transcode(
                 let video =
                     VideoTranscoder::open(stream, target.stream_count(), settings, try_gpu)?;
                 *on_gpu = video.on_gpu;
-                target.add_stream(stream, video.encoder())?;
+                target.add_stream(stream, video.encoder());
                 Track::Video(video)
             }
             ffi::AVMEDIA_TYPE_AUDIO => {
                 let audio = AudioTranscoder::open(stream, target.stream_count(), settings)?;
-                target.add_stream(stream, audio.encoder())?;
+                target.add_stream(stream, audio.encoder());
                 Track::Audio(audio)
             }
             _ => Track::Skip,

@@ -1,14 +1,15 @@
 use std::ffi::CStr;
 
-use rsmpeg::avcodec::{AVCodecContext, AVPacket};
-use rsmpeg::avformat::{AVFormatContextOutput, AVStreamRef};
+use rsmpeg::avcodec::{AVCodecContext, AVCodecParameters, AVPacket};
+use rsmpeg::avformat::AVStreamRef;
 use rsmpeg::avutil::{AVDictionary, AVRational};
 use rsmpeg::error::RsmpegError;
 
 use super::ShrinkError;
+use crate::mp4::Mp4File;
 
 pub(crate) struct Output {
-    context: AVFormatContextOutput,
+    context: Mp4File,
     streams: usize,
     time_bases: Vec<AVRational>,
 }
@@ -16,10 +17,7 @@ pub(crate) struct Output {
 impl Output {
     pub fn create(path: &CStr) -> Result<Self, ShrinkError> {
         Ok(Self {
-            context: AVFormatContextOutput::builder()
-                .format_name(c"mp4")
-                .filename(path)
-                .build()?,
+            context: Mp4File::create(path)?,
             streams: 0,
             time_bases: Vec::new(),
         })
@@ -30,20 +28,19 @@ impl Output {
     }
 
     /// Adds a stream for `encoder` that keeps the source stream's title, handler and default flag.
-    pub fn add_stream(
-        &mut self,
-        source: &AVStreamRef,
-        encoder: &AVCodecContext,
-    ) -> Result<(), ShrinkError> {
+    pub fn add_stream(&mut self, source: &AVStreamRef, encoder: &AVCodecContext) {
+        self.add(source, encoder.extract_codecpar(), encoder.time_base);
+    }
+
+    pub fn add(&mut self, source: &AVStreamRef, codecpar: AVCodecParameters, base: AVRational) {
         let metadata = source.metadata().map(|m| (*m).clone());
         let disposition = source.disposition;
         let mut stream = self.context.new_stream();
-        stream.set_codecpar(encoder.extract_codecpar());
-        stream.set_time_base(encoder.time_base);
+        stream.set_codecpar(codecpar);
+        stream.set_time_base(base);
         stream.set_metadata(metadata);
         stream.set_disposition(disposition);
         self.streams += 1;
-        Ok(())
     }
 
     pub fn start(&mut self) -> Result<(), ShrinkError> {
@@ -68,6 +65,6 @@ impl Output {
 
     pub fn finish(mut self) -> Result<(), ShrinkError> {
         self.context.write_trailer()?;
-        Ok(())
+        Ok(self.context.close()?)
     }
 }

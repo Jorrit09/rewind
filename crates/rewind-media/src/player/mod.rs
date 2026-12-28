@@ -1,6 +1,5 @@
 mod audio;
 mod clock;
-mod source;
 mod state;
 mod tempo;
 mod video;
@@ -185,9 +184,16 @@ impl Player {
         self.change(|state, now| {
             if !state.holding {
                 state.pause(now);
-                state.seek(Target::Before(state.shown), now);
+                if state.range.is_none_or(|(start, _)| state.shown > start) {
+                    state.seek(Target::Before(state.shown), now);
+                }
             }
         });
+    }
+
+    /// Keeps to a part of the clip, which plays over and over, until the next clip or `None`.
+    pub fn set_range(&self, range: Option<(f64, f64)>) {
+        self.change(|state, _| state.range = range);
     }
 
     pub fn set_speed(&self, speed: f64) {
@@ -200,8 +206,13 @@ impl Player {
 
     /// The picture to show now, when it is another one than the last time.
     pub fn frame(&self) -> Option<VideoFrame> {
-        let frame = self.shared.lock().frame(Instant::now());
-        if frame.is_some() {
+        let (frame, elsewhere) = {
+            let mut state = self.shared.lock();
+            let serial = state.video_serial;
+            let frame = state.frame(Instant::now());
+            (frame, state.video_serial != serial)
+        };
+        if frame.is_some() || elsewhere {
             self.shared.changed.notify_all();
         }
         frame
