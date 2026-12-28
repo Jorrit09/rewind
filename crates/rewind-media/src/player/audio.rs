@@ -1,7 +1,10 @@
 use std::ffi::CStr;
 use std::path::Path;
 
-use rewind_core::audio::{AudioFormat, MIXED_TRACK_NAME};
+use rewind_core::audio::{
+    AudioFormat, GAME_TRACK_NAME, MICROPHONE_TRACK_NAME, MIXED_TRACK_NAME, OLD_MIXED_TRACK_NAME,
+    OTHER_TRACK_NAME,
+};
 use rsmpeg::avcodec::{AVCodec, AVCodecContext};
 use rsmpeg::avformat::{AVFormatContextInput, AVStreamRef};
 use rsmpeg::avutil::{AVChannelLayout, AVFrame};
@@ -11,22 +14,50 @@ use rsmpeg::swresample::SwrContext;
 
 use super::{PlayerError, source};
 
-pub const MAX_TRACKS: usize = 2;
+/// A sound with its own volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoundTrack {
+    Game,
+    Other,
+    Microphone,
+}
+
+impl SoundTrack {
+    pub const COUNT: usize = 3;
+    /// What a track without a known name counts as, in this order.
+    const UNNAMED: [Self; Self::COUNT] = [Self::Game, Self::Microphone, Self::Other];
+
+    fn named(name: &[u8]) -> Option<Self> {
+        [
+            (GAME_TRACK_NAME, Self::Game),
+            (OTHER_TRACK_NAME, Self::Other),
+            (MICROPHONE_TRACK_NAME, Self::Microphone),
+        ]
+        .into_iter()
+        .find_map(|(known, track)| (known.as_bytes() == name).then_some(track))
+    }
+}
+
+/// A track that is decoded: one of the sounds, or `None` for all of them mixed.
+pub(super) type Part = Option<SoundTrack>;
+
+pub(super) const MAX_PARTS: usize = SoundTrack::COUNT + 1;
 pub(super) const CHANNELS: usize = AudioFormat::STANDARD.channels as usize;
 pub(super) const RATE: f64 = AudioFormat::STANDARD.sample_rate as f64;
 
 struct Track {
     index: usize,
+    part: Part,
     decoder: AVCodecContext,
     base: ffi::AVRational,
     resampler: Option<((i32, i32, i32), SwrContext)>,
-    /// Interleaved stereo that waits for the other track.
+    /// Interleaved stereo that waits for the other tracks.
     waiting: Vec<f32>,
     /// Nothing decoded yet since the last seek.
     fresh: bool,
 }
 
-/// The sound of a clip, with the game and the microphone side by side in step.
+/// The sound of a clip, with its tracks side by side in step.
 pub(super) struct AudioReader {
     input: AVFormatContextInput,
     tracks: Vec<Track>,
@@ -40,10 +71,12 @@ impl AudioReader {
     pub fn open(path: &Path) -> Result<Option<Self>, PlayerError> {
         let mut input = source::open(path)?;
         let chosen = choose(&input);
-        source::keep_streams(&mut input, |stream| chosen.contains(&stream));
+        source::keep_streams(&mut input, |stream| {
+            chosen.iter().any(|(index, _)| *index == stream)
+        });
         let mut tracks = Vec::new();
-        for index in chosen {
-            match Track::open(&input.streams()[index], index) {
+        for (index, part) in chosen {
+            match Track::open(&input.streams()[index], index, part) {
                 Ok(track) => tracks.push(track),
                 Err(error) => tracing::warn!("cannot play a sound track: {error}"),
             }
@@ -56,8 +89,9 @@ impl AudioReader {
         }))
     }
 
-    pub fn tracks(&self) -> usize {
-        self.tracks.len()
+    /// The tracks in the order in which [`next`](Self::next) gives them.
+    pub fn parts(&self) -> Vec<Part> {
+        self.tracks.iter().map(|track| track.part).collect()
     }
 
     /// Channels in what [`next`](Self::next) gives: stereo for each track.
@@ -132,7 +166,7 @@ impl AudioReader {
 }
 
 impl Track {
-    fn open(stream: &AVStreamRef, index: usize) -> Result<Self, PlayerError> {
+    fn open(stream: &AVStreamRef, index: usize, part: Part) -> Result<Self, PlayerError> {
         let codecpar = stream.codecpar();
         let codec =
             AVCodec::find_decoder(codecpar.codec_id).ok_or(PlayerError::Missing("decoder"))?;
@@ -142,6 +176,7 @@ impl Track {
         decoder.open(None)?;
         Ok(Self {
             index,
+            part,
             decoder,
             base: stream.time_base,
             resampler: None,
@@ -227,30 +262,93 @@ impl Track {
     }
 }
 
-/// The game and the microphone each on their own; the first track of a clip with a microphone
-/// is a mix of both, for other players.
-fn choose(input: &AVFormatContextInput) -> Vec<usize> {
-    let mut sounds: Vec<(usize, bool)> = input
+/// Every sound on its own, and the mix of them when there is more than one.
+fn choose(input: &AVFormatContextInput) -> Vec<(usize, Part)> {
+    let names = input
         .streams()
         .iter()
         .enumerate()
         .filter(|(_, stream)| stream.codecpar().codec_type == ffi::AVMEDIA_TYPE_AUDIO)
-        .map(|(index, stream)| (index, is_mix(stream)))
+        .map(|(index, stream)| (index, name(stream)))
         .collect();
-    if sounds.len() > 1 {
-        sounds.retain(|(_, mix)| !mix);
-    }
-    sounds.truncate(MAX_TRACKS);
-    sounds.into_iter().map(|(index, _)| index).collect()
+    parts(names)
 }
 
-fn is_mix(stream: &AVStreamRef) -> bool {
-    let named = |key: &CStr| {
-        stream.metadata().is_some_and(|metadata| {
-            metadata
-                .get(key, None, 0)
-                .is_some_and(|entry| entry.value().to_bytes() == MIXED_TRACK_NAME.as_bytes())
-        })
+fn parts(names: Vec<(usize, Vec<u8>)>) -> Vec<(usize, Part)> {
+    let alone = names.len() == 1;
+    let mut chosen: Vec<(usize, Part)> = Vec::new();
+    for (index, name) in names {
+        let mix = [MIXED_TRACK_NAME, OLD_MIXED_TRACK_NAME]
+            .iter()
+            .any(|known| known.as_bytes() == name);
+        let taken = |part: Part| chosen.iter().any(|(_, other)| *other == part);
+        if mix && !alone {
+            if !taken(None) {
+                chosen.push((index, None));
+            }
+            continue;
+        }
+        let track = SoundTrack::named(&name)
+            .into_iter()
+            .chain(SoundTrack::UNNAMED)
+            .find(|track| !taken(Some(*track)));
+        if let Some(track) = track {
+            chosen.push((index, Some(track)));
+        }
+    }
+    chosen
+}
+
+fn name(stream: &AVStreamRef) -> Vec<u8> {
+    let read = |key: &CStr| {
+        let metadata = stream.metadata()?;
+        let entry = metadata.get(key, None, 0)?;
+        Some(entry.value().to_bytes().to_vec())
     };
-    named(c"handler_name") || named(c"title")
+    let known = |name: &Vec<u8>| {
+        SoundTrack::named(name).is_some()
+            || *name == MIXED_TRACK_NAME.as_bytes()
+            || *name == OLD_MIXED_TRACK_NAME.as_bytes()
+    };
+    let names = [read(c"handler_name"), read(c"title")];
+    names.into_iter().flatten().find(known).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(names: &[&str]) -> Vec<Part> {
+        let names = names.iter().map(|name| name.as_bytes().to_vec());
+        parts(names.enumerate().collect())
+            .into_iter()
+            .map(|(_, part)| part)
+            .collect()
+    }
+
+    #[test]
+    fn tracks_are_known_by_name() {
+        use SoundTrack::{Game, Microphone, Other};
+        assert_eq!(
+            found(&["All sound", "Game", "Other sound", "Microphone"]),
+            [None, Some(Game), Some(Other), Some(Microphone)]
+        );
+        assert_eq!(
+            found(&["Game and microphone", "Game", "Microphone"]),
+            [None, Some(Game), Some(Microphone)]
+        );
+        assert_eq!(found(&["Other sound"]), [Some(Other)]);
+    }
+
+    #[test]
+    fn other_clips_play_too() {
+        use SoundTrack::{Game, Microphone, Other};
+        assert_eq!(found(&["All sound"]), [Some(Game)]);
+        assert_eq!(found(&["", ""]), [Some(Game), Some(Microphone)]);
+        assert_eq!(
+            found(&["Game", "Game", "", "", ""]),
+            [Some(Game), Some(Microphone), Some(Other)]
+        );
+        assert!(found(&[]).is_empty());
+    }
 }

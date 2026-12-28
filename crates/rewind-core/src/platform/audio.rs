@@ -6,6 +6,16 @@ pub enum AudioSourceKind {
     Microphone,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessId(pub u32);
+
+/// What one program and the programs it started play, or everything else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgramSound {
+    Only(ProcessId),
+    AllExcept(ProcessId),
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum AudioDevice {
     #[default]
@@ -58,6 +68,13 @@ pub trait AudioSource {
         &mut self,
         kind: AudioSourceKind,
         device: &AudioDevice,
+        sink: Box<dyn AudioSink>,
+    ) -> Result<(), Self::Error>;
+
+    /// Keeps running, silently, while nothing plays or the program has ended.
+    fn start_program(
+        &mut self,
+        sound: ProgramSound,
         sink: Box<dyn AudioSink>,
     ) -> Result<(), Self::Error>;
 

@@ -3,7 +3,7 @@ import { IconButton } from "../components/icon-button.slint";
 import { Popover } from "../components/popover.slint";
 import { PressArea } from "../components/press-area.slint";
 import { Slider } from "../components/slider.slint";
-import { Playback, PlayerPopover } from "playback.slint";
+import { ClipSound, Playback, PlayerPopover } from "playback.slint";
 
 component PlayerPopoverBase inherits Popover {
     anchor: Playback.popover-anchor;
@@ -46,6 +46,8 @@ component SoundRow inherits HorizontalLayout {
 }
 
 component SoundPopover inherits PlayerPopoverBase {
+    property <bool> alone: Playback.sound-count == 1;
+
     surface-height: rows.preferred-height;
 
     rows := VerticalLayout {
@@ -54,22 +56,31 @@ component SoundPopover inherits PlayerPopoverBase {
         padding-top: Theme.space-6;
         padding-bottom: Theme.space-6;
 
-        SoundRow {
-            icon: @image-url("../icons/volume.svg");
-            label: Playback.sound-tracks > 1 ? @tr("Game") : @tr("Sound");
+        if Playback.has-game: SoundRow {
+            icon: root.alone ? @image-url("../icons/volume.svg") : @image-url("../icons/gamepad.svg");
+            label: root.alone ? @tr("Sound") : @tr("Game");
             value: Playback.game-volume;
             moved(value) => {
                 Playback.game-volume = value;
-                Playback.change-volume(0, value);
+                Playback.change-volume(ClipSound.game, value);
             }
         }
-        if Playback.sound-tracks > 1: SoundRow {
+        if Playback.has-other: SoundRow {
+            icon: @image-url("../icons/volume.svg");
+            label: root.alone ? @tr("Sound") : @tr("Other sound");
+            value: Playback.other-volume;
+            moved(value) => {
+                Playback.other-volume = value;
+                Playback.change-volume(ClipSound.other, value);
+            }
+        }
+        if Playback.has-microphone: SoundRow {
             icon: @image-url("../icons/microphone.svg");
             label: @tr("Microphone");
             value: Playback.microphone-volume;
             moved(value) => {
                 Playback.microphone-volume = value;
-                Playback.change-volume(1, value);
+                Playback.change-volume(ClipSound.microphone, value);
             }
         }
     }

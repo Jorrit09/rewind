@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::audio::{CHANNELS, MAX_TRACKS, RATE};
+use super::audio::{CHANNELS, MAX_PARTS, Part, RATE, SoundTrack};
 use super::clock::{Clock, TOLERANCE};
 use super::video::VideoFrame;
 
@@ -39,7 +39,8 @@ pub struct Status {
     /// Width divided by height, zero until the clip is open.
     pub aspect: f32,
     pub playing: bool,
-    pub sound_tracks: usize,
+    /// Which sounds the clip has, by [`SoundTrack`].
+    pub sounds: [bool; SoundTrack::COUNT],
     pub failed: bool,
 }
 
@@ -70,10 +71,9 @@ pub(super) struct State {
     pub shown: f64,
     pub duration: f64,
     pub aspect: f32,
-    pub sound_tracks: usize,
     pub failed: bool,
     pub sound: Sound,
-    pub volumes: [f32; MAX_TRACKS],
+    pub volumes: [f32; SoundTrack::COUNT],
 }
 
 /// Decoded sound that waits to be heard, already at the right speed.
@@ -81,25 +81,47 @@ pub(super) struct State {
 pub(super) struct Sound {
     /// When the first sample belongs, in seconds of the clip.
     pub at: f64,
-    pub channels: usize,
+    /// The tracks that lie side by side in the samples.
+    pub parts: Vec<Part>,
     pub samples: VecDeque<f32>,
     /// The volumes that were last heard; they move to the wanted ones step by step.
-    levels: [f32; MAX_TRACKS],
+    levels: [f32; MAX_PARTS],
 }
 
 impl Sound {
     pub fn clear(&mut self) {
         self.samples.clear();
-        self.levels = [0.0; MAX_TRACKS];
+        self.levels = [0.0; MAX_PARTS];
+    }
+
+    fn channels(&self) -> usize {
+        self.parts.len() * CHANNELS
+    }
+
+    fn has(&self, track: SoundTrack) -> bool {
+        self.parts.contains(&Some(track))
+    }
+
+    /// How loud each track has to be. Windows leaves tiny gaps when it records programs apart,
+    /// so the mix plays as long as all sounds are equally loud.
+    fn wanted(&self, volumes: &[f32; SoundTrack::COUNT]) -> [f32; MAX_PARTS] {
+        let mut sounds = self.parts.iter().flatten().map(|t| volumes[*t as usize]);
+        let first = sounds.next().unwrap_or(0.0);
+        let mixed = self.parts.contains(&None) && sounds.all(|volume| volume == first);
+        std::array::from_fn(|place| match self.parts.get(place) {
+            Some(None) if mixed => first,
+            Some(Some(track)) if !mixed => volumes[*track as usize],
+            _ => 0.0,
+        })
     }
 
     fn length(&self) -> usize {
-        self.samples.len() / self.channels.max(1)
+        self.samples.len() / self.channels().max(1)
     }
 
     fn drop_first(&mut self, samples: usize, speed: f64) {
         let count = samples.min(self.length());
-        self.samples.drain(..count * self.channels);
+        self.samples.drain(..count * self.channels());
         self.at += count as f64 / RATE * speed;
     }
 }
@@ -117,7 +139,7 @@ impl State {
         self.holding = true;
         self.duration = 0.0;
         self.aspect = 0.0;
-        self.sound_tracks = 0;
+        self.sound.parts.clear();
         self.failed = false;
         self.shown = 0.0;
     }
@@ -250,7 +272,8 @@ impl State {
             duration: self.duration,
             aspect: self.aspect,
             playing: self.playing,
-            sound_tracks: self.sound_tracks,
+            sounds: [SoundTrack::Game, SoundTrack::Other, SoundTrack::Microphone]
+                .map(|track| self.sound.has(track)),
             failed: self.failed,
         }
     }
@@ -284,12 +307,13 @@ impl State {
     }
 
     fn mix(&mut self, out: &mut [f32]) {
-        let width = self.sound.channels;
+        let width = self.sound.channels();
+        let wanted = self.sound.wanted(&self.volumes);
         let step = 1.0 / RAMP;
         for (index, sample) in out.as_chunks_mut::<CHANNELS>().0.iter_mut().enumerate() {
             for track in 0..width / CHANNELS {
                 let level = &mut self.sound.levels[track];
-                *level += (self.volumes[track] - *level).clamp(-step, step);
+                *level += (wanted[track] - *level).clamp(-step, step);
                 for (channel, value) in sample.iter_mut().enumerate() {
                     *value +=
                         self.sound.samples[index * width + track * CHANNELS + channel] * *level;
@@ -299,5 +323,35 @@ impl State {
                 *value = crate::audio::limit(*value);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use SoundTrack::{Game, Microphone, Other};
+
+    fn wanted(parts: &[Part], volumes: [f32; 3]) -> Vec<f32> {
+        let sound = Sound {
+            parts: parts.to_vec(),
+            ..Sound::default()
+        };
+        sound.wanted(&volumes)[..parts.len()].to_vec()
+    }
+
+    #[test]
+    fn the_mix_plays_until_one_sound_differs() {
+        let all = [None, Some(Game), Some(Other), Some(Microphone)];
+        assert_eq!(wanted(&all, [1.0, 1.0, 1.0]), [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(wanted(&all, [0.4, 0.4, 0.4]), [0.4, 0.0, 0.0, 0.0]);
+        assert_eq!(wanted(&all, [0.0, 1.0, 0.5]), [0.0, 0.0, 1.0, 0.5]);
+    }
+
+    #[test]
+    fn only_sounds_that_the_clip_has_count() {
+        let split = [None, Some(Game), Some(Other)];
+        assert_eq!(wanted(&split, [1.0, 1.0, 0.0]), [1.0, 0.0, 0.0]);
+        assert_eq!(wanted(&[Some(Game)], [0.7, 0.0, 0.0]), [0.7]);
+        assert!(wanted(&[], [1.0, 1.0, 1.0]).is_empty());
     }
 }

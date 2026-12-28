@@ -102,7 +102,7 @@ export component ControlBar inherits HorizontalLayout {
                 icon-color: Theme.text;
                 label: @tr("Sound");
                 open: Playback.popover == PlayerPopover.sound;
-                enabled: Playback.sound-tracks > 0;
+                enabled: Playback.sound-count > 0;
                 clicked => { root.open-popover(PlayerPopover.sound); }
             }
             IconButton {

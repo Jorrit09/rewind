@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rewind_core::audio::{AudioFormat, GAME_TRACK, MICROPHONE_TRACK};
+use rewind_core::audio::{AudioFormat, GAME_TRACK, MICROPHONE_TRACK, OTHER_TRACK, SYSTEM_TRACK};
 use rewind_core::buffer::{AudioPacket, Clip, VideoPacket};
 use rewind_core::time::Timestamp;
 use rsmpeg::avcodec::AVPacket;
@@ -14,7 +14,7 @@ use rsmpeg::avutil::{AVDictionary, AVRational};
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
-use crate::audio::{arrange, fill_gaps};
+use crate::audio::{Sources, arrange, fill_gaps, split};
 use crate::encoder::{VideoCodec, VideoFormat};
 
 const TICKS: AVRational = AVRational {
@@ -37,6 +37,8 @@ pub enum MuxError {
     Path,
     #[error("FFmpeg has no AAC encoder")]
     NoAacEncoder,
+    #[error("encoding the sound crashed")]
+    Crashed,
     #[error("the reserved index is too small")]
     IndexTooSmall,
     #[error(transparent)]
@@ -48,6 +50,16 @@ pub fn write_mp4(
     clip: &Clip<Arc<VideoFormat>>,
     audio_format: AudioFormat,
 ) -> Result<(), MuxError> {
+    write_mp4_on(path, clip, audio_format, &|| {})
+}
+
+/// `on_thread_start` runs first on every thread that helps.
+pub(crate) fn write_mp4_on(
+    path: &Path,
+    clip: &Clip<Arc<VideoFormat>>,
+    audio_format: AudioFormat,
+    on_thread_start: &(dyn Fn() + Sync),
+) -> Result<(), MuxError> {
     let (Some(start), Some(end)) = (clip.start(), clip.end()) else {
         return Err(MuxError::Empty);
     };
@@ -55,21 +67,26 @@ pub fn write_mp4(
     let path = path.as_c_str();
 
     let started = Instant::now();
-    let pcm = |packets: &[AudioPacket]| fill_gaps(packets, audio_format, start, end);
-    let microphone = clip
-        .audio
-        .get(MICROPHONE_TRACK)
-        .filter(|packets| !packets.is_empty())
-        .map(|packets| pcm(packets));
-    let tracks = clip
-        .audio
-        .get(GAME_TRACK)
-        .map(|game| arrange(pcm(game), microphone))
-        .unwrap_or_default();
-    let audio = tracks
-        .iter()
-        .map(|track| aac::encode(track.name, &track.pcm, audio_format))
-        .collect::<Result<Vec<_>, _>>()?;
+    let tracks = if clip.audio.is_empty() {
+        Vec::new()
+    } else {
+        arrange(sources(&clip.audio, audio_format, start, end))
+    };
+    let audio = std::thread::scope(|scope| {
+        let threads: Vec<_> = tracks
+            .iter()
+            .map(|track| {
+                scope.spawn(move || {
+                    on_thread_start();
+                    aac::encode(track.name, &track.pcm, audio_format)
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap_or(Err(MuxError::Crashed)))
+            .collect::<Result<Vec<_>, _>>()
+    })?;
 
     let audio_done = Instant::now();
     let reserve = reserved_index_size(clip.video.len(), &audio);
@@ -88,6 +105,23 @@ pub fn write_mp4(
         "clip written"
     );
     Ok(())
+}
+
+fn sources(
+    audio: &[Vec<AudioPacket>],
+    format: AudioFormat,
+    start: Timestamp,
+    end: Timestamp,
+) -> Sources {
+    let packets = |track: usize| audio.get(track).map_or(&[][..], Vec::as_slice);
+    let system = fill_gaps(packets(SYSTEM_TRACK), format, start, end);
+    let (game, other) = (packets(GAME_TRACK), packets(OTHER_TRACK));
+    let microphone = packets(MICROPHONE_TRACK);
+    Sources {
+        split: split(&system, game, other, format, start, end),
+        microphone: (!microphone.is_empty()).then(|| fill_gaps(microphone, format, start, end)),
+        system,
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

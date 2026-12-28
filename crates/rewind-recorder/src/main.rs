@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
-use rewind_core::audio::GAME_TRACK;
+use rewind_core::audio::SYSTEM_TRACK;
 use rewind_core::autostart::StartMode;
 use rewind_core::banner::{BannerKind, BannerMessage};
 use rewind_core::config::Config;
@@ -43,7 +43,7 @@ use control::Control;
 use pipeline::{Ended, Input, Settings};
 use screen::Screen;
 use shrinker::Shrinker;
-use sound::Microphone;
+use sound::Sounds;
 use update::Updates;
 
 pub(crate) use rewind_core::status::RECORDER_INSTANCE as INSTANCE;
@@ -215,7 +215,6 @@ fn run(
             ..EncoderSettings::default()
         },
         window: Duration::from_secs(u64::from(config.buffer_seconds)),
-        audio_tracks: if config.microphone { 2 } else { 1 },
         output_dir: config.output_dir.clone(),
         start_paused,
         warn_admin_games: config.hotkey.is_some() && !running_as_admin(),
@@ -260,12 +259,12 @@ fn run(
     if let Err(error) = audio.start(
         AudioSourceKind::SystemOutput,
         &AudioDevice::Default,
-        Box::new(sound::sink(inputs.clone(), GAME_TRACK)),
+        Box::new(sound::sink(inputs.clone(), SYSTEM_TRACK)),
     ) {
         tracing::warn!("recording without sound: {error}");
     }
-    let mut microphone = Microphone::new(config, inputs.clone());
-    microphone.start();
+    let mut sounds = Sounds::new(config, &inputs);
+    sounds.start();
 
     let mut games = WinGameDetector::new(config.game_rules());
     let focus = inputs.clone();
@@ -311,7 +310,7 @@ fn run(
         &saver,
         banner.as_ref().map(Banner::poster),
         tray.as_ref().map(Tray::poster),
-        &mut microphone,
+        &mut sounds,
     );
     control.disconnect(&queue);
 
@@ -327,7 +326,7 @@ fn run(
     games.stop();
     screen.stop();
     audio.stop();
-    microphone.stop();
+    sounds.stop();
     drop(saver);
     if let Some(banner) = banner.as_mut() {
         banner.stop();

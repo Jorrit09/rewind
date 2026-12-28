@@ -19,6 +19,9 @@ export struct PlayingClip {
 
 export enum PlayerPopover { none, sound, speed }
 
+// A sound with its own volume.
+export enum ClipSound { game, other, microphone }
+
 // The clip that plays, and what can be done with it.
 export global Playback {
     // False while the list of clips shows.
@@ -33,9 +36,13 @@ export global Playback {
     in property <float> duration;
     in property <bool> playing;
     in property <bool> failed;
-    in property <int> sound-tracks;
+    in property <bool> has-game;
+    in property <bool> has-other;
+    in property <bool> has-microphone;
+    out property <int> sound-count: (root.has-game ? 1 : 0) + (root.has-other ? 1 : 0) + (root.has-microphone ? 1 : 0);
     in property <float> speed: 1;
     in-out property <float> game-volume: 1;
+    in-out property <float> other-volume: 1;
     in-out property <float> microphone-volume: 1;
     in-out property <bool> full-screen;
     // How large the video shows.
@@ -54,7 +61,7 @@ export global Playback {
     callback seek(float);
     callback step(/* forward */ bool);
     callback change-speed(float);
-    callback change-volume(/* track */ int, float);
+    callback change-volume(ClipSound, float);
     callback show-full-screen(bool);
     // The clips in the list changed.
     callback list-changed();

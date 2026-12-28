@@ -10,6 +10,7 @@ mod window;
 
 pub use audio::{
     AudioChunk, AudioDevice, AudioDeviceInfo, AudioEvent, AudioSink, AudioSource, AudioSourceKind,
+    ProcessId, ProgramSound,
 };
 pub use autostart::Autostart;
 pub use capture::{

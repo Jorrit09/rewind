@@ -16,7 +16,7 @@ use rewind_core::platform::{AudioFeed, AudioOutput};
 use rsmpeg::avutil::AVHWDeviceContext;
 use rsmpeg::error::RsmpegError;
 
-pub use audio::MAX_TRACKS;
+pub use audio::SoundTrack;
 pub use state::Status;
 pub use video::VideoFrame;
 
@@ -88,7 +88,7 @@ impl Player {
         let device = crate::encoder::d3d11::device_context(device)?;
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
-                volumes: [1.0; MAX_TRACKS],
+                volumes: [1.0; SoundTrack::COUNT],
                 ..State::default()
             }),
             changed: Condvar::new(),
@@ -194,10 +194,8 @@ impl Player {
         self.change(|state, now| state.set_speed(speed, now));
     }
 
-    pub fn set_volume(&self, track: usize, volume: f32) {
-        if let Some(level) = self.shared.lock().volumes.get_mut(track) {
-            *level = volume.clamp(0.0, 1.0);
-        }
+    pub fn set_volume(&self, track: SoundTrack, volume: f32) {
+        self.shared.lock().volumes[track as usize] = volume.clamp(0.0, 1.0);
     }
 
     /// The picture to show now, when it is another one than the last time.
@@ -459,8 +457,7 @@ fn run_sound(shared: &Shared) {
                     if state.open_sound.is_some() {
                         continue;
                     }
-                    state.sound_tracks = reader.as_ref().map_or(0, AudioReader::tracks);
-                    state.sound.channels = reader.as_ref().map_or(0, AudioReader::channels);
+                    state.sound.parts = reader.as_ref().map_or_else(Vec::new, AudioReader::parts);
                 }
                 (shared.redraw)();
             }

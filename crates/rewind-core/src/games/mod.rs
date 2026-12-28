@@ -8,7 +8,7 @@ mod vdf;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::platform::{MonitorId, WindowId};
+use crate::platform::{MonitorId, ProcessId, WindowId};
 
 pub use focus::FocusHistory;
 pub use launchers::{InstalledGame, Launchers};
@@ -28,6 +28,7 @@ pub struct FocusedGame {
     pub monitor: Option<MonitorId>,
     pub runs_as_admin: bool,
     pub window: WindowId,
+    pub process: ProcessId,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rewind_core::games::{FocusedGame, Game, GameRules, GameSource, PathKey, Signals, identify};
-use rewind_core::platform::{GameDetector, WindowId};
+use rewind_core::platform::{GameDetector, ProcessId, WindowId};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -14,8 +14,8 @@ use windows::Win32::UI::Shell::{
     QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, IsWindow, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS,
+    EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, IsWindow, KillTimer, SetTimer,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
 use crate::capture::monitor_id;
@@ -61,40 +61,20 @@ impl GameDetector for WinGameDetector {
         self.stop();
         let shared = self.shared.clone();
         let mut last: Option<Option<FocusedGame>> = None;
-        let check = move || {
-            let game = shared.focused();
+        let check = move |moment| {
+            let known = last.as_ref().and_then(Option::as_ref);
+            if moment == Moment::Tick && known.is_some_and(|game| game.window == foreground()) {
+                return;
+            }
+            let game = shared
+                .focused()
+                .filter(|found| counts(moment, found.game.source));
             if last.as_ref() != Some(&game) {
                 last = Some(game.clone());
                 on_change(game);
             }
         };
-        let thread = MessageThread::start(
-            "game-detector",
-            move || {
-                let hook = unsafe {
-                    SetWinEventHook(
-                        EVENT_SYSTEM_FOREGROUND,
-                        EVENT_SYSTEM_FOREGROUND,
-                        None,
-                        Some(on_foreground),
-                        0,
-                        0,
-                        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-                    )
-                };
-                if hook.is_invalid() {
-                    return Err("cannot watch the foreground window".to_owned());
-                }
-                HANDLER.set(Some(Box::new(check)));
-                Ok(hook)
-            },
-            |_| on_foreground_changed(),
-            |hook| {
-                let _ = unsafe { UnhookWinEvent(hook) };
-                HANDLER.set(None);
-            },
-        )
-        .map_err(GameDetectorError)?;
+        let thread = watch(Box::new(check)).map_err(GameDetectorError)?;
         self.thread = Some(thread);
         Ok(())
     }
@@ -122,8 +102,58 @@ const SHELL_APPS: [&str; 6] = [
     "textinputhost.exe",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Moment {
+    FocusChanged,
+    Tick,
+}
+
+type Check = Box<dyn FnMut(Moment) + Send>;
+
+/// A game that is still opening can be missed when it gets the focus, so look again now and then.
+const LOOK_AGAIN_MS: u32 = 2000;
+
 thread_local! {
-    static HANDLER: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+    static CHECK: RefCell<Option<Check>> = const { RefCell::new(None) };
+}
+
+/// A video that goes full screen while its window keeps the focus is not a game that was missed.
+fn counts(moment: Moment, source: GameSource) -> bool {
+    moment == Moment::FocusChanged || source != GameSource::Fullscreen
+}
+
+fn watch(check: Check) -> Result<MessageThread, String> {
+    MessageThread::start(
+        "game-detector",
+        move || {
+            let hook = unsafe {
+                SetWinEventHook(
+                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_FOREGROUND,
+                    None,
+                    Some(on_foreground),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                )
+            };
+            if hook.is_invalid() {
+                return Err("cannot watch the foreground window".to_owned());
+            }
+            let timer = unsafe { SetTimer(None, 0, LOOK_AGAIN_MS, Some(on_tick)) };
+            if timer == 0 {
+                tracing::warn!("games are only looked for when the focus changes");
+            }
+            CHECK.set(Some(check));
+            Ok((hook, timer))
+        },
+        |_| run_check(Moment::FocusChanged),
+        |(hook, timer)| {
+            let _ = unsafe { KillTimer(None, timer) };
+            let _ = unsafe { UnhookWinEvent(hook) };
+            CHECK.set(None);
+        },
+    )
 }
 
 unsafe extern "system" fn on_foreground(
@@ -135,17 +165,25 @@ unsafe extern "system" fn on_foreground(
     _: u32,
     _: u32,
 ) {
-    on_foreground_changed();
+    run_check(Moment::FocusChanged);
 }
 
-fn on_foreground_changed() {
-    HANDLER.with(|handler| {
-        if let Ok(mut handler) = handler.try_borrow_mut()
-            && let Some(check) = handler.as_mut()
+unsafe extern "system" fn on_tick(_: HWND, _: u32, _: usize, _: u32) {
+    run_check(Moment::Tick);
+}
+
+fn run_check(moment: Moment) {
+    CHECK.with(|check| {
+        if let Ok(mut check) = check.try_borrow_mut()
+            && let Some(check) = check.as_mut()
         {
-            check();
+            check(moment);
         }
     });
+}
+
+fn foreground() -> WindowId {
+    WindowId(unsafe { GetForegroundWindow() }.0 as isize)
 }
 
 impl Shared {
@@ -161,6 +199,7 @@ impl Shared {
             monitor: monitor_id(monitor),
             runs_as_admin: process_runs_as_admin(pid).unwrap_or(false),
             window: WindowId(window.0 as isize),
+            process: ProcessId(pid),
         })
     }
 
@@ -230,5 +269,26 @@ mod tests {
         detector.start(Box::new(|_| {})).unwrap();
         detector.stop();
         detector.stop();
+    }
+
+    #[test]
+    fn a_full_screen_program_only_counts_when_it_gets_the_focus() {
+        assert!(counts(Moment::FocusChanged, GameSource::Fullscreen));
+        assert!(!counts(Moment::Tick, GameSource::Fullscreen));
+        assert!(counts(Moment::Tick, GameSource::WindowsGameList));
+    }
+
+    #[test]
+    fn looks_again_without_a_focus_change() {
+        let (sender, moments) = channel();
+        let mut thread = watch(Box::new(move |moment| {
+            let _ = sender.send(moment);
+        }))
+        .unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        assert_eq!(moments.recv_timeout(wait), Ok(Moment::FocusChanged));
+        assert!(std::iter::from_fn(|| moments.recv_timeout(wait).ok()).any(|m| m == Moment::Tick));
+        thread.stop();
+        assert!(moments.iter().count() < 10);
     }
 }

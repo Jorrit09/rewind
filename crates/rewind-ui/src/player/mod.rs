@@ -4,11 +4,12 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use rewind_media::SoundTrack;
 use slint::{ComponentHandle, GraphicsAPI, Image, RenderingState, Weak};
 
 use crate::grid::{Card, Grid};
 use crate::library::clips::with_grid;
-use crate::ui::{App, Playback, PlayingClip};
+use crate::ui::{App, ClipSound, Playback, PlayingClip};
 use engine::Engine;
 
 /// The clip that is open, and where it is in the list.
@@ -117,7 +118,11 @@ pub fn connect(app: &App) {
         let session = session.clone();
         move |track, volume| {
             if let Some(engine) = &session.borrow().engine {
-                let track = usize::try_from(track).unwrap_or(0);
+                let track = match track {
+                    ClipSound::Game => SoundTrack::Game,
+                    ClipSound::Other => SoundTrack::Other,
+                    ClipSound::Microphone => SoundTrack::Microphone,
+                };
                 engine.player.set_volume(track, volume);
             }
         }
@@ -148,10 +153,13 @@ fn open(app: &App, session: &Shared, place: usize, card: &Card) {
                 .inspect_err(|error| tracing::error!("cannot play clips: {error}"))
                 .ok();
             if let Some(engine) = &session.engine {
-                engine.player.set_volume(0, playback.get_game_volume());
-                engine
-                    .player
-                    .set_volume(1, playback.get_microphone_volume());
+                for (track, volume) in [
+                    (SoundTrack::Game, playback.get_game_volume()),
+                    (SoundTrack::Other, playback.get_other_volume()),
+                    (SoundTrack::Microphone, playback.get_microphone_volume()),
+                ] {
+                    engine.player.set_volume(track, volume);
+                }
             }
         }
         if let Some(engine) = &session.engine {
@@ -331,5 +339,8 @@ fn show_status(playback: &Playback<'_>, status: &rewind_media::Status, failed: b
     }
     playback.set_playing(status.playing && !failed);
     playback.set_failed(status.failed || failed);
-    playback.set_sound_tracks(i32::try_from(status.sound_tracks).unwrap_or(0));
+    let has = |track| status.sounds[track as usize];
+    playback.set_has_game(has(SoundTrack::Game));
+    playback.set_has_other(has(SoundTrack::Other));
+    playback.set_has_microphone(has(SoundTrack::Microphone));
 }
