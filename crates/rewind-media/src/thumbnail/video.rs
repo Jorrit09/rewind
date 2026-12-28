@@ -2,11 +2,12 @@ use std::cell::RefCell;
 
 use rsmpeg::avcodec::{AVCodec, AVCodecContext};
 use rsmpeg::avformat::AVFormatContextInput;
-use rsmpeg::avutil::{AVDictionary, AVFrame, AVHWDeviceContext};
+use rsmpeg::avutil::{AVFrame, AVHWDeviceContext};
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
 use super::PictureError;
+use crate::open::open_with;
 use crate::shrink::gpu;
 
 /// More threads only decode frames ahead that are thrown away after the next seek.
@@ -49,7 +50,7 @@ impl Video {
         if on_gpu {
             decoder.set_hw_device_ctx(device()?);
         }
-        decoder.open(Some(AVDictionary::new(c"threads", DECODER_THREADS, 0)))?;
+        open_with(&mut decoder, &[(c"threads", DECODER_THREADS)])?;
         Ok(Self {
             index,
             decoder,

@@ -1,8 +1,9 @@
 use rsmpeg::avcodec::{AVCodec, AVCodecContext};
-use rsmpeg::avutil::{AVDictionary, AVHWFramesContext};
+use rsmpeg::avutil::AVHWFramesContext;
 use rsmpeg::ffi;
 
 use super::{ShrinkError, gpu};
+use crate::open::open_with;
 
 const MAX_FPS: i32 = 240;
 const FALLBACK_FPS: f64 = 60.0;
@@ -55,8 +56,7 @@ pub(crate) struct Colors {
 }
 
 /// Opens the first encoder that works, with the pixel format it wants its frames in.
-/// Frames already in graphics memory only go to NVENC. NVENC is skipped without CUDA: FFmpeg
-/// can crash while cleaning up the failed attempt.
+/// Frames already in graphics memory only go to NVENC, which needs CUDA.
 pub(crate) fn open(
     picture: &Picture,
     gpu: Option<&AVHWFramesContext>,
@@ -117,16 +117,7 @@ fn open_one(
         (*raw).colorspace = picture.colors.space;
         (*raw).chroma_sample_location = picture.colors.chroma_location;
     }
-    let options = choice
-        .options
-        .iter()
-        .fold(None::<AVDictionary>, |dict, (key, value)| {
-            Some(match dict {
-                Some(dict) => dict.set(key, value, 0),
-                None => AVDictionary::new(key, value, 0),
-            })
-        });
-    encoder.open(options)?;
+    open_with(&mut encoder, choice.options)?;
     Ok((encoder, pixel_format))
 }
 

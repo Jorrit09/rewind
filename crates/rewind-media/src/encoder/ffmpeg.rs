@@ -5,12 +5,13 @@ use rewind_core::buffer::VideoPacket;
 use rewind_core::platform::{GpuSurface, GpuVendor};
 use rewind_core::time::Timestamp;
 use rsmpeg::avcodec::{AVCodec, AVCodecContext, AVPacket};
-use rsmpeg::avutil::{AVDictionary, AVHWFramesContext, ra};
+use rsmpeg::avutil::{AVHWFramesContext, ra};
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
 use super::backend::{Backend, backends};
 use super::{EncodeError, EncoderSettings, VideoEncoder, VideoFormat, d3d11};
+use crate::open::open_with;
 
 const TICKS_PER_SECOND: i32 = 10_000_000;
 
@@ -146,16 +147,7 @@ fn open_backend(
     }
     context.set_hw_frames_ctx(frames.clone());
 
-    let options = backend
-        .options
-        .iter()
-        .fold(None::<AVDictionary>, |dict, (key, value)| {
-            Some(match dict {
-                Some(dict) => dict.set(key, value, 0),
-                None => AVDictionary::new(key, value, 0),
-            })
-        });
-    if let Some(unused) = context.open(options)? {
+    if let Some(unused) = open_with(&mut context, backend.options)? {
         tracing::warn!(encoder = ?backend.name, unused = ?unused.get_string(b'=', b',').ok(), "unused encoder options");
     }
 

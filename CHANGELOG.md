@@ -2,6 +2,10 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.6.1
+
+- **No more crash at the start** Rewind now starts on graphics cards that cannot record in AV1, such as the RTX 30 series.
+
 ## 0.6.0
 
 - **Settings in the app** Click the gear to change your hotkey, clip length and more.

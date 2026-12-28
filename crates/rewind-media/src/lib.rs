@@ -4,6 +4,7 @@ mod encoder;
 mod icon;
 mod log;
 mod mux;
+mod open;
 mod save;
 mod shrink;
 mod thumbnail;
