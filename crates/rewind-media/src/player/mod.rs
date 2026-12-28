@@ -498,5 +498,8 @@ fn run_sound(shared: &Shared) {
     }
 }
 
+// The build server has no graphics card and leaves these out.
+#[cfg(test)]
+mod gpu_tests;
 #[cfg(test)]
 mod tests;
