@@ -1,0 +1,54 @@
+import { Theme } from "../theme.slint";
+import { PressArea } from "press-area.slint";
+
+// Picks a value from 0 to 1.
+export component Slider inherits Rectangle {
+    in property <string> label;
+    in property <float> value;
+    callback moved(float);
+
+    property <length> travel: self.width - Theme.slider-knob;
+
+    function pick(x: length) {
+        root.moved(clamp((x - Theme.slider-knob / 2) / root.travel, 0, 1));
+    }
+
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: Math.round(root.value * 100);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+
+    Rectangle {
+        height: Theme.slider-height;
+        border-radius: self.height / 2;
+        background: Theme.border;
+    }
+    Rectangle {
+        x: 0;
+        width: root.travel * root.value + Theme.slider-knob / 2;
+        height: Theme.slider-height;
+        border-radius: self.height / 2;
+        background: Theme.accent;
+    }
+    Rectangle {
+        x: root.travel * root.value;
+        width: Theme.slider-knob;
+        height: Theme.slider-knob;
+        border-radius: self.width / 2;
+        background: Theme.text;
+    }
+
+    area := PressArea {
+        changed pressed => {
+            if self.pressed {
+                root.pick(self.mouse-x);
+            }
+        }
+        moved => { root.pick(self.mouse-x); }
+        scroll-event(event) => {
+            root.moved(clamp(root.value + (event.delta-y > 0 ? 0.05 : -0.05), 0, 1));
+            accept
+        }
+    }
+}

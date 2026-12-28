@@ -38,6 +38,14 @@ export global Theme {
     out property <color> scroll-thumb: #ffffff1f;
     out property <color> scroll-thumb-hover: #ffffff47;
     out property <color> scrub-line: #ffffff80;
+    out property <color> tick: #ffffff42;
+    out property <color> tick-hover: #ffffff99;
+    out property <color> tick-pointer: #ffffffcc;
+    out property <color> video-empty: #00000059;
+    out property <color> video-back: #000000;
+    out property <color> dock: #0e0e0e99;
+    out property <color> choice: #ffffff1f;
+    out property <color> on-text: #0b0b0b;
     out property <color> hint-poster-start: #383838;
     out property <color> hint-poster-end: #1d1d1d;
     out property <float> hint-back-opacity: 0.7;
@@ -173,6 +181,38 @@ export global Theme {
     out property <length> onboarding-dots-room: 48px;
     out property <length> step-dot-size: 6px;
     out property <length> step-dot-width: 18px;
+    out property <length> player-header-top: 21px;
+    out property <length> player-header-height: 38px;
+    out property <length> player-gap: 20px;
+    out property <length> player-bar-gap: 22px;
+    out property <length> player-bar-gap-max: 36px;
+    out property <length> player-bar-height: 36px;
+    out property <length> player-bar-width: 1000px;
+    out property <length> player-button-size: 32px;
+    out property <length> player-time-width: 32px;
+    out property <length> player-minutes-time-width: 40px;
+    out property <length> player-long-time-width: 56px;
+    out property <length> speed-button-width: 40px;
+    out property <length> round-button-size: 40px;
+    out property <length> round-icon-size: 20px;
+    out property <length> timeline-tick-width: 2px;
+    out property <length> timeline-tick: 10px;
+    out property <length> timeline-tall-tick: 18px;
+    out property <length> timeline-pointer: 24px;
+    out property <length> playhead-width: 3px;
+    out property <length> playhead-height: 29px;
+    out property <length> timeline-tick-room: 7px;
+    out property <length> preview-width: 192px;
+    out property <length> preview-height: 108px;
+    out property <length> player-popover-width: 280px;
+    out property <length> sound-row-height: 40px;
+    out property <length> sound-label-width: 82px;
+    out property <length> slider-height: 4px;
+    out property <length> slider-knob: 12px;
+    out property <length> dock-max-width: 1024px;
+    out property <length> dock-radius: 16px;
+    out property <length> dock-margin: 28px;
+    out property <length> shade-height: 120px;
     out property <int> max-columns: 6;
     out property <length> title-bar-height: 40px;
     out property <length> caption-button-width: 46px;
@@ -192,6 +232,8 @@ export global Theme {
     out property <duration> step-duration: 140ms;
     out property <duration> onboarding-duration: 360ms;
     out property <duration> toast-time: 6s;
+    out property <duration> controls-time: 2s;
+    out property <float> on-video-muted: 0.8;
 }
 
 // Apart from the theme, which Rust also reads: it cannot have an easing.

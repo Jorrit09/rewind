@@ -230,8 +230,8 @@ component SizeBar inherits VerticalLayout {
 }
 
 component ShrinkTile inherits Card {
-    property <int> before: 226;
-    property <int> after: 110;
+    property <int> before: 554;
+    property <int> after: 460;
 
     height: Theme.clips-tile-height;
 
@@ -269,7 +269,7 @@ component ShrinkTile inherits Card {
         name := CardTitle {
             horizontal-stretch: 1;
             title: @tr("Make clips smaller");
-            caption: @tr("While you are not playing, without visible loss");
+            caption: @tr("While you are not playing, with little quality loss");
         }
         VerticalLayout {
             alignment: center;

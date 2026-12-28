@@ -11,8 +11,8 @@ struct D3D11DeviceContext {
     device: *mut c_void,
 }
 
-pub(super) fn frames_context(surface: &dyn GpuSurface) -> Result<AVHWFramesContext> {
-    let handle = surface.device_handle();
+/// Lets FFmpeg use a Direct3D device; takes over the reference to it.
+pub(crate) fn device_context(handle: *mut c_void) -> Result<AVHWDeviceContext> {
     if handle.is_null() {
         return Err(RsmpegError::AVError(ffi::AVERROR(ffi::EINVAL)));
     }
@@ -23,6 +23,11 @@ pub(super) fn frames_context(surface: &dyn GpuSurface) -> Result<AVHWFramesConte
         (*hwctx).device = handle;
     }
     device.init()?;
+    Ok(device)
+}
+
+pub(super) fn frames_context(surface: &dyn GpuSurface) -> Result<AVHWFramesContext> {
+    let device = device_context(surface.device_handle())?;
 
     let mut frames = device.hwframe_ctx_alloc();
     let data = frames.data();

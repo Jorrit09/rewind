@@ -9,7 +9,7 @@ use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandl
 use slint::winit_030::winit::window::{Icon, Window, WindowAttributes};
 use slint::{ComponentHandle, Weak};
 
-use crate::ui::{App, Theme};
+use crate::ui::{App, Playback, Theme};
 
 const ICON_RESOURCE: u16 = 1;
 
@@ -31,6 +31,20 @@ pub fn attach_when_shown(app: &App) -> Frame {
     let frame = Frame::default();
     let weak = app.as_weak();
     let slot = frame.clone();
+    app.global::<Playback>().on_show_full_screen({
+        let app = app.as_weak();
+        let frame = Rc::downgrade(&frame);
+        move |on| {
+            if let Some(app) = app.upgrade() {
+                app.window().set_fullscreen(on);
+            }
+            if let Some(frame) = frame.upgrade()
+                && let Some(frame) = frame.borrow().as_ref()
+            {
+                frame.set_full_screen(on);
+            }
+        }
+    });
     let spawned = slint::spawn_local(async move {
         let Some(app) = weak.upgrade() else {
             return;

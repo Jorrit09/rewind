@@ -55,10 +55,14 @@ pub struct FramePoint {
     pub scale: f32,
     pub border: f32,
     pub maximized: bool,
+    pub full_screen: bool,
 }
 
 /// The caption buttons sit in the top right corner: minimize, maximize, close.
 pub fn hit_test(layout: &FrameLayout, point: &FramePoint) -> FrameHit {
+    if point.full_screen {
+        return FrameHit::Client;
+    }
     if !point.maximized
         && let Some(edge) = edge(point)
     {
@@ -116,6 +120,7 @@ mod tests {
             scale: 1.0,
             border: 8.0,
             maximized: false,
+            full_screen: false,
         }
     }
 
@@ -162,6 +167,17 @@ mod tests {
             ..at(2.0, 20.0)
         };
         assert_eq!(hit_test(&LAYOUT, &point), FrameHit::Caption);
+    }
+
+    #[test]
+    fn a_full_screen_window_has_no_frame() {
+        for (x, y) in [(2.0, 2.0), (400.0, 10.0), (930.0, 16.0)] {
+            let point = FramePoint {
+                full_screen: true,
+                ..at(x, y)
+            };
+            assert_eq!(hit_test(&LAYOUT, &point), FrameHit::Client);
+        }
     }
 
     #[test]

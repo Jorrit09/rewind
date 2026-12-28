@@ -1,0 +1,12 @@
+// Writes a time in a clip the way players do, such as 0:19 or 1:02:03.
+export global Clock {
+    pure function two-digits(value: int) -> string {
+        (value < 10 ? "0" : "") + value
+    }
+
+    pure public function text(seconds: int) -> string {
+        seconds >= 3600
+            ? Math.floor(seconds / 3600) + ":" + root.two-digits(Math.mod(Math.floor(seconds / 60), 60)) + ":" + root.two-digits(Math.mod(seconds, 60))
+            : Math.floor(seconds / 60) + ":" + root.two-digits(Math.mod(seconds, 60))
+    }
+}

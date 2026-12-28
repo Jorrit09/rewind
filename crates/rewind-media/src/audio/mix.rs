@@ -41,7 +41,7 @@ fn mix(a: &[f32], b: &[f32]) -> Vec<f32> {
 }
 
 /// Leaves normal levels untouched and bends peaks smoothly below full scale instead of clipping.
-fn limit(sample: f32) -> f32 {
+pub(crate) fn limit(sample: f32) -> f32 {
     if sample.is_nan() {
         return 0.0;
     }

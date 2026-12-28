@@ -1,0 +1,112 @@
+import { Theme } from "../theme.slint";
+import { Badge } from "../components/badge.slint";
+import { Clock } from "../components/clock.slint";
+import { PressArea } from "../components/press-area.slint";
+import { Playback } from "playback.slint";
+
+component Tick inherits Rectangle {
+    width: Theme.timeline-tick-width;
+    border-radius: self.width / 2;
+}
+
+// The clip as a row of ticks, one for every half second or further apart for a long clip.
+export component Timeline inherits Rectangle {
+    in property <int> strip-frames;
+    out property <bool> dragging: area.pressed;
+
+    property <float> duration: Math.max(Playback.duration, 0.001);
+    property <length> travel: self.width - Theme.playhead-width;
+    property <float> step: root.fits(0.5) ? 0.5
+        : root.fits(1) ? 1
+        : root.fits(2) ? 2
+        : root.fits(5) ? 5
+        : root.fits(10) ? 10
+        : root.fits(30) ? 30
+        : root.fits(60) ? 60
+        : root.duration / 100;
+    property <int> ticks: Math.floor(root.duration / root.step) + 1;
+    property <bool> pointing: (area.has-hover || area.pressed) && Playback.duration > 0 && !Playback.failed;
+    property <float> pointer: clamp((area.mouse-x - Theme.playhead-width / 2) / root.travel, 0, 1);
+    property <float> played: area.pressed ? root.pointer : clamp(Playback.position / root.duration, 0, 1);
+    // The last tick that is played, and the last one the pointer is past.
+    property <int> played-tick: Math.floor(root.played * root.duration / root.step + 0.001);
+    property <int> pointer-tick: root.pointing ? Math.floor(root.pointer * root.duration / root.step) : -1;
+
+    pure function fits(step: float) -> bool {
+        root.duration / step * Theme.timeline-tick-room <= root.width
+    }
+
+    accessible-role: slider;
+    accessible-label: @tr("Timeline");
+    accessible-value: Clock.text(Math.floor(Playback.position));
+
+    if Playback.duration > 0: Rectangle {
+        for tick in root.ticks: Tick {
+            x: Theme.playhead-width / 2 - self.width / 2 + root.travel * (tick * root.step / root.duration);
+            height: Math.mod(tick, 10) == 0 ? Theme.timeline-tall-tick : Theme.timeline-tick;
+            background: tick <= root.played-tick ? Theme.accent
+                : tick <= root.pointer-tick ? Theme.tick-hover
+                : Theme.tick;
+        }
+    }
+    if root.pointing && !area.pressed: Tick {
+        x: Theme.playhead-width / 2 - self.width / 2 + root.travel * root.pointer;
+        height: Theme.timeline-pointer;
+        background: Theme.tick-pointer;
+    }
+    Rectangle {
+        x: root.travel * root.played;
+        width: Theme.playhead-width;
+        height: Theme.playhead-height;
+        border-radius: self.width / 2;
+        background: Theme.text;
+    }
+
+    area := PressArea {
+        enabled: !Playback.failed && Playback.duration > 0;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                area.take-focus();
+                Playback.scrub(root.pointer * root.duration);
+            } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                Playback.seek(root.pointer * root.duration);
+            } else if event.kind == PointerEventKind.cancel {
+                Playback.seek(Playback.position);
+            }
+        }
+        moved => { Playback.scrub(root.pointer * root.duration); }
+    }
+
+    if root.pointing: preview := Rectangle {
+        property <image> strip: Playback.clip.strip;
+        property <bool> pictured: self.strip.width > 0 && root.strip-frames > 0;
+        property <int> tile-width: Math.floor(self.strip.width / Math.max(root.strip-frames, 1));
+
+        x: clamp(root.travel * root.pointer - self.width / 2, 0px, root.width - self.width);
+        y: -self.height - Theme.space-12;
+        width: self.pictured ? Theme.preview-width : time.width;
+        height: self.pictured ? Theme.preview-height : time.height;
+        border-radius: Theme.radius-md;
+        clip: true;
+
+        if preview.pictured: Image {
+            width: parent.width;
+            height: parent.height;
+            source: preview.strip;
+            source-clip-x: Math.min(Math.floor(root.pointer * root.strip-frames), root.strip-frames - 1) * preview.tile-width;
+            source-clip-y: 0;
+            source-clip-width: preview.tile-width;
+            source-clip-height: preview.strip.height;
+            image-fit: cover;
+        }
+        if preview.pictured: Rectangle {
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border;
+        }
+        time := Badge {
+            y: parent.height - self.height - (preview.pictured ? Theme.space-8 : 0px);
+            text: Clock.text(Math.floor(root.pointer * root.duration));
+        }
+    }
+}

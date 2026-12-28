@@ -9,7 +9,8 @@ const MAX_FPS: i32 = 240;
 const FALLBACK_FPS: f64 = 60.0;
 
 /// An AV1 encoder: the GPU one where the card has it, which keeps the processor free,
-/// otherwise SVT-AV1 on the processor. Both land near VMAF 95 on game footage.
+/// otherwise SVT-AV1 on the processor. Both lose little on game footage.
+/// Without `maxrate`, NVENC caps the bitrate at the lowest AV1 level that fits the picture and `cq` does nothing.
 struct Choice {
     name: &'static std::ffi::CStr,
     pixel_format: ffi::AVPixelFormat,
@@ -23,7 +24,8 @@ const NVENC: Choice = Choice {
         (c"preset", c"p3"),
         (c"tune", c"hq"),
         (c"rc", c"vbr"),
-        (c"cq", c"26"),
+        (c"cq", c"35"),
+        (c"maxrate", c"300M"),
         (c"rc-lookahead", c"32"),
         (c"lookahead_level", c"1"),
         (c"highbitdepth", c"1"),

@@ -2,6 +2,14 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.7.0
+
+- **Watch clips in Rewind** Click a clip to play it right away, also in full screen.
+- **Find the moment** Drag the timeline, slow a clip down or step through it frame by frame.
+- **Set the sound per track** Turn the game or your microphone up, down or off.
+- **Go through your clips** Jump to the previous or next clip without leaving the player.
+- **Smoother small clips** Clips that Rewind makes smaller keep every frame. They take up more space than before.
+
 ## 0.6.2
 
 - **Smooth clips** Clips no longer freeze for a moment every second or so while the sound plays on. Clips you already have stay as they are.

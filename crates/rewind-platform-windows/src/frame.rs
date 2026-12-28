@@ -82,6 +82,7 @@ struct State {
     handler: Box<dyn FnMut(FrameEvent)>,
     hovered: bool,
     pressed: bool,
+    full_screen: bool,
 }
 
 impl WindowFrame {
@@ -96,6 +97,7 @@ impl WindowFrame {
             handler,
             hovered: false,
             pressed: false,
+            full_screen: false,
         }));
         let installed =
             unsafe { SetWindowSubclass(hwnd, Some(frame_proc), SUBCLASS_ID, state as usize) };
@@ -104,6 +106,11 @@ impl WindowFrame {
             return Err(windows::core::Error::from_thread());
         }
         Ok(Self { hwnd, state })
+    }
+
+    /// A window that fills the screen has no caption and no edges.
+    pub fn set_full_screen(&self, full_screen: bool) {
+        unsafe { (*self.state).full_screen = full_screen };
     }
 }
 
@@ -125,7 +132,7 @@ unsafe extern "system" fn frame_proc(
     let state = unsafe { &mut *(data as *mut State) };
     let on_maximize = wparam.0 == HTMAXBUTTON as usize;
     match message {
-        WM_NCHITTEST => return LRESULT(hit_code(hwnd, &state.layout, lparam) as isize),
+        WM_NCHITTEST => return LRESULT(hit_code(hwnd, state, lparam) as isize),
         WM_NCMOUSEMOVE => {
             if on_maximize && !state.hovered {
                 track_leave(hwnd);
@@ -185,7 +192,7 @@ fn track_leave(hwnd: HWND) {
     let _ = unsafe { TrackMouseEvent(&mut track) };
 }
 
-fn hit_code(hwnd: HWND, layout: &FrameLayout, lparam: LPARAM) -> u32 {
+fn hit_code(hwnd: HWND, state: &State, lparam: LPARAM) -> u32 {
     let mut point = POINT {
         x: i32::from((lparam.0 & 0xffff) as u16 as i16),
         y: i32::from(((lparam.0 >> 16) & 0xffff) as u16 as i16),
@@ -201,7 +208,7 @@ fn hit_code(hwnd: HWND, layout: &FrameLayout, lparam: LPARAM) -> u32 {
         GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
     };
     let hit = hit_test(
-        layout,
+        &state.layout,
         &FramePoint {
             x: point.x as f32,
             y: point.y as f32,
@@ -210,6 +217,7 @@ fn hit_code(hwnd: HWND, layout: &FrameLayout, lparam: LPARAM) -> u32 {
             scale: dpi as f32 / 96.0,
             border: border as f32,
             maximized: unsafe { IsZoomed(hwnd) }.as_bool(),
+            full_screen: state.full_screen,
         },
     );
     match hit {

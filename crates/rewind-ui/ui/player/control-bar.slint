@@ -1,0 +1,117 @@
+import { Theme } from "../theme.slint";
+import { Clock } from "../components/clock.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { PressArea } from "../components/press-area.slint";
+import { Playback, PlayerPopover } from "playback.slint";
+import { Timeline } from "timeline.slint";
+
+component PlayButton inherits Rectangle {
+    width: Theme.player-bar-height;
+    height: Theme.player-bar-height;
+    border-radius: self.width / 2;
+    background: area.has-hover ? Theme.on-close : Theme.text;
+    opacity: Playback.failed ? Theme.disabled-opacity : 1;
+    accessible-role: button;
+    accessible-label: Playback.playing ? @tr("Pause") : @tr("Play");
+    accessible-action-default => { Playback.toggle(); }
+
+    Image {
+        source: Playback.playing ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
+        width: Theme.icon-size;
+        height: Theme.icon-size;
+        colorize: Theme.on-text;
+    }
+
+    area := PressArea {
+        enabled: !Playback.failed;
+        clicked => { Playback.toggle(); }
+    }
+}
+
+component SpeedButton inherits Rectangle {
+    callback clicked();
+
+    width: Theme.speed-button-width;
+    height: Theme.player-button-size;
+    border-radius: Theme.radius-md;
+    background: Playback.popover == PlayerPopover.speed ? Theme.button-hover : area.has-hover ? Theme.selected : transparent;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: button;
+    accessible-label: @tr("Speed");
+    accessible-action-default => { root.clicked(); }
+
+    Text {
+        text: @tr("{}×", Playback.speed);
+        color: Theme.text;
+        font-weight: Theme.medium;
+    }
+
+    area := PressArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ControlBar inherits HorizontalLayout {
+    in property <int> strip-frames;
+    out property <bool> dragging: timeline.dragging;
+    property <length> time-width: Playback.duration >= 3600 ? Theme.player-long-time-width : Playback.duration >= 600 ? Theme.player-minutes-time-width : Theme.player-time-width;
+
+    function open-popover(popover: PlayerPopover) {
+        Playback.popover-anchor = {
+            x: root.absolute-position.x + root.width,
+            y: root.absolute-position.y + root.height,
+        };
+        Playback.popover = popover;
+    }
+
+    height: Theme.player-bar-height;
+    spacing: Theme.space-12;
+
+    PlayButton { }
+    Text {
+        width: root.time-width;
+        text: Clock.text(Math.floor(Playback.position));
+        color: Theme.text;
+        font-weight: Theme.medium;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    timeline := Timeline {
+        horizontal-stretch: 1;
+        strip-frames: root.strip-frames;
+    }
+    Text {
+        width: root.time-width;
+        text: Playback.clip.duration != "" ? Playback.clip.duration : Clock.text(Math.floor(Playback.duration));
+        color: Theme.muted;
+        font-weight: Theme.medium;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        alignment: center;
+
+        HorizontalLayout {
+            spacing: Theme.space-4;
+
+            SpeedButton {
+                clicked => { root.open-popover(PlayerPopover.speed); }
+            }
+            IconButton {
+                size: Theme.player-button-size;
+                icon: @image-url("../icons/volume.svg");
+                icon-color: Theme.text;
+                label: @tr("Sound");
+                open: Playback.popover == PlayerPopover.sound;
+                enabled: Playback.sound-tracks > 0;
+                clicked => { root.open-popover(PlayerPopover.sound); }
+            }
+            IconButton {
+                size: Theme.player-button-size;
+                icon: Playback.full-screen ? @image-url("../icons/leave-full-screen.svg") : @image-url("../icons/full-screen.svg");
+                icon-color: Theme.text;
+                label: Playback.full-screen ? @tr("Leave full screen") : @tr("Full screen");
+                clicked => { Playback.set-full-screen(!Playback.full-screen); }
+            }
+        }
+    }
+}
