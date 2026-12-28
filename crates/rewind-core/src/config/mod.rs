@@ -18,7 +18,6 @@ pub use file::{change, create_if_missing, load, load_or_default};
 pub const BUFFER_SECONDS: RangeInclusive<u32> = 10..=600;
 pub const FIXED_FPS: RangeInclusive<u32> = 10..=500;
 pub const SHRINK_FPS: RangeInclusive<u32> = 10..=240;
-pub const DEFAULT_SHRINK_FPS: u32 = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -59,7 +58,7 @@ impl Default for Config {
             run_as_admin: false,
             check_for_updates: true,
             shrink_clips: true,
-            shrink_fps: ShrinkFps::Fixed(DEFAULT_SHRINK_FPS),
+            shrink_fps: ShrinkFps::Original,
         }
     }
 }

@@ -29,7 +29,7 @@ pub(super) fn create_for_encoder() -> Result<ID3D11Device> {
     create_for_video(Some(&adapter))
 }
 
-fn create_for_video(adapter: Option<&IDXGIAdapter>) -> Result<ID3D11Device> {
+pub(crate) fn create_for_video(adapter: Option<&IDXGIAdapter>) -> Result<ID3D11Device> {
     let device = create(adapter, D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
         .or_else(|_| create(adapter, D3D11_CREATE_DEVICE_FLAG(0)))?;
     let multithread: ID3D11Multithread = device.cast()?;

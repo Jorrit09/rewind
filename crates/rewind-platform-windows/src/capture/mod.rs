@@ -9,6 +9,7 @@ use rewind_core::platform::{
 };
 use windows::Win32::Graphics::Gdi::HMONITOR;
 
+pub(crate) use device::create_for_video;
 pub use texture::GpuFrame;
 
 use crate::com::keep_loaded;

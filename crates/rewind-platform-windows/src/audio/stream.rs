@@ -266,13 +266,13 @@ fn run(
     }
 }
 
-enum Wait {
+pub(super) enum Wait {
     Signaled(usize),
     Timeout,
     Failed,
 }
 
-fn wait(handles: &[HANDLE], timeout: u32) -> Wait {
+pub(super) fn wait(handles: &[HANDLE], timeout: u32) -> Wait {
     let result = unsafe { WaitForMultipleObjects(handles, false, timeout) };
     if result == WAIT_TIMEOUT {
         return Wait::Timeout;

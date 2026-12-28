@@ -2,7 +2,12 @@ import "fonts/InterVariable.ttf";
 import { Theme, Easing } from "theme.slint";
 import { CaptionButtons } from "shell/caption-buttons.slint";
 import { Sidebar, Section, GameEntry, StorageLevel } from "shell/sidebar.slint";
-import { ClipGrid, ClipCard, GridRow, DateOrder } from "shell/clip-grid.slint";
+import { ClipGrid, ClipCard, GridRow } from "shell/clip-grid.slint";
+import { Days, DateOrder } from "components/day-heading.slint";
+import { Playback, PlayingClip, PlayerPopover } from "player/playback.slint";
+import { Player } from "player/player.slint";
+import { FullScreen } from "player/full-screen.slint";
+import { PlayerPopovers } from "player/popovers.slint";
 import { FavoritesEmpty } from "shell/favorites-empty.slint";
 import { ClipsEmpty, CaptureInfo } from "shell/clips-empty.slint";
 import { PanelHeader } from "shell/panel-header.slint";
@@ -15,7 +20,7 @@ import { Settings, Preferences, MonitorEntry, HotkeyProblem, FolderState, Folder
 import { Onboarding } from "onboarding/onboarding.slint";
 import { Toast, ToastInfo, ToastKind } from "components/toast.slint";
 
-export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, DateOrder, ToastInfo, ToastKind, RecorderState, ChangeEntry, CaptureInfo, Preferences, MonitorEntry, HotkeyProblem, FolderState, FolderProblem, ProgramEntry, ProgramList, GraphicsCard }
+export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, Days, DateOrder, Playback, PlayingClip, ToastInfo, ToastKind, RecorderState, ChangeEntry, CaptureInfo, Preferences, MonitorEntry, HotkeyProblem, FolderState, FolderProblem, ProgramEntry, ProgramList, GraphicsCard }
 
 export component App inherits Window {
     in property <bool> acrylic;
@@ -43,7 +48,6 @@ export component App inherits Window {
     in property <string> hover-path;
     in property <image> hover-strip;
     in property <int> strip-frames;
-    in property <DateOrder> date-order;
     in property <GridRow> sticky-row;
     in property <CaptureInfo> capture;
     in-out property <ToastInfo> toast;
@@ -57,6 +61,7 @@ export component App inherits Window {
     in-out property <bool> onboarding-shown;
     // The steps fade out before the app fades in.
     property <float> onboarding-presence: root.onboarding-shown ? 1 : 0;
+    property <bool> renaming-playing;
     property <string> menu-clip;
     property <Point> menu-anchor;
     property <float> menu-presence: root.menu-clip != "" ? 1 : 0;
@@ -91,6 +96,18 @@ export component App inherits Window {
             root.settings-closed();
         }
     }
+    // What had the focus may be gone when one of these changes.
+    property <bool> dialog-shown: root.settings-shown || root.whats-new-shown;
+    property <bool> on-whole-screen: Playback.full-screen;
+    property <PlayerPopover> popover: Playback.popover;
+    changed dialog-shown => { root.take-keys(); }
+    changed on-whole-screen => { root.take-keys(); }
+    changed popover => { root.take-keys(); }
+    function take-keys() {
+        if Playback.open && !root.dialog-shown {
+            keys.focus();
+        }
+    }
     changed section => {
         root.section-changed();
     }
@@ -108,118 +125,158 @@ export component App inherits Window {
     default-font-family: Theme.font-family;
     default-font-size: Theme.body-size;
 
-    // Takes the focus on clicks that land on empty space, so a text field there stops editing.
-    FocusScope { }
-
     if root.acrylic: Rectangle {
         background: Theme.acrylic-tint;
     }
 
-    HorizontalLayout {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
-        visible: root.onboarding-presence < 1;
-        opacity: clamp(1 - 2 * root.onboarding-presence, 0, 1);
-        padding-right: Theme.space-8;
-        padding-bottom: Theme.space-8;
-
-        sidebar := Sidebar {
-            width: root.compact ? Theme.sidebar-compact-width : Theme.sidebar-width;
-            compact: root.compact;
-            all-clips: root.all-clips;
-            all-size: root.all-size;
-            favorites: root.favorites;
-            games: root.games;
-            storage-free: root.storage-free;
-            storage-used: root.storage-used;
-            storage-level: root.storage-level;
-            recorder: root.recorder;
-            update-version: root.update-version;
-            update-installing: root.update-installing;
-            section <=> root.section;
-            section-game <=> root.section-game;
-            section-entry <=> root.section-entry;
-            open-settings => { root.settings-shown = true; }
-            set-paused(paused) => { root.set-paused(paused); }
-            explain => { unsupported.shown = true; }
-            install-update => { root.install-update(); }
+    // Takes the focus on clicks that land on empty space, so a text field there stops editing,
+    // and gets the keys that nothing in it wants.
+    keys := FocusScope {
+        key-pressed(event) => {
+            Playback.press(event.text, event.modifiers.control, event.repeat) ? EventResult.accept : EventResult.reject
         }
 
-        VerticalLayout {
-            Rectangle {
-                height: Theme.title-bar-height;
+        HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            visible: root.onboarding-presence < 1 && !Playback.full-screen;
+            opacity: clamp(1 - 2 * root.onboarding-presence, 0, 1);
+            padding-right: Theme.space-8;
+            padding-bottom: Theme.space-8;
+
+            sidebar := Sidebar {
+                width: root.compact ? Theme.sidebar-compact-width : Theme.sidebar-width;
+                compact: root.compact;
+                all-clips: root.all-clips;
+                all-size: root.all-size;
+                favorites: root.favorites;
+                games: root.games;
+                storage-free: root.storage-free;
+                storage-used: root.storage-used;
+                storage-level: root.storage-level;
+                recorder: root.recorder;
+                update-version: root.update-version;
+                update-installing: root.update-installing;
+                section <=> root.section;
+                section-game <=> root.section-game;
+                section-entry <=> root.section-entry;
+                chosen => { Playback.leave(); }
+                open-settings => { root.settings-shown = true; }
+                set-paused(paused) => { root.set-paused(paused); }
+                explain => { unsupported.shown = true; }
+                install-update => { root.install-update(); }
             }
 
-            panel := Rectangle {
-                background: Theme.panel;
-                border-color: Theme.border;
-                border-width: 1px;
-                border-radius: Theme.radius-lg;
+            VerticalLayout {
+                Rectangle {
+                    height: Theme.title-bar-height;
+                }
 
-                VerticalLayout {
-                    padding-top: Theme.space-20;
-                    padding-left: Theme.space-24;
-                    padding-right: Theme.space-24;
-                    spacing: Theme.space-16;
+                panel := Rectangle {
+                    background: Theme.panel;
+                    border-color: Theme.border;
+                    border-width: 1px;
+                    border-radius: Theme.radius-lg;
 
-                    PanelHeader {
-                        vertical-stretch: 0;
-                        section: root.section;
-                        game: root.section-entry;
-                        title: sidebar.title;
-                        clips: sidebar.shown-clips;
-                        size: sidebar.shown-size;
-                    }
+                    VerticalLayout {
+                        visible: !Playback.open;
+                        padding-top: Theme.space-20;
+                        padding-left: Theme.space-24;
+                        padding-right: Theme.space-24;
+                        spacing: Theme.space-16;
 
-                    Rectangle {
-                        vertical-stretch: 1;
+                        PanelHeader {
+                            vertical-stretch: 0;
+                            section: root.section;
+                            game: root.section-entry;
+                            title: sidebar.title;
+                            clips: sidebar.shown-clips;
+                            size: sidebar.shown-size;
+                        }
 
-                        clip-grid := ClipGrid {
-                            width: parent.width;
-                            height: parent.height;
-                            visible: root.rows.length > 0;
-                            rows: root.rows;
-                            hover-path: root.hover-path;
-                            hover-strip: root.hover-strip;
-                            strip-frames: root.strip-frames;
-                            date-order: root.date-order;
-                            sticky: root.sticky-row;
-                            menu-clip: root.menu-clip;
-                            columns-changed(columns) => { root.columns-changed(columns); }
-                            hover-clip(clip) => { root.hover-clip(clip); }
-                            set-favorite(clip, favorite) => { root.set-favorite(clip, favorite); }
-                            rename-clip(clip, name) => { root.rename-clip(clip, name); }
-                            open-menu(clip, corner) => {
-                                root.menu-anchor = corner;
-                                root.menu-clip = clip;
+                        Rectangle {
+                            vertical-stretch: 1;
+
+                            clip-grid := ClipGrid {
+                                width: parent.width;
+                                height: parent.height;
+                                visible: root.rows.length > 0;
+                                rows: root.rows;
+                                hover-path: root.hover-path;
+                                hover-strip: root.hover-strip;
+                                strip-frames: root.strip-frames;
+                                sticky: root.sticky-row;
+                                menu-clip: root.menu-clip;
+                                columns-changed(columns) => { root.columns-changed(columns); }
+                                open-clip(clip) => {
+                                    keys.focus();
+                                    Playback.play(clip);
+                                }
+                                hover-clip(clip) => { root.hover-clip(clip); }
+                                set-favorite(clip, favorite) => { root.set-favorite(clip, favorite); }
+                                rename-clip(clip, name) => { root.rename-clip(clip, name); }
+                                open-menu(clip, corner) => {
+                                    root.menu-anchor = corner;
+                                    root.menu-clip = clip;
+                                }
+                                top-row-changed(row) => { root.top-row-changed(row); }
                             }
-                            top-row-changed(row) => { root.top-row-changed(row); }
-                        }
 
-                        if root.clips-known && root.rows.length == 0 && root.section == Section.favorites: FavoritesEmpty {
-                            width: parent.width;
-                            height: parent.height;
-                            clicked => { root.section = Section.all; }
-                        }
+                            if root.clips-known && root.rows.length == 0 && root.section == Section.favorites: FavoritesEmpty {
+                                width: parent.width;
+                                height: parent.height;
+                                clicked => { root.section = Section.all; }
+                            }
 
-                        if root.clips-known && root.rows.length == 0 && root.section == Section.all: ClipsEmpty {
-                            width: parent.width;
-                            height: parent.height;
-                            capture: root.capture;
+                            if root.clips-known && root.rows.length == 0 && root.section == Section.all: ClipsEmpty {
+                                width: parent.width;
+                                height: parent.height;
+                                capture: root.capture;
+                            }
                         }
                     }
-                }
 
-                Toast {
-                    x: (parent.width - self.width) / 2;
-                    y: parent.height - self.height - Theme.space-24 + self.slide;
-                    info: root.toast;
-                    shown <=> root.toast-shown;
-                    undo(clip) => { root.restore-clip(clip); }
+                    if Playback.open: player := Player {
+                        width: parent.width;
+                        height: parent.height;
+                        strip-frames: root.strip-frames;
+                        menu-open: root.menu-clip != "";
+                        renaming <=> root.renaming-playing;
+                        set-favorite(favorite) => { root.set-favorite(Playback.clip.path, favorite); }
+                        rename(name) => { root.rename-clip(Playback.clip.path, name); }
+                        open-menu(corner) => {
+                            root.menu-anchor = corner;
+                            root.menu-clip = Playback.clip.path;
+                        }
+                        open-in-folder => { root.show-in-folder(Playback.clip.path); }
+                    }
+
+                    Toast {
+                        x: (parent.width - self.width) / 2;
+                        y: parent.height - self.height - (Playback.open ? Theme.player-bar-height + 2 * Theme.player-bar-gap : Theme.space-24) + self.slide;
+                        info: root.toast;
+                        shown <=> root.toast-shown;
+                        undo(clip) => { root.restore-clip(clip); }
+                    }
                 }
             }
+        }
+
+        if Playback.full-screen: FullScreen {
+            width: root.width;
+            height: root.height;
+            strip-frames: root.strip-frames;
+            open-in-folder => {
+                Playback.set-full-screen(false);
+                root.show-in-folder(Playback.clip.path);
+            }
+        }
+
+        PlayerPopovers {
+            width: root.width;
+            height: root.height;
         }
     }
 
@@ -262,6 +319,7 @@ export component App inherits Window {
     }
 
     CaptionButtons {
+        visible: !Playback.full-screen;
         x: parent.width - self.width;
         y: 0;
         maximized: root.window-maximized;
@@ -277,9 +335,23 @@ export component App inherits Window {
         anchor: root.menu-anchor;
         shown: root.menu-clip != "";
         presence: root.menu-presence;
-        rename => { clip-grid.renaming = root.menu-clip; }
+        rename => {
+            if Playback.open {
+                root.renaming-playing = true;
+            } else {
+                clip-grid.renaming = root.menu-clip;
+            }
+        }
         show-in-folder => { root.show-in-folder(root.menu-clip); }
-        trash => { root.trash-clip(root.menu-clip); }
-        close => { root.menu-clip = ""; }
+        trash => {
+            Playback.leave();
+            root.trash-clip(root.menu-clip);
+        }
+        close => {
+            root.menu-clip = "";
+            if !root.renaming-playing {
+                keys.focus();
+            }
+        }
     }
 }

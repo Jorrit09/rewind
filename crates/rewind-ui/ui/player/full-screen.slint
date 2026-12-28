@@ -1,0 +1,93 @@
+import { Theme } from "../theme.slint";
+import { Days } from "../components/day-heading.slint";
+import { Glass } from "../components/glass.slint";
+import { ControlBar } from "control-bar.slint";
+import { Playback, PlayerPopover } from "playback.slint";
+import { VideoView } from "video-view.slint";
+
+// The clip on the whole screen. Everything but the picture goes away when the mouse rests.
+export component FullScreen inherits Rectangle {
+    in property <int> strip-frames;
+    callback open-in-folder();
+
+    property <bool> awake: true;
+    property <bool> controls: root.awake || Playback.failed || Playback.popover != PlayerPopover.none || bar.dragging;
+    property <float> presence: root.controls ? 1 : 0;
+    animate presence { duration: Theme.toast-duration; easing: ease-out; }
+
+    function wake() {
+        root.awake = true;
+        rest.restart();
+    }
+
+    background: Theme.video-back;
+
+    rest := Timer {
+        interval: Theme.controls-time;
+        running: root.awake;
+        triggered => { root.awake = false; }
+    }
+
+    view := VideoView {
+        width: root.width;
+        height: root.height;
+        arrows: root.controls;
+        arrows-outside: true;
+        arrow-inset: Theme.space-24;
+        cursor: root.controls ? MouseCursor.default : MouseCursor.none;
+        changed mouse-x => { root.wake(); }
+        changed mouse-y => { root.wake(); }
+        open-in-folder => { root.open-in-folder(); }
+    }
+
+    Rectangle {
+        y: 0;
+        height: Theme.shade-height;
+        opacity: root.presence;
+        background: @linear-gradient(180deg, Theme.overlay 0%, transparent 100%);
+    }
+    VerticalLayout {
+        x: Theme.dock-margin;
+        y: Theme.space-24;
+        width: root.width - 2 * Theme.dock-margin;
+        height: self.preferred-height;
+        opacity: root.presence;
+        spacing: Theme.space-2;
+
+        Text {
+            text: Playback.clip.title;
+            color: Theme.text;
+            font-size: Theme.heading-size;
+            font-weight: Theme.semibold;
+            overflow: elide;
+        }
+        Text {
+            text: @tr("0 day, 1 time and game" => "{0} {1}", Days.name(Playback.clip.kind, Playback.clip.day, Playback.clip.month, Playback.clip.year), Playback.clip.place);
+            color: Theme.text;
+            font-size: Theme.caption-size;
+            opacity: Theme.on-video-muted;
+            overflow: elide;
+        }
+    }
+
+    dock := Glass {
+        y: root.height - self.height - Theme.dock-margin;
+        width: min(Theme.dock-max-width, root.width - 2 * Theme.dock-margin);
+        height: Theme.player-bar-height + 2 * Theme.space-12;
+        border-radius: Theme.dock-radius;
+        background: Theme.dock;
+        opacity: root.presence;
+        visible: root.presence > 0;
+
+        dock-area := TouchArea {
+            changed mouse-x => { root.wake(); }
+            changed mouse-y => { root.wake(); }
+        }
+        bar := ControlBar {
+            x: Theme.space-12;
+            y: Theme.space-12;
+            width: parent.width - 2 * Theme.space-12;
+            strip-frames: root.strip-frames;
+        }
+    }
+}

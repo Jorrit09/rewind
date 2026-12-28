@@ -1,6 +1,6 @@
 mod backfill;
 mod capture;
-mod clips;
+pub mod clips;
 mod folder;
 mod sidebar;
 mod toast;

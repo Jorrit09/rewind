@@ -4,13 +4,26 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, PoisonError};
 
-use rewind_media::{ShrinkError, ShrinkSettings, is_shrunk, shrink, verify};
+use rewind_media::{ShrinkError, ShrinkSettings, is_shrunk, verify};
 use rsmpeg::avformat::AVFormatContextInput;
 use rsmpeg::ffi;
 use tempfile::TempDir;
 
 const TRACKS: [&str; 3] = ["Game and microphone", "Game", "Microphone"];
+
+/// The NVIDIA driver can crash when one process opens several encoders at once.
+fn shrink(
+    input: &Path,
+    output: &Path,
+    settings: ShrinkSettings,
+    stop: &AtomicBool,
+) -> Result<(), ShrinkError> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    rewind_media::shrink(input, output, settings, stop)
+}
 
 fn make_clip(dir: &Path, name: &str, video: &[&str], tracks: usize) -> PathBuf {
     make_clip_of(dir, name, video, tracks, 2)

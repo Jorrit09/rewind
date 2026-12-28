@@ -1,0 +1,30 @@
+import { Theme } from "../theme.slint";
+import { PressArea } from "press-area.slint";
+
+// A round button on top of a video.
+export component RoundButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    out property <bool> hovered: area.has-hover;
+    callback clicked();
+
+    width: Theme.round-button-size;
+    height: Theme.round-button-size;
+    border-radius: self.width / 2;
+    background: area.has-hover ? Theme.overlay-hover : Theme.overlay;
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    Image {
+        source: root.icon;
+        width: Theme.round-icon-size;
+        height: Theme.round-icon-size;
+        colorize: Theme.text;
+    }
+
+    area := PressArea {
+        clicked => { root.clicked(); }
+    }
+}

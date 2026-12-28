@@ -1,0 +1,118 @@
+export struct PlayingClip {
+    path: string,
+    title: string,
+    // How its day is named, as for the headings in the list.
+    kind: int,
+    day: int,
+    month: int,
+    year: int,
+    details: string,
+    // The details without the size.
+    place: string,
+    duration: string,
+    favorite: bool,
+    poster: image,
+    strip: image,
+    has-previous: bool,
+    has-next: bool,
+}
+
+export enum PlayerPopover { none, sound, speed }
+
+// The clip that plays, and what can be done with it.
+export global Playback {
+    // False while the list of clips shows.
+    in-out property <bool> open;
+    in property <PlayingClip> clip;
+    in property <image> picture;
+    // The poster shows until the first picture is there.
+    in property <bool> has-picture;
+    // Width divided by height.
+    in property <float> aspect: 16 / 9;
+    in property <float> position;
+    in property <float> duration;
+    in property <bool> playing;
+    in property <bool> failed;
+    in property <int> sound-tracks;
+    in property <float> speed: 1;
+    in-out property <float> game-volume: 1;
+    in-out property <float> microphone-volume: 1;
+    in-out property <bool> full-screen;
+    // How large the video shows.
+    in-out property <length> view-width;
+    in-out property <length> view-height;
+    in-out property <PlayerPopover> popover;
+    // The bottom right corner of the control bar.
+    in-out property <Point> popover-anchor;
+
+    callback play(string);
+    callback close();
+    callback toggle();
+    callback open-other(/* next */ bool);
+    // Shows a place while the user is still looking, and goes there.
+    callback scrub(float);
+    callback seek(float);
+    callback step(/* forward */ bool);
+    callback change-speed(float);
+    callback change-volume(/* track */ int, float);
+    callback show-full-screen(bool);
+    // The clips in the list changed.
+    callback list-changed();
+
+    property <float> skip: 5;
+
+    public function set-full-screen(on: bool) {
+        if root.full-screen != on {
+            root.popover = PlayerPopover.none;
+            root.full-screen = on;
+            root.show-full-screen(on);
+        }
+    }
+
+    public function leave() {
+        root.set-full-screen(false);
+        root.popover = PlayerPopover.none;
+        root.close();
+    }
+
+    // Does what a key stands for; false when it stands for nothing.
+    public function press(key: string, control: bool, repeat: bool) -> bool {
+        if !root.open {
+            return false;
+        }
+        // Holding a key only keeps moving through the clip.
+        if repeat && (control || (key != Key.LeftArrow && key != Key.RightArrow && key != "," && key != ".")) {
+            return true;
+        }
+        if key == Key.Escape {
+            if root.popover != PlayerPopover.none {
+                root.popover = PlayerPopover.none;
+            } else if root.full-screen {
+                root.set-full-screen(false);
+            } else {
+                root.leave();
+            }
+        } else if key == Key.LeftArrow && control {
+            root.open-other(false);
+        } else if key == Key.RightArrow && control {
+            root.open-other(true);
+        } else if control {
+            return false;
+        } else if key == Key.LeftArrow {
+            root.seek(Math.max(0, root.position - root.skip));
+        } else if key == Key.RightArrow {
+            root.seek(Math.min(root.duration, root.position + root.skip));
+        } else if key == " " {
+            root.toggle();
+        } else if key == "f" || key == "F" {
+            root.set-full-screen(!root.full-screen);
+        } else if key == "," {
+            root.step(false);
+        } else if key == "." {
+            root.step(true);
+        } else {
+            return false;
+        }
+        return true;
+    }
+}

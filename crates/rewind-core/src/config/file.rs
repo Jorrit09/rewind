@@ -243,7 +243,7 @@ mod tests {
         );
         assert_eq!(
             load(&write(&dir, "")).unwrap().shrink_fps,
-            ShrinkFps::Fixed(60)
+            ShrinkFps::Original
         );
         for bad in [
             "shrink-fps = 300",
@@ -339,7 +339,7 @@ mod tests {
             run_as_admin: true,
             check_for_updates: false,
             shrink_clips: false,
-            shrink_fps: ShrinkFps::Original,
+            shrink_fps: ShrinkFps::Fixed(30),
         }
     }
 

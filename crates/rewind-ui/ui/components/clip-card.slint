@@ -2,6 +2,7 @@ import { Theme } from "../theme.slint";
 import { PressArea } from "press-area.slint";
 import { OverlayButton } from "overlay-button.slint";
 import { Badge } from "badge.slint";
+import { Clock } from "clock.slint";
 import { IconButton } from "icon-button.slint";
 import { RenameField } from "rename-field.slint";
 
@@ -22,6 +23,7 @@ export component ClipCardView inherits VerticalLayout {
     in property <int> strip-frames;
     in property <bool> renaming;
     in property <bool> menu-open;
+    callback open();
     callback hover(bool);
     callback set-favorite(bool);
     callback start-rename();
@@ -29,15 +31,6 @@ export component ClipCardView inherits VerticalLayout {
     callback rename(string);
     // Asks for the clip's menu at the bottom right corner of the button.
     callback open-menu(Point);
-
-    pure function two-digits(value: int) -> string {
-        (value < 10 ? "0" : "") + value
-    }
-    pure function clock(seconds: int) -> string {
-        seconds >= 3600
-            ? Math.floor(seconds / 3600) + ":" + root.two-digits(Math.mod(Math.floor(seconds / 60), 60)) + ":" + root.two-digits(Math.mod(seconds, 60))
-            : Math.floor(seconds / 60) + ":" + root.two-digits(Math.mod(seconds, 60))
-    }
 
     thumbnail := Rectangle {
         property <float> at: clamp(area.mouse-x / self.width, 0, 1);
@@ -72,7 +65,7 @@ export component ClipCardView inherits VerticalLayout {
         if root.card.duration != "": Badge {
             x: parent.width - self.width - Theme.space-8;
             y: parent.height - self.height - Theme.space-8;
-            text: thumbnail.scrubbing ? root.clock(thumbnail.second) + " / " + root.card.duration : root.card.duration;
+            text: thumbnail.scrubbing ? Clock.text(thumbnail.second) + " / " + root.card.duration : root.card.duration;
         }
 
         if thumbnail.scrubbing: Rectangle {
@@ -96,6 +89,7 @@ export component ClipCardView inherits VerticalLayout {
         }
 
         area := PressArea {
+            clicked => { root.open(); }
             changed has-hover => {
                 root.hover(self.has-hover);
             }

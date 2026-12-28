@@ -1,0 +1,120 @@
+import { Theme } from "../theme.slint";
+import { TextButton } from "../components/text-button.slint";
+import { PressArea } from "../components/press-area.slint";
+import { RoundButton } from "../components/round-button.slint";
+import { Playback } from "playback.slint";
+
+// The picture as large as fits, in the middle, on whole pixels of the screen so it stays sharp.
+export component VideoView inherits Rectangle {
+    in property <length> radius;
+    in property <length> arrow-inset: Theme.space-16;
+    in property <bool> arrows: area.has-hover || previous.hovered || next.hovered;
+    in property <MouseCursor> cursor;
+    // Puts the arrows at the sides of all the room there is, instead of on the picture.
+    in property <bool> arrows-outside;
+    // There can be two of these; only the one in view says how large the video shows.
+    in property <bool> in-view: true;
+    out property <length> mouse-x: area.mouse-x;
+    out property <length> mouse-y: area.mouse-y;
+    out property <length> video-width: video.width;
+    callback open-in-folder();
+
+    property <bool> wide: root.width / root.height < Playback.aspect;
+
+    pure function whole(size: length) -> length {
+        Math.round(size / 1phx) * 1phx
+    }
+
+    function report-size() {
+        if root.in-view {
+            Playback.view-width = video.width;
+            Playback.view-height = video.height;
+        }
+    }
+    changed in-view => { root.report-size(); }
+
+    area := PressArea {
+        mouse-cursor: root.cursor;
+        clicked => {
+            if !Playback.failed {
+                Playback.toggle();
+            }
+        }
+        double-clicked => { Playback.set-full-screen(!Playback.full-screen); }
+    }
+
+    video := Rectangle {
+        x: root.whole((parent.width - self.width) / 2);
+        y: root.whole((parent.height - self.height) / 2);
+        width: root.whole(root.wide ? parent.width : parent.height * Playback.aspect);
+        height: root.whole(root.wide ? parent.width / Playback.aspect : parent.height);
+        border-radius: root.radius;
+        background: Theme.video-empty;
+        clip: true;
+
+        init => { root.report-size(); }
+        changed width => { root.report-size(); }
+        changed height => { root.report-size(); }
+
+        if !Playback.failed: Image {
+            width: parent.width;
+            height: parent.height;
+            source: Playback.has-picture ? Playback.picture : Playback.clip.poster;
+            image-fit: Playback.has-picture ? fill : cover;
+        }
+    }
+
+    // Not in the video: Slint keeps the picture of what it clips, and does not see this appear.
+    if Playback.failed: VerticalLayout {
+        x: video.x;
+        y: video.y;
+        width: video.width;
+        height: video.height;
+        alignment: center;
+        spacing: Theme.space-4;
+
+        Text {
+            text: @tr("This clip can't be played");
+            color: Theme.text;
+            font-size: Theme.heading-size;
+            font-weight: Theme.semibold;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: @tr("The file may be damaged or not finished.");
+            color: Theme.muted;
+            font-weight: Theme.medium;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            padding-top: Theme.space-12;
+
+            TextButton {
+                text: @tr("Open in folder");
+                clicked => { root.open-in-folder(); }
+            }
+        }
+    }
+
+    property <length> arrows-x: root.arrows-outside ? 0 : video.x;
+
+    previous := RoundButton {
+        x: root.arrows-x + root.arrow-inset;
+        visible: Playback.clip.has-previous;
+        opacity: root.arrows ? 1 : 0;
+        animate opacity { duration: Theme.hover-duration; }
+        icon: @image-url("../icons/chevron-left.svg");
+        label: @tr("Previous clip");
+        clicked => { Playback.open-other(false); }
+    }
+    next := RoundButton {
+        x: root.width - root.arrows-x - root.arrow-inset - self.width;
+        visible: Playback.clip.has-next;
+        opacity: root.arrows ? 1 : 0;
+        animate opacity { duration: Theme.hover-duration; }
+        icon: @image-url("../icons/chevron-right.svg");
+        label: @tr("Next clip");
+        clicked => { Playback.open-other(true); }
+    }
+}

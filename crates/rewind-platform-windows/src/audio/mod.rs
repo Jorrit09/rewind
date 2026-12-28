@@ -1,5 +1,6 @@
 mod client;
 mod devices;
+mod playback;
 mod stream;
 mod watch;
 
@@ -7,6 +8,7 @@ use rewind_core::platform::{
     AudioDevice, AudioDeviceInfo, AudioSink, AudioSource, AudioSourceKind,
 };
 
+pub use playback::WasapiPlayback;
 use stream::Stream;
 
 use crate::com::Apartment;
