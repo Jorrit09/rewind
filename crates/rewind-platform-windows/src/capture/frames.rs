@@ -1,4 +1,5 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use rewind_core::platform::{CaptureEvent, CaptureSink};
 use rewind_core::time::Timestamp;
@@ -16,6 +17,9 @@ use super::texture::{GpuFrame, TexturePool};
 pub(super) const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 pub(super) const BUFFERS: i32 = 2;
 
+/// Windows sometimes gives two frames the same time. The clip's 1/90000 s clock must still tell them apart.
+const MIN_STEP: Duration = Duration::from_millis(1);
+
 struct AgileDevice(IDirect3DDevice);
 
 // Devices made by CreateDirect3D11DeviceFromDXGIDevice are agile.
@@ -27,6 +31,7 @@ struct State {
     winrt_device: AgileDevice,
     pool: TexturePool,
     size: SizeInt32,
+    last_time: Option<Timestamp>,
     dropped: u64,
     running: bool,
 }
@@ -47,6 +52,7 @@ impl Frames {
             winrt_device: AgileDevice(winrt_device),
             pool,
             size,
+            last_time: None,
             dropped: 0,
             running: true,
         })))
@@ -128,7 +134,11 @@ impl State {
         unsafe { self.device.GetDeviceRemovedReason()? };
 
         match copied {
-            Some(frame) => self.emit(CaptureEvent::Frame { frame, timestamp }),
+            Some(frame) => {
+                let timestamp = after(self.last_time, timestamp);
+                self.last_time = Some(timestamp);
+                self.emit(CaptureEvent::Frame { frame, timestamp });
+            }
             None => {
                 self.dropped += 1;
                 if self.dropped.is_power_of_two() {
@@ -145,6 +155,10 @@ impl State {
 
 fn to_timestamp(span: TimeSpan) -> Timestamp {
     Timestamp::from_ticks(u64::try_from(span.Duration).unwrap_or(0))
+}
+
+fn after(last: Option<Timestamp>, time: Timestamp) -> Timestamp {
+    last.map_or(time, |last| time.max(last.saturating_add(MIN_STEP)))
 }
 
 #[cfg(test)]
@@ -208,5 +222,20 @@ mod tests {
     fn time_spans_become_qpc_ticks() {
         assert_eq!(to_timestamp(TimeSpan { Duration: 12_345 }).ticks(), 12_345);
         assert_eq!(to_timestamp(TimeSpan { Duration: -1 }).ticks(), 0);
+    }
+
+    #[test]
+    fn frames_with_the_same_time_stay_in_order() {
+        let times = [100_000, 100_000, 100_000, 157_000, 156_000, 400_000];
+        let mut last = None;
+        let given = times.map(|ticks| {
+            let time = after(last, Timestamp::from_ticks(ticks));
+            last = Some(time);
+            time.ticks()
+        });
+        assert_eq!(
+            given,
+            [100_000, 110_000, 120_000, 157_000, 167_000, 400_000]
+        );
     }
 }

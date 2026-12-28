@@ -294,7 +294,7 @@ impl Pipeline<'_> {
     fn flush_packets(&mut self) {
         for packet in self.packets.drain(..) {
             if let Err(error) = self.buffer.push_video(packet) {
-                tracing::debug!("video packet dropped: {error}");
+                tracing::warn!("video dropped until the next keyframe: {error}");
             }
         }
     }

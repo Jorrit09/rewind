@@ -2,6 +2,10 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.6.2
+
+- **Smooth clips** Clips no longer freeze for a moment every second or so while the sound plays on. Clips you already have stay as they are.
+
 ## 0.6.1
 
 - **No more crash at the start** Rewind now starts on graphics cards that cannot record in AV1, such as the RTX 30 series.
