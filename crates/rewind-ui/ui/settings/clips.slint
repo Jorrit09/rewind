@@ -4,6 +4,14 @@ import { Toggle } from "../components/toggle.slint";
 import { Preferences, FolderState, FolderProblem } from "preferences.slint";
 import { Card, CardTitle } from "card.slint";
 
+export global FolderText {
+    // What went wrong with the clips folder, or empty.
+    out property <string> problem: Preferences.folder-problem == FolderProblem.cannot-save ? @tr("Rewind can't save clips in {}", Preferences.new-folder)
+        : Preferences.folder-problem == FolderProblem.cannot-change ? @tr("The folder couldn't be changed")
+        : Preferences.folder-problem == FolderProblem.clips-left ? @tr("One clip is still in {1}" | "{n} clips are still in {1}" % Preferences.clips-left, "", Preferences.old-folder)
+        : "";
+}
+
 component Bar inherits Rectangle {
     in property <float> filled;
     in property <color> fill;
@@ -130,13 +138,11 @@ component FolderTile inherits Card {
         }
     }
 
-    if Preferences.folder-state == FolderState.shown && Preferences.folder-problem != FolderProblem.none: Text {
+    if Preferences.folder-state == FolderState.shown && FolderText.problem != "": Text {
         x: Theme.space-20;
         y: Theme.usage-bar-y + Theme.usage-bar-height + Theme.space-12 + Theme.caption-line + Theme.space-6;
         width: root.inner-width;
-        text: Preferences.folder-problem == FolderProblem.cannot-save ? @tr("Rewind can't save clips in {}", Preferences.new-folder)
-            : Preferences.folder-problem == FolderProblem.cannot-change ? @tr("The folder couldn't be changed")
-            : @tr("One clip is still in {1}" | "{n} clips are still in {1}" % Preferences.clips-left, "", Preferences.old-folder);
+        text: FolderText.problem;
         color: Theme.danger;
         font-size: Theme.caption-size;
         overflow: elide;

@@ -17,6 +17,11 @@ export component FullScreen inherits Rectangle {
     animate presence { duration: Theme.toast-duration; easing: ease-out; }
 
     init => { KeyFocus.shown = false; }
+    changed controls => {
+        if !root.controls {
+            Playback.refresh-pointer();
+        }
+    }
 
     function wake() {
         root.awake = true;
@@ -38,8 +43,7 @@ export component FullScreen inherits Rectangle {
         arrows-outside: true;
         arrow-inset: Theme.space-24;
         cursor: root.controls ? MouseCursor.default : MouseCursor.none;
-        changed mouse-x => { root.wake(); }
-        changed mouse-y => { root.wake(); }
+        moved => { root.wake(); }
         open-in-folder => { root.open-in-folder(); }
     }
 

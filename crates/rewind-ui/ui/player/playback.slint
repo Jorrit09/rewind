@@ -77,6 +77,8 @@ export global Playback {
     callback change-speed(float);
     callback change-volume(ClipSound, float);
     callback show-full-screen(bool);
+    // The pointer has to change while the mouse rests.
+    callback refresh-pointer();
     // Keeps to a part of the clip; the whole clip when it ends where it starts.
     callback play-part(/* from */ float, /* to */ float);
     callback save-part(/* replace the clip */ bool);

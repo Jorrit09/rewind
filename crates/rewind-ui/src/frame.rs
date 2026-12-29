@@ -1,13 +1,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use rewind_core::platform::{Backdrop, FrameEvent, FrameLayout};
 use rewind_platform_windows::{WindowFrame, apply_backdrop};
+use slint::platform::WindowEvent;
 use slint::winit_030::WinitWindowAccessor;
 use slint::winit_030::winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::window::{Icon, Window, WindowAttributes};
-use slint::{ComponentHandle, Weak};
+use slint::{ComponentHandle, PhysicalPosition, Timer, Weak};
 
 use crate::ui::{App, Playback, Theme};
 
@@ -45,6 +47,19 @@ pub fn attach_when_shown(app: &App) -> Frame {
             }
         }
     });
+    app.global::<Playback>().on_refresh_pointer({
+        let app = app.as_weak();
+        let frame = Rc::downgrade(&frame);
+        move || {
+            let app = app.clone();
+            let frame = frame.clone();
+            Timer::single_shot(Duration::ZERO, move || {
+                if let (Some(app), Some(frame)) = (app.upgrade(), frame.upgrade()) {
+                    refresh_pointer(&app, &frame);
+                }
+            });
+        }
+    });
     let spawned = slint::spawn_local(async move {
         let Some(app) = weak.upgrade() else {
             return;
@@ -58,6 +73,16 @@ pub fn attach_when_shown(app: &App) -> Frame {
         tracing::warn!("cannot wait for the window: {error}");
     }
     frame
+}
+
+/// Slint only looks at the shape of the pointer when the mouse moves.
+fn refresh_pointer(app: &App, frame: &Frame) {
+    let pointer = frame.borrow().as_ref().and_then(WindowFrame::pointer);
+    if let Some((x, y)) = pointer {
+        let window = app.window();
+        let position = PhysicalPosition::new(x, y).to_logical(window.scale_factor());
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+    }
 }
 
 /// Shows the window over the others, also when it is minimized.
