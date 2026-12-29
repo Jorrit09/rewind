@@ -10,7 +10,7 @@ use slint::{Image, ModelRc, VecModel};
 use crate::format::{letter, size_text};
 use crate::graphics::{self, Unsupported};
 use crate::storage::storage_level;
-use crate::ui::{App, GameEntry, RecorderState, Section};
+use crate::ui::{App, ClipsProblem, GameEntry, RecorderState, Section};
 
 use super::Request;
 use super::capture::{self, Capture};
@@ -28,6 +28,7 @@ pub struct Status {
     pub space: Option<(u64, u64)>,
     pub update: Option<Update>,
     pub capture: Capture,
+    pub problem: ClipsProblem,
 }
 
 pub fn connect(app: &App, requests: Sender<Request>) {
@@ -70,6 +71,7 @@ pub fn show_status(app: &App, status: Status) {
         status.recorder
     });
     capture::show(app, &status.capture);
+    app.set_clips_problem(status.problem);
     app.set_update_installing(
         status
             .update

@@ -29,8 +29,14 @@ export component ClipCardView inherits VerticalLayout {
     callback start-rename();
     callback end-rename();
     callback rename(string);
+    callback trash();
     // Asks for the clip's menu at the bottom right corner of the button.
     callback open-menu(Point);
+
+    accessible-role: button;
+    accessible-label: root.card.title;
+    accessible-description: root.card.details;
+    accessible-action-default => { root.open(); }
 
     thumbnail := Rectangle {
         property <float> at: clamp(area.mouse-x / self.width, 0, 1);
@@ -89,7 +95,27 @@ export component ClipCardView inherits VerticalLayout {
         }
 
         area := PressArea {
+            // The start of the next row too, as the list has no rows yet that are out of view.
+            room-above: Theme.card-room-above;
+            room-below: Theme.card-room-below;
+            open: root.menu-open;
+            returns: !root.renaming;
             clicked => { root.open(); }
+            key(key) => {
+                if key == Key.F2 {
+                    root.start-rename();
+                } else if key == Key.Delete {
+                    root.trash();
+                } else if key == Key.Menu {
+                    root.open-menu({
+                        x: thumbnail.absolute-position.x + thumbnail.width - Theme.space-8,
+                        y: thumbnail.absolute-position.y + Theme.space-8 + Theme.icon-button-size,
+                    });
+                } else {
+                    return reject;
+                }
+                accept
+            }
             changed has-hover => {
                 root.hover(self.has-hover);
             }
@@ -118,6 +144,7 @@ export component ClipCardView inherits VerticalLayout {
     }
 
     info := PressArea {
+        tab-stop: false;
         double-clicked => { root.start-rename(); }
 
         VerticalLayout {
@@ -142,6 +169,7 @@ export component ClipCardView inherits VerticalLayout {
                         opacity: root.renaming ? 0 : 1;
                     }
                     IconButton {
+                        tab-stop: false;
                         size: Theme.inline-button-size;
                         icon-size: Theme.small-icon-size;
                         icon: @image-url("../icons/pencil.svg");

@@ -2,6 +2,15 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.9.0
+
+- **Your clips are safer** Favorites stay when a drive is missing for a moment. A clip that cannot be saved in your folder goes to another one, and moves back later.
+- **Keeps recording** Changing a setting no longer clears the last seconds, and recording goes on when the screen or sound is gone for a moment.
+- **Smoother and lighter** 60 fps is now really 60, 120 fps is steadier, and the encoder of your graphics card has less to do.
+- **Right colors for HDR** HDR videos in your clips folder no longer look pale, and phone videos are shown upright.
+- **Quicker to open** Your clips are there right away, and the first clip opens without a hitch.
+- **Easier to use** The menus and buttons are more alike, and you can go through the app with the Tab key.
+
 ## 0.8.0
 
 - **Keep the best part** Click the scissors in the player, drag the start and end, and save. It keeps the quality of your clip.

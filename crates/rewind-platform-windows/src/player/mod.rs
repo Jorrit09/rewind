@@ -1,4 +1,5 @@
 mod gl;
+mod hdr;
 mod screen;
 
 use std::ffi::c_void;

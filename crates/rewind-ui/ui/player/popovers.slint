@@ -1,6 +1,7 @@
-import { Theme, Easing } from "../theme.slint";
+import { Theme } from "../theme.slint";
 import { IconButton } from "../components/icon-button.slint";
-import { Popover } from "../components/popover.slint";
+import { Layer } from "../components/layer.slint";
+import { Popover, Presence } from "../components/popover.slint";
 import { PressArea } from "../components/press-area.slint";
 import { Slider } from "../components/slider.slint";
 import { ClipSound, Playback, PlayerPopover } from "playback.slint";
@@ -8,11 +9,21 @@ import { ClipSound, Playback, PlayerPopover } from "playback.slint";
 component PlayerPopoverBase inherits Popover {
     anchor: Playback.popover-anchor;
     upward: true;
-    solid: true;
     opener-height: Theme.player-bar-height;
     gap: Theme.space-8;
     surface-width: Theme.player-popover-width;
     close => { Playback.popover = PlayerPopover.none; }
+
+    init => { layer.take-focus(); }
+    changed shown => {
+        if root.shown {
+            layer.take-focus();
+        }
+    }
+
+    layer := Layer {
+        @children
+    }
 }
 
 component SoundRow inherits HorizontalLayout {
@@ -90,10 +101,10 @@ component SpeedChoice inherits Rectangle {
     in property <float> speed;
     property <bool> chosen: Playback.speed == root.speed;
 
-    height: Theme.player-button-size;
+    height: Theme.control-height;
     horizontal-stretch: 1;
     border-radius: Theme.radius-md;
-    background: root.chosen ? Theme.choice : area.has-hover ? Theme.selected : transparent;
+    background: root.chosen ? Theme.choice : area.pressed ? Theme.hover : area.has-hover ? Theme.selected : transparent;
     animate background { duration: Theme.hover-duration; }
     accessible-role: button;
     accessible-label: label.text;
@@ -113,11 +124,10 @@ component SpeedPopover inherits PlayerPopoverBase {
     surface-height: rows.preferred-height;
 
     rows := VerticalLayout {
-        padding: Theme.space-8;
-        spacing: Theme.space-8;
+        padding: Theme.list-padding;
+        spacing: Theme.list-padding;
 
         HorizontalLayout {
-            spacing: Theme.space-2;
 
             for speed in [0.25, 0.5, 1, 1.5, 2]: SpeedChoice {
                 speed: speed;
@@ -139,14 +149,14 @@ component SpeedPopover inherits PlayerPopoverBase {
                 vertical-alignment: center;
             }
             IconButton {
-                size: Theme.player-button-size;
+                size: Theme.control-height;
                 icon: @image-url("../icons/chevron-left.svg");
                 icon-color: Theme.text;
                 label: @tr("Previous frame");
                 clicked => { Playback.step(false); }
             }
             IconButton {
-                size: Theme.player-button-size;
+                size: Theme.control-height;
                 icon: @image-url("../icons/chevron-right.svg");
                 icon-color: Theme.text;
                 label: @tr("Next frame");
@@ -162,7 +172,7 @@ component SaveChoice inherits Rectangle {
     callback clicked();
 
     border-radius: Theme.radius-md;
-    background: area.has-hover ? Theme.selected : transparent;
+    background: area.pressed ? Theme.hover : area.has-hover ? Theme.selected : transparent;
     animate background { duration: Theme.hover-duration; }
     accessible-role: button;
     accessible-label: root.text;
@@ -170,8 +180,8 @@ component SaveChoice inherits Rectangle {
     accessible-action-default => { root.clicked(); }
 
     VerticalLayout {
-        padding-left: Theme.space-12;
-        padding-right: Theme.space-12;
+        padding-left: Theme.space-8;
+        padding-right: Theme.space-8;
         padding-top: Theme.space-8;
         padding-bottom: Theme.space-8;
         spacing: Theme.space-2;
@@ -194,13 +204,12 @@ component SaveChoice inherits Rectangle {
 
 component SavePopover inherits PlayerPopoverBase {
     upward: false;
-    opener-height: Theme.player-button-size;
+    opener-height: Theme.control-height;
     surface-width: Theme.save-menu-width;
     surface-height: rows.preferred-height;
 
     rows := VerticalLayout {
-        padding: Theme.space-6;
-        spacing: Theme.space-2;
+        padding: Theme.list-padding;
 
         SaveChoice {
             text: @tr("Save as new clip");
@@ -217,38 +226,32 @@ component SavePopover inherits PlayerPopoverBase {
 
 // The popovers of the player, on top of everything.
 export component PlayerPopovers inherits Rectangle {
-    property <float> sound-presence: Playback.popover == PlayerPopover.sound ? 1 : 0;
-    property <float> speed-presence: Playback.popover == PlayerPopover.speed ? 1 : 0;
-    property <float> save-presence: Playback.popover == PlayerPopover.save ? 1 : 0;
-    animate sound-presence {
-        duration: Playback.popover == PlayerPopover.sound ? Theme.popover-duration : Theme.popover-close-duration;
-        easing: Easing.popover;
+    sound := Presence {
+        shown: Playback.popover == PlayerPopover.sound;
     }
-    animate save-presence {
-        duration: Playback.popover == PlayerPopover.save ? Theme.popover-duration : Theme.popover-close-duration;
-        easing: Easing.popover;
+    speed := Presence {
+        shown: Playback.popover == PlayerPopover.speed;
     }
-    animate speed-presence {
-        duration: Playback.popover == PlayerPopover.speed ? Theme.popover-duration : Theme.popover-close-duration;
-        easing: Easing.popover;
+    save := Presence {
+        shown: Playback.popover == PlayerPopover.save;
     }
 
-    if Playback.popover == PlayerPopover.sound || root.sound-presence > 0: SoundPopover {
+    if sound.drawn: SoundPopover {
         width: root.width;
         height: root.height;
-        shown: Playback.popover == PlayerPopover.sound;
-        presence: root.sound-presence;
+        shown: sound.shown;
+        presence: sound.value;
     }
-    if Playback.popover == PlayerPopover.speed || root.speed-presence > 0: SpeedPopover {
+    if speed.drawn: SpeedPopover {
         width: root.width;
         height: root.height;
-        shown: Playback.popover == PlayerPopover.speed;
-        presence: root.speed-presence;
+        shown: speed.shown;
+        presence: speed.value;
     }
-    if Playback.popover == PlayerPopover.save || root.save-presence > 0: SavePopover {
+    if save.drawn: SavePopover {
         width: root.width;
         height: root.height;
-        shown: Playback.popover == PlayerPopover.save;
-        presence: root.save-presence;
+        shown: save.shown;
+        presence: save.value;
     }
 }

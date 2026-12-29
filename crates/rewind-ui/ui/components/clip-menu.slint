@@ -1,21 +1,15 @@
 import { Theme } from "../theme.slint";
+import { ListDivider, ListRow } from "drop-list.slint";
 import { Popover } from "popover.slint";
 
-component MenuItem inherits Rectangle {
+component MenuItem inherits ListRow {
     in property <image> icon;
     in property <string> text;
     in property <string> shortcut;
     in property <color> text-color: Theme.text;
-    in property <bool> current;
-    callback hovered();
-    callback clicked();
 
-    height: Theme.menu-item-height;
-    border-radius: Theme.radius-md;
-    background: root.current ? Theme.button-hover : transparent;
     accessible-role: button;
     accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
 
     HorizontalLayout {
         padding-left: Theme.space-8;
@@ -40,19 +34,10 @@ component MenuItem inherits Rectangle {
         }
         Text {
             text: root.shortcut;
-            color: Theme.glass-muted;
+            color: Theme.muted;
             font-size: Theme.caption-size;
             vertical-alignment: center;
         }
-    }
-
-    TouchArea {
-        changed has-hover => {
-            if self.has-hover {
-                root.hovered();
-            }
-        }
-        clicked => { root.clicked(); }
     }
 }
 
@@ -65,7 +50,7 @@ export component ClipMenu inherits Popover {
     property <int> current: -1;
 
     opener-height: Theme.icon-button-size;
-    gap: Theme.space-4;
+    gap: Theme.space-6;
     surface-width: Theme.menu-width;
     surface-height: items.preferred-height;
 
@@ -111,8 +96,7 @@ export component ClipMenu inherits Popover {
     }
 
     items := VerticalLayout {
-        padding: Theme.space-4;
-        spacing: Theme.space-2;
+        padding: Theme.list-padding;
 
         MenuItem {
             icon: @image-url("../icons/pencil.svg");
@@ -129,13 +113,10 @@ export component ClipMenu inherits Popover {
             hovered => { root.current = 1; }
             clicked => { root.run(1); }
         }
-        Rectangle {
-            height: 1px;
-            background: Theme.border;
-        }
+        ListDivider { }
         MenuItem {
             icon: @image-url("../icons/trash.svg");
-            text: @tr("Move to trash");
+            text: @tr("Move to Recycle Bin");
             shortcut: @tr("Del");
             text-color: Theme.danger;
             current: root.current == 2;

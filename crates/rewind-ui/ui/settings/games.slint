@@ -19,7 +19,7 @@ component ProgramRow inherits Rectangle {
     callback cancelled();
     callback remove();
 
-    property <bool> active: area.has-hover || pencil.hovered || cross.hovered || root.renaming;
+    property <bool> active: area.has-hover || area.focused || pencil.hovered || pencil.focused || cross.hovered || cross.focused || root.renaming;
 
     height: Theme.program-row-height;
     border-radius: Theme.radius-md;
@@ -176,7 +176,11 @@ component ProgramsTile inherits Card {
         y: parent.height - self.height - Theme.space-20;
         text: root.add-text;
         // Before the click, so the list does not change while it opens.
-        hovered => { Preferences.list-programs(); }
+        changed hovered => {
+            if self.hovered {
+                Preferences.list-programs();
+            }
+        }
         clicked => {
             root.add({ left: self.absolute-position.x, bottom: self.absolute-position.y + self.height, width: self.width });
         }

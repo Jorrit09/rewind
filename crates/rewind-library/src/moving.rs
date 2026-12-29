@@ -3,13 +3,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rewind_core::games::{PathKey, is_inside};
-use rewind_core::naming::CLIP_EXTENSION;
+use rewind_core::naming::{CLIP_EXTENSION, MAX_NAME_NUMBER, numbered};
+use rewind_core::place::{remove_original, rename_new};
+use rewind_core::unfinished::moving_path;
 
-use crate::library::{MAX_NAME_NUMBER, numbered};
 use crate::scan::{DiskClip, full_path, relative_path, scan};
-
-/// A clip on its way to another drive has this added to its name until it is complete.
-const MOVING_EXTENSION: &str = "moving";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MoveProgress {
@@ -75,27 +73,15 @@ pub fn move_clips(
 
 /// Moves a file without ever replacing another one, also to another drive.
 pub fn move_file(from: &Path, to: &Path) -> io::Result<()> {
-    match fs::hard_link(from, to) {
-        Ok(()) => return remove_original(from, to),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
-        Err(_) => {}
-    }
-    // Other drives and drives without hard links, such as most USB sticks.
-    if to.try_exists()? {
-        return Err(io::ErrorKind::AlreadyExists.into());
-    }
-    match fs::rename(from, to) {
+    match rename_new(from, to) {
         Err(error) if error.kind() == io::ErrorKind::CrossesDevices => copy_over(from, to),
         result => result,
     }
 }
 
 fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
-    let mut unfinished = to.as_os_str().to_owned();
-    unfinished.push(".");
-    unfinished.push(MOVING_EXTENSION);
-    let unfinished = PathBuf::from(unfinished);
-    let copied = copy_complete(from, &unfinished).and_then(|()| fs::rename(&unfinished, to));
+    let unfinished = moving_path(to);
+    let copied = copy_complete(from, &unfinished).and_then(|()| rename_new(&unfinished, to));
     if let Err(error) = copied {
         let _ = fs::remove_file(&unfinished);
         return Err(error);
@@ -151,15 +137,6 @@ fn times(original: &fs::Metadata) -> io::Result<FileTimes> {
         times.set_created(original.created()?)
     };
     Ok(times)
-}
-
-/// Finishes a move. When the original cannot go, the new file goes, so there is still one.
-fn remove_original(from: &Path, to: &Path) -> io::Result<()> {
-    fs::remove_file(from).inspect_err(|_| {
-        if from.exists() {
-            let _ = fs::remove_file(to);
-        }
-    })
 }
 
 fn move_clip(clip: &Path, to: &Path, info: &DiskClip) -> io::Result<()> {

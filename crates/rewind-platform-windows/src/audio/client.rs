@@ -57,8 +57,8 @@ impl Client {
         Self::start(audio, flags, id)
     }
 
-    pub fn open_program(sound: ProgramSound) -> Result<Self> {
-        let audio = program::activate(sound)?;
+    pub fn open_program(sound: ProgramSound, stop: &OwnedEvent) -> Result<Self> {
+        let audio = program::activate(sound, stop)?;
         Self::start(
             audio,
             STREAM_FLAGS | AUDCLNT_STREAMFLAGS_LOOPBACK,
@@ -99,7 +99,9 @@ impl Client {
         self.ready.handle()
     }
 
-    pub fn drain(&mut self, scratch: &mut Vec<f32>, sink: &mut dyn AudioSink) -> Result<()> {
+    /// Hands over all sound there is, and says whether there was any.
+    pub fn drain(&mut self, scratch: &mut Vec<f32>, sink: &mut dyn AudioSink) -> Result<bool> {
+        let mut any = false;
         let channels = usize::from(FORMAT.channels);
         while unsafe { self.capture.GetNextPacketSize() }? > 0 {
             let mut data = ptr::null_mut();
@@ -114,6 +116,7 @@ impl Client {
                 let _ = unsafe { self.capture.ReleaseBuffer(0) };
                 break;
             }
+            any = true;
             let len = frames as usize * channels;
             scratch.clear();
             if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
@@ -143,7 +146,7 @@ impl Client {
                 discontinuity,
             }));
         }
-        Ok(())
+        Ok(any)
     }
 }
 

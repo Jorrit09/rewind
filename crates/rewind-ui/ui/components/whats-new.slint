@@ -41,7 +41,7 @@ export component WhatsNew inherits Dialog {
                     }
                     Text {
                         text: change.text;
-                        color: Theme.glass-muted;
+                        color: Theme.muted;
                         wrap: word-wrap;
                     }
                 }
@@ -62,7 +62,7 @@ export component WhatsNew inherits Dialog {
 
         link := Text {
             text: @tr("All release notes");
-            color: link-area.has-hover ? Theme.text : Theme.glass-muted;
+            color: link-area.has-hover ? Theme.text : Theme.muted;
             font-weight: Theme.medium;
             vertical-alignment: center;
             animate color { duration: Theme.hover-duration; }

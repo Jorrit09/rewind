@@ -1,8 +1,12 @@
 use std::path::Path;
 
+use rewind_library::Repair;
 use slint::{Image, SharedString, Weak};
 
+use crate::format::short_folder;
 use crate::ui::{App, ToastInfo, ToastKind};
+
+const FOLDER_ROOM: usize = 40;
 
 pub fn trashed(app: &App, clip: SharedString, title: SharedString, poster: Image) {
     show(
@@ -15,6 +19,38 @@ pub fn trashed(app: &App, clip: SharedString, title: SharedString, poster: Image
             seconds: 0.0,
         },
     );
+}
+
+/// Says from another thread that the list of clips was damaged.
+pub fn repaired(app: &Weak<App>, repair: Repair) {
+    let kind = match repair {
+        Repair::Restored => ToastKind::ListRestored,
+        Repair::StartedOver => ToastKind::ListStartedOver,
+    };
+    let _ = app.upgrade_in_event_loop(move |app| {
+        show(
+            &app,
+            ToastInfo {
+                kind,
+                ..ToastInfo::default()
+            },
+        );
+    });
+}
+
+/// Says from another thread that clips are still in `folder` instead of the clips folder.
+pub fn elsewhere(app: &Weak<App>, folder: &Path) {
+    let title = SharedString::from(short_folder(folder, FOLDER_ROOM));
+    let _ = app.upgrade_in_event_loop(move |app| {
+        show(
+            &app,
+            ToastInfo {
+                kind: ToastKind::Elsewhere,
+                title,
+                ..ToastInfo::default()
+            },
+        );
+    });
 }
 
 /// Says from another thread that something did not work out for a clip.

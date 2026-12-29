@@ -78,16 +78,22 @@ pub fn clip_name(file_name: &str) -> Option<&str> {
     (extension.eq_ignore_ascii_case(CLIP_EXTENSION) && !stem.is_empty()).then_some(stem)
 }
 
+/// Copying a clip makes it look created today, but keeps when it was last changed.
+/// A time of 0 is unknown.
+fn oldest(created_ms: i64, modified_ms: i64) -> i64 {
+    match (created_ms, modified_ms) {
+        (0, known) | (known, 0) => known,
+        (created, modified) => created.min(modified),
+    }
+}
+
 fn add(scan: &mut Scan, game: Option<&str>, file_name: &str, metadata: io::Result<Metadata>) {
     let Some(name) = clip_name(file_name) else {
         return;
     };
     let Ok(metadata) = metadata else { return };
     let modified_ms = modified_ms(&metadata);
-    let recorded_ms = match millis(metadata.created().ok()) {
-        0 => modified_ms,
-        created => created,
-    };
+    let recorded_ms = oldest(millis(metadata.created().ok()), modified_ms);
     scan.clips.insert(
         relative_path(game, file_name),
         DiskClip {

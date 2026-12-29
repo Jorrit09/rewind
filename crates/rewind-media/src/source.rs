@@ -2,14 +2,18 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use rewind_core::hdr::HdrCurve;
+use rewind_core::platform::ColorMatrix;
 use rsmpeg::avformat::{
     AVFormatContextInput, AVIOContextContainer, AVIOContextCustom, AVStreamRef,
 };
-use rsmpeg::avutil::AVMem;
+use rsmpeg::avutil::{AVFrame, AVMem};
 use rsmpeg::ffi;
 
+use crate::packet;
 use crate::player::PlayerError;
 
+const HD_HEIGHT: i32 = 720;
 const READ_SIZE: usize = 256 * 1024;
 const MICROSECONDS: f64 = 1_000_000.0;
 
@@ -60,6 +64,38 @@ pub(crate) fn keep_streams(input: &mut AVFormatContextInput, wanted: impl Fn(usi
             unsafe { (*stream.as_mut_ptr()).discard = ffi::AVDISCARD_ALL };
         }
     }
+}
+
+/// HD video that does not say how its colors are stored is taken for BT.709.
+pub(crate) fn matrix(frame: &AVFrame) -> ColorMatrix {
+    match frame.colorspace {
+        ffi::AVCOL_SPC_BT709 => ColorMatrix::Bt709,
+        ffi::AVCOL_SPC_BT2020_NCL | ffi::AVCOL_SPC_BT2020_CL => ColorMatrix::Bt2020,
+        ffi::AVCOL_SPC_UNSPECIFIED if frame.height >= HD_HEIGHT => ColorMatrix::Bt709,
+        _ => ColorMatrix::Bt601,
+    }
+}
+
+/// `None` for a video made for normal screens.
+pub(crate) fn hdr_curve(frame: &AVFrame) -> Option<HdrCurve> {
+    match frame.color_trc {
+        ffi::AVCOL_TRC_SMPTE2084 => Some(HdrCurve::Pq),
+        ffi::AVCOL_TRC_ARIB_STD_B67 => Some(HdrCurve::Hlg),
+        _ => None,
+    }
+}
+
+/// How many quarter turns clockwise the video has to be turned to be upright, as phones record it.
+pub(crate) fn quarter_turns(stream: &AVStreamRef<'_>) -> u8 {
+    let codecpar = stream.codecpar();
+    let Some(matrix) = packet::display_matrix(&codecpar) else {
+        return 0;
+    };
+    let counter_clockwise = unsafe { ffi::av_display_rotation_get(matrix.as_ptr().cast()) };
+    if !counter_clockwise.is_finite() {
+        return 0;
+    }
+    (-counter_clockwise / 90.0).round().rem_euclid(4.0) as u8
 }
 
 /// Whether the stream is the video itself and not a cover picture.

@@ -25,7 +25,7 @@ export component RecorderStatus inherits Rectangle {
 
     height: Theme.icon-button-size;
     min-width: Theme.icon-button-size;
-    border-radius: Theme.radius-sm;
+    border-radius: Theme.radius-md;
     background: root.offering ? (area.pressed ? Theme.hover : Theme.selected) : transparent;
     animate background { duration: Theme.hover-duration; }
     accessible-role: button;
@@ -63,6 +63,7 @@ export component RecorderStatus inherits Rectangle {
     }
 
     area := PressArea {
+        tab-stop: root.clickable;
         clicked => { root.act(); }
     }
 

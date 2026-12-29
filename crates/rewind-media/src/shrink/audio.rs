@@ -4,9 +4,9 @@ use rsmpeg::avutil::{AVFrame, ra};
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
-use super::output::Output;
 use super::{ShrinkError, ShrinkSettings, drain};
 use crate::channel_layout;
+use crate::codec::{DecodeOn, Output, decoder};
 
 const SAMPLE_RATE: i32 = 48_000;
 const MAX_CHANNELS: usize = 8;
@@ -31,12 +31,7 @@ impl AudioTranscoder {
         if codecpar.sample_rate != SAMPLE_RATE {
             return Err(ShrinkError::SampleRate(codecpar.sample_rate));
         }
-        let decoder_codec =
-            AVCodec::find_decoder(codecpar.codec_id).ok_or(ShrinkError::MissingCodec("audio"))?;
-        let mut decoder = AVCodecContext::new(&decoder_codec);
-        decoder.apply_codecpar(&codecpar)?;
-        decoder.set_pkt_timebase(stream.time_base);
-        decoder.open(None)?;
+        let decoder = decoder(&codecpar, stream.time_base, DecodeOn::Processor(c"1"))?;
 
         let encoder_codec =
             AVCodec::find_encoder_by_name(c"libopus").ok_or(ShrinkError::MissingCodec("Opus"))?;
@@ -94,7 +89,7 @@ impl AudioTranscoder {
             self.encode(&rest, output)?;
         }
         self.encoder.send_frame(None)?;
-        drain(&mut self.encoder, self.index, output)
+        drain(&mut self.encoder, self.index, output).map(drop)
     }
 
     fn take(&mut self, frame: &AVFrame) -> Result<(), ShrinkError> {
@@ -161,6 +156,6 @@ impl AudioTranscoder {
         target.copy_from_slice(interleaved);
         self.next_pts = Some(pts + i64::try_from(samples).map_err(RsmpegError::TryFromIntError)?);
         self.encoder.send_frame(Some(&frame))?;
-        drain(&mut self.encoder, self.index, output)
+        drain(&mut self.encoder, self.index, output).map(drop)
     }
 }

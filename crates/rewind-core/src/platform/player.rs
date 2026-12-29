@@ -1,6 +1,8 @@
 use std::ffi::c_void;
 use std::time::Duration;
 
+use crate::hdr::HdrCurve;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorMatrix {
     Bt601,
@@ -21,6 +23,9 @@ pub struct GpuPicture {
     pub height: u32,
     pub matrix: ColorMatrix,
     pub full_range: bool,
+    pub hdr: Option<HdrCurve>,
+    /// How often it is turned a quarter clockwise before it is shown.
+    pub quarter_turns: u8,
 }
 
 /// Hands out sound in [`AudioFormat::STANDARD`](crate::audio::AudioFormat::STANDARD).

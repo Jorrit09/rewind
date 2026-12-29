@@ -1,0 +1,46 @@
+// Something on top of the rest: Tab goes round in it instead of to what is behind it.
+export component Layer inherits Rectangle {
+    callback key(KeyEvent) -> EventResult;
+
+    public function take-focus() {
+        first.focus();
+    }
+
+    keys := FocusScope {
+        focus-on-click: false;
+
+        // Tab only gets here backwards, from the first stop.
+        focus-gained(reason) => {
+            if reason == FocusReason.tab-navigation {
+                last.focus();
+            }
+        }
+        key-pressed(event) => {
+            if event.text == Key.Tab || event.text == Key.Backtab {
+                return reject;
+            }
+            root.key(event)
+        }
+
+        first := FocusScope {
+            width: 0;
+            height: 0;
+            focus-on-click: false;
+            focus-on-tab-navigation: false;
+        }
+
+        @children
+
+        last := FocusScope {
+            width: 0;
+            height: 0;
+            focus-on-click: false;
+
+            focus-gained(reason) => {
+                if reason == FocusReason.tab-navigation {
+                    first.focus();
+                }
+            }
+        }
+    }
+}

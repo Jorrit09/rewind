@@ -5,8 +5,8 @@ use rsmpeg::avformat::AVStreamRef;
 use rsmpeg::avutil::{AVDictionary, AVRational};
 use rsmpeg::error::RsmpegError;
 
-use super::ShrinkError;
 use crate::mp4::Mp4File;
+use crate::packet;
 
 pub(crate) struct Output {
     context: Mp4File,
@@ -15,7 +15,7 @@ pub(crate) struct Output {
 }
 
 impl Output {
-    pub fn create(path: &CStr) -> Result<Self, ShrinkError> {
+    pub fn create(path: &CStr) -> Result<Self, RsmpegError> {
         Ok(Self {
             context: Mp4File::create(path)?,
             streams: 0,
@@ -27,9 +27,17 @@ impl Output {
         self.streams
     }
 
-    /// Adds a stream for `encoder` that keeps the source stream's title, handler and default flag.
-    pub fn add_stream(&mut self, source: &AVStreamRef, encoder: &AVCodecContext) {
-        self.add(source, encoder.extract_codecpar(), encoder.time_base);
+    /// Adds a stream for `encoder` that keeps the source stream's title, handler, default flag
+    /// and how it is turned.
+    pub fn add_stream(
+        &mut self,
+        source: &AVStreamRef,
+        encoder: &AVCodecContext,
+    ) -> Result<(), RsmpegError> {
+        let mut codecpar = encoder.extract_codecpar();
+        packet::copy_display_matrix(&source.codecpar(), &mut codecpar)?;
+        self.add(source, codecpar, encoder.time_base);
+        Ok(())
     }
 
     pub fn add(&mut self, source: &AVStreamRef, codecpar: AVCodecParameters, base: AVRational) {
@@ -43,7 +51,7 @@ impl Output {
         self.streams += 1;
     }
 
-    pub fn start(&mut self) -> Result<(), ShrinkError> {
+    pub fn start(&mut self) -> Result<(), RsmpegError> {
         let mut options = Some(AVDictionary::new(c"movflags", c"+faststart", 0));
         self.context.write_header(&mut options)?;
         self.time_bases = self.context.streams().iter().map(|s| s.time_base).collect();
@@ -55,7 +63,7 @@ impl Output {
         mut packet: AVPacket,
         from: AVRational,
         index: usize,
-    ) -> Result<(), ShrinkError> {
+    ) -> Result<(), RsmpegError> {
         let to = self.time_bases[index];
         packet.rescale_ts(from, to);
         packet.set_stream_index(i32::try_from(index).map_err(RsmpegError::TryFromIntError)?);
@@ -63,8 +71,8 @@ impl Output {
         Ok(())
     }
 
-    pub fn finish(mut self) -> Result<(), ShrinkError> {
+    pub fn finish(mut self) -> Result<(), RsmpegError> {
         self.context.write_trailer()?;
-        Ok(self.context.close()?)
+        self.context.close()
     }
 }

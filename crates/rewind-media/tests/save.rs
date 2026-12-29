@@ -99,13 +99,16 @@ fn saves_the_last_seconds_as_mp4() {
 
     let dir = std::env::temp_dir().join("rewind-test-clips");
     let started = Instant::now();
-    let path = save_now(&SaveRequest {
+    let saved = save_now(&SaveRequest {
+        rescue_dirs: Vec::new(),
         clip,
         audio_format: AudioFormat::STANDARD,
         dir,
         stem: clip_stem("Rewind test", local_time()),
     })
     .unwrap();
+    assert!(saved.rescued.is_none());
+    let path = saved.path;
     println!("saved {} in {:?}", path.display(), started.elapsed());
 
     let input = AVFormatContextInput::open(&CString::new(path.to_str().unwrap()).unwrap()).unwrap();

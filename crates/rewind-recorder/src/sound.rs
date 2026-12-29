@@ -1,4 +1,5 @@
 use std::sync::mpsc::Sender;
+use std::time::Duration;
 
 use rewind_core::audio::{AudioFormat, AudioStamper, GAME_TRACK, MICROPHONE_TRACK, OTHER_TRACK};
 use rewind_core::config::Config;
@@ -6,9 +7,12 @@ use rewind_core::games::{FocusedGame, GameSource};
 use rewind_core::platform::{
     AudioDevice, AudioEvent, AudioSource, AudioSourceKind, ProcessId, ProgramSound, WindowId,
 };
-use rewind_platform_windows::{WasapiAudio, window_exists};
+use rewind_core::time::Timestamp;
+use rewind_platform_windows::{WasapiAudio, now, window_exists};
 
 use crate::pipeline::Input;
+
+const MOST_AHEAD: Duration = Duration::from_secs(1);
 
 /// What is recorded besides the sound of the speakers.
 pub struct Sounds {
@@ -184,7 +188,17 @@ pub fn sink(inputs: Sender<Input>, track: usize) -> impl FnMut(AudioEvent<'_>) +
         OTHER_TRACK => "other sound",
         _ => "audio output",
     };
+    let mut ahead = false;
     move |event| match event {
+        AudioEvent::Chunk(chunk) if is_ahead(chunk.timestamp, now()) => {
+            if !ahead {
+                tracing::warn!(
+                    source,
+                    "sound with a time that is still to come is left out"
+                );
+            }
+            ahead = true;
+        }
         AudioEvent::Chunk(chunk) => match stamper.stamp(&chunk) {
             Ok(Some(packet)) => {
                 let _ = inputs.send(Input::Audio(track, packet));
@@ -203,11 +217,18 @@ pub fn sink(inputs: Sender<Input>, track: usize) -> impl FnMut(AudioEvent<'_>) +
     }
 }
 
+/// The recording throws away what is much older than the newest sound, so a driver with a wrong clock
+/// would erase it.
+fn is_ahead(time: Timestamp, now: Timestamp) -> bool {
+    time > now.saturating_add(MOST_AHEAD)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use rewind_core::games::Game;
+    use rewind_core::platform::AudioChunk;
 
     use super::*;
 
@@ -223,6 +244,33 @@ mod tests {
             window: WindowId(7),
             process: ProcessId(process),
         }
+    }
+
+    #[test]
+    fn sound_from_the_future_does_not_reach_the_recording() {
+        let (inputs, received) = std::sync::mpsc::channel();
+        let mut sink = sink(inputs, GAME_TRACK);
+        let mut send = |timestamp| {
+            sink(AudioEvent::Chunk(AudioChunk {
+                samples: &[0.0; 960],
+                channels: 2,
+                sample_rate: 48_000,
+                timestamp,
+                discontinuity: false,
+            }));
+        };
+        let now = now();
+        send(now);
+        send(now.saturating_add(Duration::from_secs(3600)));
+        send(now.saturating_add(Duration::from_millis(10)));
+        let times: Vec<_> = received
+            .try_iter()
+            .map(|input| match input {
+                Input::Audio(_, packet) => packet.pts,
+                _ => panic!("not sound"),
+            })
+            .collect();
+        assert_eq!(times, [now, now.saturating_add(Duration::from_millis(10))]);
     }
 
     #[test]

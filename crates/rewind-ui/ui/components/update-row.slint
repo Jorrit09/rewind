@@ -56,6 +56,7 @@ export component UpdateRow inherits Rectangle {
     }
 
     area := PressArea {
+        enabled: !root.installing;
         clicked => { root.start(); }
     }
 

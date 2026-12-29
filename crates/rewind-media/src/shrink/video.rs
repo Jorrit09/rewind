@@ -3,12 +3,38 @@ use rsmpeg::avformat::AVStreamRef;
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
-use super::decode::{self, Converter};
-use super::encoder::{self, Picture};
-use super::frame_limit::FrameLimit;
-use super::gpu;
-use super::output::Output;
+use rewind_core::frame_limit::FrameLimit;
+
 use super::{ShrinkError, ShrinkSettings, drain};
+use crate::codec::encoder::{self, Choice, Picture};
+use crate::codec::{Converter, DecodeOn, Output, decoder, gpu};
+
+/// AV1 on the graphics card where it can, which keeps the processor free, otherwise SVT-AV1 on
+/// the processor. Both lose little on game footage.
+/// Without `maxrate`, NVENC caps the bitrate at the lowest AV1 level that fits the picture and `cq` does nothing.
+const SMALL: &[Choice] = &[
+    Choice {
+        name: c"av1_nvenc",
+        cuda: true,
+        pixel_format: ffi::AV_PIX_FMT_P010LE,
+        options: &[
+            (c"preset", c"p3"),
+            (c"tune", c"hq"),
+            (c"rc", c"vbr"),
+            (c"cq", c"35"),
+            (c"maxrate", c"300M"),
+            (c"rc-lookahead", c"32"),
+            (c"lookahead_level", c"1"),
+            (c"highbitdepth", c"1"),
+        ],
+    },
+    Choice {
+        name: c"libsvtav1",
+        cuda: false,
+        pixel_format: ffi::AV_PIX_FMT_YUV420P10LE,
+        options: &[(c"crf", c"38"), (c"preset", c"8")],
+    },
+];
 
 pub(crate) struct VideoTranscoder {
     pub index: usize,
@@ -20,6 +46,15 @@ pub(crate) struct VideoTranscoder {
     limit: Option<FrameLimit>,
     last_pts: Option<i64>,
     preroll: Preroll,
+    frames: Frames,
+}
+
+#[derive(Default)]
+struct Frames {
+    read: u64,
+    decoded: u64,
+    kept: u64,
+    written: u64,
 }
 
 /// Frames before the clip start are decoded but not kept. FFmpeg drops them itself, but its
@@ -65,7 +100,7 @@ impl VideoTranscoder {
         };
         let picture = Picture::of(&codecpar, stream.time_base, fps);
         let gpu = on_gpu.then(|| gpu::frames(&codecpar)).flatten();
-        let choices = encoder::SMALL;
+        let choices = SMALL;
         let (gpu, (encoder, pixel_format)) = match gpu {
             Some(gpu) => match encoder::open(&picture, Some(&gpu.1), choices) {
                 Ok(opened) => (Some(gpu), opened),
@@ -74,7 +109,10 @@ impl VideoTranscoder {
             None => (None, encoder::open(&picture, None, choices)?),
         };
 
-        let decoder = decode::open(&codecpar, stream.time_base, gpu.as_ref())?;
+        let on = gpu
+            .as_ref()
+            .map_or(DecodeOn::Processor(c"1"), DecodeOn::Frames);
+        let decoder = decoder(&codecpar, stream.time_base, on)?;
 
         let ticks_per_second = f64::from(stream.time_base.den) / f64::from(stream.time_base.num);
         let limit = settings
@@ -92,6 +130,7 @@ impl VideoTranscoder {
             limit,
             last_pts: None,
             preroll: Preroll::default(),
+            frames: Frames::default(),
         })
     }
 
@@ -107,6 +146,7 @@ impl VideoTranscoder {
     ) -> Result<(), ShrinkError> {
         if let Some(packet) = packet.as_deref_mut() {
             self.preroll.take(packet);
+            self.frames.read += 1;
         }
         self.decoder.send_packet(packet.as_deref())?;
         loop {
@@ -116,6 +156,7 @@ impl VideoTranscoder {
                 Err(RsmpegError::DecoderFlushedError) => break,
                 Err(error) => return Err(error.into()),
             };
+            self.frames.decoded += 1;
             let pts = match frame.best_effort_timestamp {
                 ffi::AV_NOPTS_VALUE => match self.last_pts {
                     Some(last) => last + 1,
@@ -128,16 +169,35 @@ impl VideoTranscoder {
             if self.preroll.hides(pts) {
                 continue;
             }
-            if self.limit.as_mut().is_some_and(|limit| !limit.keep(pts)) {
+            if self
+                .limit
+                .as_mut()
+                .is_some_and(|limit| !limit.keep(pts as f64))
+            {
                 continue;
             }
             frame.set_pts(pts);
             let frame = self.converter.convert(frame)?;
             self.encoder.send_frame(Some(&frame))?;
-            drain(&mut self.encoder, self.index, output)?;
+            self.frames.kept += 1;
+            self.frames.written += drain(&mut self.encoder, self.index, output)?;
         }
         self.encoder.send_frame(None)?;
-        drain(&mut self.encoder, self.index, output)
+        self.frames.written += drain(&mut self.encoder, self.index, output)?;
+        Ok(())
+    }
+
+    /// What is missing when not every frame came through.
+    pub fn lost(&self) -> Option<String> {
+        let Frames {
+            read,
+            decoded,
+            kept,
+            written,
+        } = self.frames;
+        let undecoded = read.saturating_sub(decoded);
+        (undecoded * 100 > read || written < kept)
+            .then(|| format!("{decoded} of {read} frames decoded, {written} of {kept} written"))
     }
 }
 

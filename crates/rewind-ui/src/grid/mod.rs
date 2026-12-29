@@ -5,7 +5,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use rewind_core::naming::LocalTime;
 use rewind_core::thumbnail::Thumbnails;
@@ -97,8 +97,9 @@ pub struct Grid {
     columns: Cell<usize>,
     today: Cell<Option<LocalTime>>,
     top_row: Cell<usize>,
-    /// The card models handed out per row, kept so a changed card updates in place.
-    row_cards: RefCell<Vec<Option<Rc<VecModel<ClipCard>>>>>,
+    /// The card models handed out per row, so a changed card updates in place. Only the list
+    /// keeps them, so the pictures of rows out of view are let go.
+    row_cards: RefCell<Vec<Weak<VecModel<ClipCard>>>>,
     pictures: Pictures,
     notify: ModelNotify,
 }
@@ -224,7 +225,7 @@ impl Grid {
         let Some(Row::Cards(range)) = self.rows.borrow().get(row).cloned() else {
             return false;
         };
-        let model = self.row_cards.borrow().get(row).cloned().flatten();
+        let model = self.model_of_row(row);
         match (model, self.cards.borrow().get(index)) {
             (Some(model), Some(card)) => {
                 model.set_row_data(index - range.start, self.card_data(card));
@@ -245,19 +246,14 @@ impl Grid {
     }
 
     pub fn picture_arrived(&self, file: PathBuf, decoded: Decoded) {
-        let index = self.index_of(&file);
-        self.pictures.arrived(file, decoded);
-        if let Some(index) = index {
-            self.refresh_card(index);
-        }
+        self.pictures.arrived(file.clone(), decoded);
+        self.refresh_poster(&file);
     }
 
     /// Asks again for the pictures that were missing, as some may have been made since.
     pub fn retry_missing(&self) {
         for file in self.pictures.retry() {
-            if let Some(index) = self.index_of(&file) {
-                self.refresh_card(index);
-            }
+            self.refresh_poster(&file);
         }
     }
 
@@ -295,11 +291,16 @@ impl Grid {
         }
     }
 
-    fn index_of(&self, poster: &Path) -> Option<usize> {
-        self.cards
-            .borrow()
-            .iter()
-            .position(|card| card.poster == poster)
+    /// Copies of a clip have the same poster.
+    fn refresh_poster(&self, poster: &Path) {
+        let cards: Vec<usize> = {
+            let cards = self.cards.borrow();
+            let same = cards.iter().enumerate().filter(|(_, c)| c.poster == poster);
+            same.map(|(index, _)| index).collect()
+        };
+        for index in cards {
+            self.refresh_card(index);
+        }
     }
 
     fn row_of_card(&self, index: usize) -> Option<usize> {
@@ -309,8 +310,12 @@ impl Grid {
             .position(|row| matches!(row, Row::Cards(range) if range.contains(&index)))
     }
 
+    fn model_of_row(&self, row: usize) -> Option<Rc<VecModel<ClipCard>>> {
+        self.row_cards.borrow().get(row).and_then(Weak::upgrade)
+    }
+
     fn cards_of_row(&self, row: usize, range: Range<usize>) -> Rc<VecModel<ClipCard>> {
-        if let Some(model) = self.row_cards.borrow().get(row).cloned().flatten() {
+        if let Some(model) = self.model_of_row(row) {
             return model;
         }
         let shown: Vec<ClipCard> = self
@@ -324,9 +329,9 @@ impl Grid {
         let model = Rc::new(VecModel::from(shown));
         let mut models = self.row_cards.borrow_mut();
         if models.len() <= row {
-            models.resize(row + 1, None);
+            models.resize(row + 1, Weak::new());
         }
-        models[row] = Some(model.clone());
+        models[row] = Rc::downgrade(&model);
         model
     }
 

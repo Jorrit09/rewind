@@ -6,8 +6,8 @@ use rewind_core::platform::SystemEvent;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, PBT_APMRESUMEAUTOMATIC, WINDOW_EX_STYLE, WM_ENDSESSION,
-    WM_POWERBROADCAST, WM_QUERYENDSESSION, WS_OVERLAPPED,
+    DefWindowProcW, DestroyWindow, PBT_APMRESUMEAUTOMATIC, WINDOW_EX_STYLE, WM_DISPLAYCHANGE,
+    WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION, WS_OVERLAPPED,
 };
 use windows::core::{HSTRING, w};
 
@@ -76,6 +76,10 @@ unsafe extern "system" fn window_proc(
                 let _ = emit(SystemEvent::Resumed);
             }
             LRESULT(1)
+        }
+        WM_DISPLAYCHANGE => {
+            let _ = emit(SystemEvent::ScreensChanged);
+            LRESULT(0)
         }
         WM_QUERYENDSESSION => LRESULT(1),
         WM_ENDSESSION if wparam.0 != 0 => {

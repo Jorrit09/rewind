@@ -7,11 +7,11 @@ export component TextButton inherits Rectangle {
     // Only the text, until the mouse is on it.
     in property <bool> quiet;
     in property <bool> enabled: true;
-    callback hovered();
+    out property <bool> hovered: area.has-hover;
     callback clicked();
 
     width: label.preferred-width + 2 * Theme.button-padding-x;
-    height: label.preferred-height + 2 * Theme.button-padding-y;
+    height: Theme.control-height;
     border-radius: Theme.radius-md;
     border-width: root.primary || root.quiet ? 0 : 1px;
     border-color: Theme.border;
@@ -38,11 +38,6 @@ export component TextButton inherits Rectangle {
 
     area := PressArea {
         enabled: root.enabled;
-        changed has-hover => {
-            if self.has-hover {
-                root.hovered();
-            }
-        }
         clicked => { root.clicked(); }
     }
 }

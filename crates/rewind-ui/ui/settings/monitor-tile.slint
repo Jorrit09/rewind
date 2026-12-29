@@ -41,6 +41,8 @@ component Screen inherits Rectangle {
     }
     area := PressArea {
         enabled: root.can-choose;
+        radius: Theme.radius-sm;
+        ring-gap: Theme.focus-gap;
         clicked => { root.clicked(); }
     }
 }
@@ -52,10 +54,10 @@ export component MonitorTile inherits Tile {
     property <bool> only-one: Preferences.monitors.length == 1 && !Preferences.monitor-missing;
 
     title: @tr("Monitor");
-    caption: root.only-one ? @tr("Your only screen")
+    caption: root.only-one ? @tr("Your only monitor")
         : Preferences.monitor-missing ? @tr("Not connected, so this one is used")
-        : Preferences.automatic-monitor ? @tr("The green screen is recorded")
-        : @tr("Always this screen");
+        : Preferences.automatic-monitor ? @tr("The green monitor is recorded")
+        : @tr("Always this monitor");
 
     HorizontalLayout {
         y: (Theme.tile-title-y - self.height) / 2;
@@ -109,7 +111,7 @@ export component MonitorList inherits DropList {
 
     ListItem {
         title: @tr("Automatic");
-        detail: @tr("Your game or main screen");
+        detail: @tr("Your game or main monitor");
         checked: Preferences.automatic-monitor;
         current: root.current == 0;
         hovered => { root.hover(0); }
@@ -118,7 +120,7 @@ export component MonitorList inherits DropList {
     ListDivider { }
     for monitor[index] in Preferences.monitors: ListItem {
         title: monitor.name;
-        detail: monitor.main ? @tr("{} × {}, main screen", monitor.pixels-wide, monitor.pixels-high)
+        detail: monitor.main ? @tr("{} × {}, main monitor", monitor.pixels-wide, monitor.pixels-high)
             : @tr("{} × {}", monitor.pixels-wide, monitor.pixels-high);
         checked: monitor.chosen;
         current: root.current == index + 1;

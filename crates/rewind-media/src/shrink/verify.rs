@@ -1,16 +1,21 @@
 use std::path::Path;
 
-use rsmpeg::avcodec::{AVCodec, AVCodecContext};
 use rsmpeg::avformat::AVFormatContextInput;
+use rsmpeg::avutil::av_rescale_q;
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
 use super::{ShrinkError, c_path};
+use crate::codec::{DecodeOn, decoder};
 
+const MICROSECONDS: ffi::AVRational = ffi::AVRational {
+    num: 1,
+    den: ffi::AV_TIME_BASE as i32,
+};
 const DURATION_SLACK_US: i64 = 250_000;
 
-/// Checks that `shrunk` can stand in for `original`: same length, the same number of audio
-/// tracks, AV1 video and Opus audio, and video that decodes at the start and near the end.
+/// Checks that `shrunk` can stand in for `original`: same length of every track, the same number
+/// of audio tracks, AV1 video and Opus audio, and video that decodes at the start and near the end.
 pub fn verify(original: &Path, shrunk: &Path) -> Result<(), ShrinkError> {
     let original = Summary::read(&mut AVFormatContextInput::open(&c_path(original)?)?);
     let mut input = AVFormatContextInput::open(&c_path(shrunk)?)?;
@@ -43,6 +48,20 @@ pub fn verify(original: &Path, shrunk: &Path) -> Result<(), ShrinkError> {
             "length {} µs instead of {} µs",
             shrunk.duration_us, original.duration_us
         ));
+    }
+    for (track, (length, wanted)) in shrunk
+        .audio_lengths_us
+        .iter()
+        .zip(&original.audio_lengths_us)
+        .enumerate()
+    {
+        if let (Some(length), Some(wanted)) = (length, wanted)
+            && length + DURATION_SLACK_US < *wanted
+        {
+            return mismatch(format!(
+                "audio track {track} is {length} µs instead of {wanted} µs"
+            ));
+        }
     }
     decodes_video(&mut input, 0)?;
     decodes_video(
@@ -91,6 +110,8 @@ struct Summary {
     duration_us: i64,
     video_codecs: Vec<ffi::AVCodecID>,
     audio_codecs: Vec<ffi::AVCodecID>,
+    /// None when the file does not say.
+    audio_lengths_us: Vec<Option<i64>>,
 }
 
 impl Summary {
@@ -103,10 +124,20 @@ impl Summary {
                 .map(|s| s.codecpar().codec_id)
                 .collect()
         };
+        let lengths = input
+            .streams()
+            .iter()
+            .filter(|s| s.codecpar().codec_type == ffi::AVMEDIA_TYPE_AUDIO)
+            .map(|s| {
+                (s.duration != ffi::AV_NOPTS_VALUE)
+                    .then(|| av_rescale_q(s.duration, s.time_base, MICROSECONDS))
+            })
+            .collect();
         Self {
             duration_us: input.duration,
             video_codecs: codecs(ffi::AVMEDIA_TYPE_VIDEO),
             audio_codecs: codecs(ffi::AVMEDIA_TYPE_AUDIO),
+            audio_lengths_us: lengths,
         }
     }
 }
@@ -121,14 +152,8 @@ fn decodes_video(input: &mut AVFormatContextInput, at_us: i64) -> Result<(), Shr
         else {
             return Err(ShrinkError::NoVideo);
         };
-        let codecpar = stream.codecpar();
-        let codec =
-            AVCodec::find_decoder(codecpar.codec_id).ok_or(ShrinkError::MissingCodec("video"))?;
-        let mut decoder = AVCodecContext::new(&codec);
-        decoder.apply_codecpar(&codecpar)?;
-        decoder.set_pkt_timebase(stream.time_base);
-        decoder.open(None)?;
-        (index, decoder)
+        let on = DecodeOn::Processor(c"1");
+        (index, decoder(&stream.codecpar(), stream.time_base, on)?)
     };
     input.seek(-1, at_us, ffi::AVSEEK_FLAG_BACKWARD as i32)?;
     while let Some(packet) = input.read_packet()? {

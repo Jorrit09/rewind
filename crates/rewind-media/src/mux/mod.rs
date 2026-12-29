@@ -18,12 +18,15 @@ use crate::audio::{Sources, arrange, fill_gaps, split};
 use crate::encoder::{VideoCodec, VideoFormat};
 use crate::mp4::Mp4File;
 use crate::packet;
+use crate::save::SAVER_THREAD;
 
 const TICKS: AVRational = AVRational {
     num: 1,
     den: 10_000_000,
 };
 const WRITE_BYTES_PER_SECOND: f64 = 150_000_000.0;
+/// When more clips wait to be saved, which all stay in memory until then.
+const HURRIED_BYTES_PER_SECOND: f64 = 400_000_000.0;
 const PACE_SLACK: Duration = Duration::from_millis(20);
 const PACE_BURST: Duration = Duration::from_millis(250);
 const VIDEO_TIME_BASE: AVRational = AVRational {
@@ -52,15 +55,31 @@ pub fn write_mp4(
     clip: &Clip<Arc<VideoFormat>>,
     audio_format: AudioFormat,
 ) -> Result<(), MuxError> {
-    write_mp4_on(path, clip, audio_format, &|| {})
+    write_mp4_on(path, clip, audio_format, Pace::default())
 }
 
-/// `on_thread_start` runs first on every thread that helps.
+/// How much a save may ask of the pc.
+#[derive(Clone, Copy)]
+pub(crate) struct Pace<'a> {
+    /// Runs first on every thread that helps.
+    pub on_thread_start: &'a (dyn Fn() + Sync),
+    pub hurry: &'a (dyn Fn() -> bool + Sync),
+}
+
+impl Default for Pace<'_> {
+    fn default() -> Self {
+        Self {
+            on_thread_start: &|| {},
+            hurry: &|| false,
+        }
+    }
+}
+
 pub(crate) fn write_mp4_on(
     path: &Path,
     clip: &Clip<Arc<VideoFormat>>,
     audio_format: AudioFormat,
-    on_thread_start: &(dyn Fn() + Sync),
+    pace: Pace<'_>,
 ) -> Result<(), MuxError> {
     let (Some(start), Some(end)) = (clip.start(), clip.end()) else {
         return Err(MuxError::Empty);
@@ -78,25 +97,31 @@ pub(crate) fn write_mp4_on(
         let threads: Vec<_> = tracks
             .iter()
             .map(|track| {
-                scope.spawn(move || {
-                    on_thread_start();
-                    aac::encode(track.name, &track.pcm, audio_format)
-                })
+                // The name tells that a crash here only costs this clip.
+                std::thread::Builder::new()
+                    .name(SAVER_THREAD.to_owned())
+                    .spawn_scoped(scope, move || {
+                        (pace.on_thread_start)();
+                        aac::encode(track.name, &track.pcm, audio_format)
+                    })
             })
             .collect();
         threads
             .into_iter()
-            .map(|thread| thread.join().unwrap_or(Err(MuxError::Crashed)))
+            .map(|thread| match thread.map(|thread| thread.join()) {
+                Ok(Ok(result)) => result,
+                Ok(Err(_)) | Err(_) => Err(MuxError::Crashed),
+            })
             .collect::<Result<Vec<_>, _>>()
     })?;
 
     let audio_done = Instant::now();
     let reserve = reserved_index_size(clip.video.len(), &audio);
     let mut rewritten = false;
-    match write_file(path, clip, &audio, start, Layout::Reserved(reserve)) {
+    match write_file(path, clip, &audio, start, pace, Layout::Reserved(reserve)) {
         Err(MuxError::IndexTooSmall) => {
             rewritten = true;
-            write_file(path, clip, &audio, start, Layout::Rewrite)?;
+            write_file(path, clip, &audio, start, pace, Layout::Rewrite)?;
         }
         result => result?,
     }
@@ -142,10 +167,11 @@ fn write_file(
     clip: &Clip<Arc<VideoFormat>>,
     audio: &[aac::EncodedAudio],
     start: Timestamp,
+    pace: Pace<'_>,
     layout: Layout,
 ) -> Result<(), MuxError> {
     let mut output = Mp4File::create(path)?;
-    let written = write_streams(&mut output, clip, audio, start, layout);
+    let written = write_streams(&mut output, clip, audio, start, pace, layout);
     let closed = output.close();
     written?;
     Ok(closed?)
@@ -156,6 +182,7 @@ fn write_streams(
     clip: &Clip<Arc<VideoFormat>>,
     audio: &[aac::EncodedAudio],
     start: Timestamp,
+    pace: Pace<'_>,
     layout: Layout,
 ) -> Result<(), MuxError> {
     let end = clip.end().ok_or(MuxError::Empty)?;
@@ -191,7 +218,7 @@ fn write_streams(
         .collect();
 
     let mut video = clip.video.iter().peekable();
-    let mut pacer = Pacer::new();
+    let mut pacer = Pacer::new(pace);
     let mut tracks: Vec<_> = audio
         .iter()
         .zip(audio_bases)
@@ -285,7 +312,7 @@ fn write_video(
     shown_until: Option<Timestamp>,
     start: Timestamp,
     base: AVRational,
-    pacer: &mut Pacer,
+    pacer: &mut Pacer<'_>,
 ) -> Result<(), MuxError> {
     let Some(source) = packet else { return Ok(()) };
     pacer.wrote(source.data.len());
@@ -305,27 +332,34 @@ fn write_video(
     Ok(())
 }
 
-struct Pacer {
+struct Pacer<'a> {
+    pace: Pace<'a>,
     started: Instant,
-    bytes: f64,
+    /// How long writing should have taken.
+    due: Duration,
 }
 
-impl Pacer {
-    fn new() -> Self {
+impl<'a> Pacer<'a> {
+    fn new(pace: Pace<'a>) -> Self {
         Self {
+            pace,
             started: Instant::now(),
-            bytes: 0.0,
+            due: Duration::ZERO,
         }
     }
 
     fn wrote(&mut self, bytes: usize) {
-        self.bytes += bytes as f64;
-        let due = Duration::from_secs_f64(self.bytes / WRITE_BYTES_PER_SECOND);
+        let speed = if (self.pace.hurry)() {
+            HURRIED_BYTES_PER_SECOND
+        } else {
+            WRITE_BYTES_PER_SECOND
+        };
+        self.due += Duration::from_secs_f64(bytes as f64 / speed);
         let elapsed = self.started.elapsed();
-        if let Some(behind) = elapsed.checked_sub(due + PACE_BURST) {
+        if let Some(behind) = elapsed.checked_sub(self.due + PACE_BURST) {
             self.started += behind;
         }
-        if let Some(ahead) = due.checked_sub(self.started.elapsed())
+        if let Some(ahead) = self.due.checked_sub(self.started.elapsed())
             && ahead > PACE_SLACK
         {
             std::thread::sleep(ahead);

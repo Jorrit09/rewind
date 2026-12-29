@@ -1,6 +1,8 @@
+use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::place::write_whole;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_ATTEMPTS: u8 = 3;
@@ -99,10 +101,16 @@ impl ShrinkQueue {
         self.save()
     }
 
-    /// The oldest clip that still exists; clips that were renamed or deleted leave the queue.
+    /// The oldest clip that still exists; clips that were renamed or deleted leave the queue,
+    /// but not clips on a drive that is away.
     pub fn next(&mut self, exists: impl Fn(&Path) -> bool) -> io::Result<Option<PathBuf>> {
         let before = self.entries.clone();
         let moved = &self.moved;
+        // Looking for a network drive that is away takes long, so each is looked for once.
+        let away = RefCell::new(Vec::<PathBuf>::new());
+        let exists = |path: &Path| {
+            !away.borrow().iter().any(|drive| path.starts_with(drive)) && exists(path)
+        };
         self.entries.retain_mut(|entry| {
             if exists(&entry.path) {
                 return true;
@@ -117,12 +125,15 @@ impl ShrinkQueue {
                     }
                 }
             }
-            false
+            let drive = path.ancestors().last().filter(|drive| !exists(drive));
+            away.borrow_mut().extend(drive.map(Path::to_owned));
+            drive.is_some()
         });
         if self.entries != before {
             self.save()?;
         }
-        Ok(self.entries.first().map(|entry| entry.path.clone()))
+        let here = self.entries.iter().find(|entry| exists(&entry.path));
+        Ok(here.map(|entry| entry.path.clone()))
     }
 
     pub fn finished(&mut self, clip: &Path) -> io::Result<()> {
@@ -168,9 +179,7 @@ impl ShrinkQueue {
             moved: self.moved.clone(),
         };
         let text = toml::to_string(&queue).map_err(io::Error::other)?;
-        let temporary = self.file.with_extension("toml.tmp");
-        std::fs::write(&temporary, text)?;
-        std::fs::rename(&temporary, &self.file)
+        write_whole(&self.file, text.as_bytes())
     }
 }
 
@@ -186,6 +195,10 @@ mod tests {
 
     fn clip(name: &str) -> PathBuf {
         PathBuf::from(format!(r"D:\Clips\Game\{name}.mp4"))
+    }
+
+    fn is_drive(path: &Path) -> bool {
+        path.parent().is_none()
     }
 
     fn queue_in(dir: &Path) -> (PathBuf, ShrinkQueue) {
@@ -211,7 +224,7 @@ mod tests {
             ShrinkQueue::load(&file).next(|_| true).unwrap(),
             Some(clip("b"))
         );
-        assert!(!file.with_extension("toml.tmp").exists());
+        assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
     }
 
     #[test]
@@ -220,10 +233,29 @@ mod tests {
         let (file, mut queue) = queue_in(dir.path());
         queue.add(&clip("a")).unwrap();
         queue.add(&clip("b")).unwrap();
-        assert_eq!(queue.next(|p| p == clip("b")).unwrap(), Some(clip("b")));
+        assert_eq!(
+            queue.next(|p| is_drive(p) || p == clip("b")).unwrap(),
+            Some(clip("b"))
+        );
         assert_eq!(ShrinkQueue::load(&file).len(), 1);
-        assert_eq!(queue.next(|_| false).unwrap(), None);
+        assert_eq!(queue.next(is_drive).unwrap(), None);
         assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn clips_wait_for_a_drive_that_is_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, mut queue) = queue_in(dir.path());
+        let here = PathBuf::from(r"E:\Clips\Game\here.mp4");
+        queue.add(&clip("a")).unwrap();
+        queue.add(&here).unwrap();
+        assert_eq!(queue.next(|p| p == here).unwrap(), Some(here.clone()));
+        queue.finished(&here).unwrap();
+        assert_eq!(queue.next(|_| false).unwrap(), None);
+        assert_eq!(
+            ShrinkQueue::load(&file).next(|_| true).unwrap(),
+            Some(clip("a"))
+        );
     }
 
     #[test]

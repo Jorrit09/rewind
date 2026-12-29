@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rewind_core::games::{FocusedGame, Game, GameRules, GameSource, PathKey, Signals, identify};
 use rewind_core::platform::{GameDetector, ProcessId, WindowId};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Shell::{
     QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
@@ -61,14 +61,26 @@ impl GameDetector for WinGameDetector {
         self.stop();
         let shared = self.shared.clone();
         let mut last: Option<Option<FocusedGame>> = None;
+        let mut monitor = 0;
         let check = move |moment| {
             let known = last.as_ref().and_then(Option::as_ref);
-            if moment == Moment::Tick && known.is_some_and(|game| game.window == foreground()) {
-                return;
-            }
-            let game = shared
-                .focused()
-                .filter(|found| counts(moment, found.game.source));
+            let same = known.filter(|game| game.window == foreground());
+            let game = if let (Moment::Tick, Some(game)) = (moment, same) {
+                let on = monitor_of(game.window);
+                if on.0 as isize == monitor {
+                    return;
+                }
+                monitor = on.0 as isize;
+                Some(FocusedGame {
+                    monitor: monitor_id(on),
+                    ..game.clone()
+                })
+            } else {
+                monitor = monitor_of(foreground()).0 as isize;
+                shared
+                    .focused()
+                    .filter(|found| counts(moment, found.game.source))
+            };
             if last.as_ref() != Some(&game) {
                 last = Some(game.clone());
                 on_change(game);
@@ -186,6 +198,10 @@ fn foreground() -> WindowId {
     WindowId(unsafe { GetForegroundWindow() }.0 as isize)
 }
 
+fn monitor_of(window: WindowId) -> HMONITOR {
+    unsafe { MonitorFromWindow(HWND(window.0 as *mut _), MONITOR_DEFAULTTONEAREST) }
+}
+
 impl Shared {
     fn focused(&self) -> Option<FocusedGame> {
         let window = unsafe { GetForegroundWindow() };
@@ -193,12 +209,12 @@ impl Shared {
             return None;
         }
         let (game, pid) = self.game_of(window)?;
-        let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+        let window = WindowId(window.0 as isize);
         Some(FocusedGame {
             game,
-            monitor: monitor_id(monitor),
+            monitor: monitor_id(monitor_of(window)),
             runs_as_admin: process_runs_as_admin(pid).unwrap_or(false),
-            window: WindowId(window.0 as isize),
+            window,
             process: ProcessId(pid),
         })
     }

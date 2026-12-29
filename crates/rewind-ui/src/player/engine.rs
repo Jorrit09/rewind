@@ -14,6 +14,12 @@ const SHORTEST_WAIT: Duration = Duration::from_millis(1);
 /// Well within the shortest time after which Windows can turn the screen off.
 const AWAKE_EVERY: Duration = Duration::from_secs(20);
 
+/// What takes a while to make: the graphics card may have to start its driver first.
+pub struct Started {
+    player: Player,
+    device: VideoDevice,
+}
+
 /// Decodes a clip and draws it for the window. Lives on the UI thread.
 pub struct Engine {
     pub player: Player,
@@ -26,7 +32,7 @@ pub struct Engine {
     device: VideoDevice,
 }
 
-impl Engine {
+impl Started {
     pub fn start(app: &Weak<App>) -> Result<Self, PlayerError> {
         let device = VideoDevice::open().map_err(std::io::Error::from)?;
         let asked = Arc::new(AtomicBool::new(false));
@@ -46,7 +52,13 @@ impl Engine {
             Ok(output) => player.set_output(Box::new(output)),
             Err(error) => tracing::warn!("clips play without sound: {error}"),
         }
-        Ok(Self {
+        Ok(Self { player, device })
+    }
+}
+
+impl Engine {
+    pub fn new(Started { player, device }: Started) -> Self {
+        Self {
             player,
             screen: None,
             shown: None,
@@ -54,7 +66,7 @@ impl Engine {
             kept_awake: None,
             next_draw: Timer::default(),
             device,
-        })
+        }
     }
 
     /// Draws the picture for this moment at `size`; `None` when that already shows.

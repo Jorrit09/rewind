@@ -85,6 +85,7 @@ export global Playback {
     callback file-changed(string);
     // The clips in the list changed.
     callback list-changed();
+    callback started();
 
     property <float> skip: 5;
 
@@ -100,6 +101,9 @@ export global Playback {
         root.trimming = true;
         root.play-part(root.trim-start, root.trim-end);
     }
+
+    // How far an arrow key moves an end of the part, in seconds.
+    out property <float> nudge: 0.1;
 
     // Moves the start of the part and shows the picture there.
     public function move-start(at: float) {

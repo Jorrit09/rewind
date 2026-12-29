@@ -1,63 +1,93 @@
-import { Theme, Easing } from "../theme.slint";
 import { ProgramList } from "preferences.slint";
 import { Opener } from "../components/drop-list.slint";
+import { Presence } from "../components/popover.slint";
 import { OpenList } from "open-list.slint";
 import { MonitorList } from "monitor-tile.slint";
 import { FrameRateList } from "recording.slint";
 import { MicrophoneList } from "microphone.slint";
 import { OpenPrograms } from "games.slint";
 
+// One list: it stays at its own button while it closes, also when another one opens.
+component Place inherits Presence {
+    in-out property <Opener> opener;
+}
+
 // The list of the button that was clicked, over everything else.
 export component Lists inherits Rectangle {
     in-out property <OpenList> open;
-    in property <Opener> opener;
     callback custom-fps();
 
-    property <OpenList> last;
-    property <float> presence: root.open != OpenList.none ? 1 : 0;
-    // A list stays until its closing animation is done.
-    property <OpenList> drawn: root.open != OpenList.none ? root.open : root.presence > 0 ? root.last : OpenList.none;
-
-    animate presence {
-        duration: root.open != OpenList.none ? Theme.popover-duration : Theme.popover-close-duration;
-        easing: Easing.popover;
-    }
-    changed open => {
-        if root.open != OpenList.none {
-            root.last = root.open;
+    public function show(list: OpenList, opener: Opener) {
+        if list == OpenList.monitors {
+            monitors.opener = opener;
+        } else if list == OpenList.frame-rates {
+            frame-rates.opener = opener;
+        } else if list == OpenList.microphones {
+            microphones.opener = opener;
+        } else if list == OpenList.games {
+            games.opener = opener;
+        } else if list == OpenList.ignored {
+            ignored.opener = opener;
         }
+        root.open = list;
     }
 
-    if root.drawn == OpenList.monitors: MonitorList {
-        opener: root.opener;
-        shown: root.open != OpenList.none;
-        presence: root.presence;
+    monitors := Place {
+        shown: root.open == OpenList.monitors;
+    }
+    frame-rates := Place {
+        shown: root.open == OpenList.frame-rates;
+    }
+    microphones := Place {
+        shown: root.open == OpenList.microphones;
+    }
+    games := Place {
+        shown: root.open == OpenList.games;
+    }
+    ignored := Place {
+        shown: root.open == OpenList.ignored;
+    }
+
+    if monitors.drawn: MonitorList {
+        width: root.width;
+        height: root.height;
+        opener: monitors.opener;
+        shown: monitors.shown;
+        presence: monitors.value;
         close => { root.open = OpenList.none; }
     }
-    if root.drawn == OpenList.frame-rates: FrameRateList {
-        opener: root.opener;
-        shown: root.open != OpenList.none;
-        presence: root.presence;
+    if frame-rates.drawn: FrameRateList {
+        width: root.width;
+        height: root.height;
+        opener: frame-rates.opener;
+        shown: frame-rates.shown;
+        presence: frame-rates.value;
         custom => { root.custom-fps(); }
         close => { root.open = OpenList.none; }
     }
-    if root.drawn == OpenList.microphones: MicrophoneList {
-        opener: root.opener;
-        shown: root.open != OpenList.none;
-        presence: root.presence;
+    if microphones.drawn: MicrophoneList {
+        width: root.width;
+        height: root.height;
+        opener: microphones.opener;
+        shown: microphones.shown;
+        presence: microphones.value;
         close => { root.open = OpenList.none; }
     }
-    if root.drawn == OpenList.games: OpenPrograms {
-        opener: root.opener;
-        shown: root.open != OpenList.none;
-        presence: root.presence;
+    if games.drawn: OpenPrograms {
+        width: root.width;
+        height: root.height;
+        opener: games.opener;
+        shown: games.shown;
+        presence: games.value;
         list: ProgramList.games;
         close => { root.open = OpenList.none; }
     }
-    if root.drawn == OpenList.ignored: OpenPrograms {
-        opener: root.opener;
-        shown: root.open != OpenList.none;
-        presence: root.presence;
+    if ignored.drawn: OpenPrograms {
+        width: root.width;
+        height: root.height;
+        opener: ignored.opener;
+        shown: ignored.shown;
+        presence: ignored.value;
         list: ProgramList.ignored;
         close => { root.open = OpenList.none; }
     }

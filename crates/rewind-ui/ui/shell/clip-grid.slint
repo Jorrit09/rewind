@@ -25,13 +25,16 @@ export component ClipGrid inherits Rectangle {
     in property <string> menu-clip;
     in-out property <string> renaming;
     property <length> room: self.width;
-    out property <int> columns: Math.clamp(Math.floor((self.room + Theme.grid-gap) / (Theme.card-min-width + Theme.grid-gap)), 1, Theme.max-columns);
+    property <int> most-columns: Math.max(1, Math.floor(root.fitting(Theme.card-min-width)));
+    // More than usual where a card would be wider than its picture, which gets blurry.
+    out property <int> columns: Math.min(root.most-columns, Math.max(Theme.max-columns, Math.ceil(root.fitting(Theme.poster-pixels * 1phx))));
     property <length> card-width: (self.room - (self.columns - 1) * Theme.grid-gap) / self.columns;
     callback columns-changed(int);
     callback open-clip(string);
     callback hover-clip(string);
     callback set-favorite(string, bool);
     callback rename-clip(string, string);
+    callback trash-clip(string);
     callback open-menu(string, Point);
     callback top-row-changed(int);
 
@@ -42,6 +45,10 @@ export component ClipGrid inherits Rectangle {
     property <GridRow> next;
     property <length> next-top;
     property <bool> pushing: root.next-index >= 0 && root.next-top < root.strip-height;
+
+    pure function fitting(card-width: length) -> float {
+        (root.room + Theme.grid-gap) / (card-width + Theme.grid-gap)
+    }
 
     changed columns => {
         root.columns-changed(self.columns);
@@ -126,6 +133,7 @@ export component ClipGrid inherits Rectangle {
                         start-rename => { root.renaming = card.path; }
                         end-rename => { root.renaming = ""; }
                         open-menu(corner) => { root.open-menu(card.path, corner); }
+                        trash => { root.trash-clip(card.path); }
                         rename(name) => { root.rename-clip(card.path, name); }
                         hover(on) => {
                             if on {

@@ -1,5 +1,5 @@
 import "fonts/InterVariable.ttf";
-import { Theme, Easing } from "theme.slint";
+import { Theme } from "theme.slint";
 import { CaptionButtons } from "shell/caption-buttons.slint";
 import { Sidebar, Section, GameEntry, StorageLevel } from "shell/sidebar.slint";
 import { ClipGrid, ClipCard, GridRow } from "shell/clip-grid.slint";
@@ -10,7 +10,9 @@ import { FullScreen } from "player/full-screen.slint";
 import { PlayerPopovers } from "player/popovers.slint";
 import { FavoritesEmpty } from "shell/favorites-empty.slint";
 import { ClipsEmpty, CaptureInfo } from "shell/clips-empty.slint";
+import { ClipsProblem, ClipsProblemState } from "shell/clips-problem.slint";
 import { PanelHeader } from "shell/panel-header.slint";
+import { Presence } from "components/popover.slint";
 import { ClipMenu } from "components/clip-menu.slint";
 import { RecorderState } from "components/recorder-status.slint";
 import { WhatsNew, ChangeEntry } from "components/whats-new.slint";
@@ -20,7 +22,7 @@ import { Settings, Preferences, MonitorEntry, HotkeyProblem, FolderState, Folder
 import { Onboarding } from "onboarding/onboarding.slint";
 import { Toast, ToastInfo, ToastKind } from "components/toast.slint";
 
-export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, Days, DateOrder, Playback, PlayingClip, ToastInfo, ToastKind, RecorderState, ChangeEntry, CaptureInfo, Preferences, MonitorEntry, HotkeyProblem, FolderState, FolderProblem, ProgramEntry, ProgramList, GraphicsCard }
+export { Theme, Section, GameEntry, StorageLevel, ClipCard, GridRow, Days, DateOrder, Playback, PlayingClip, ToastInfo, ToastKind, RecorderState, ChangeEntry, CaptureInfo, Preferences, MonitorEntry, HotkeyProblem, FolderState, FolderProblem, ProgramEntry, ProgramList, GraphicsCard, ClipsProblem }
 
 export component App inherits Window {
     in property <bool> acrylic;
@@ -29,6 +31,8 @@ export component App inherits Window {
     in property <bool> maximize-pressed;
     // False until the clips have been read, so no empty screen shows before that.
     in property <bool> clips-known;
+    in property <ClipsProblem> clips-problem;
+    property <bool> empty: root.clips-known && root.rows.length == 0 && root.clips-problem == ClipsProblem.none;
     in property <int> all-clips;
     in property <string> all-size;
     in property <float> all-bytes;
@@ -59,12 +63,11 @@ export component App inherits Window {
     property <float> settings-presence: root.settings-shown ? 1 : 0;
     // Shown until there is a hotkey.
     in-out property <bool> onboarding-shown;
-    // The steps fade out before the app fades in.
+    // The steps fade out before the app fades in, both like one step after another.
     property <float> onboarding-presence: root.onboarding-shown ? 1 : 0;
     property <bool> renaming-playing;
     property <string> menu-clip;
     property <Point> menu-anchor;
-    property <float> menu-presence: root.menu-clip != "" ? 1 : 0;
     out property <int> grid-columns: clip-grid.columns;
     out property <bool> compact: self.width < Theme.compact-window-width;
     callback minimize-window();
@@ -85,10 +88,6 @@ export component App inherits Window {
     callback top-row-changed(int);
 
     animate onboarding-presence { duration: Theme.onboarding-duration; }
-    animate menu-presence {
-        duration: root.menu-clip != "" ? Theme.popover-duration : Theme.popover-close-duration;
-        easing: Easing.popover;
-    }
     animate settings-presence { duration: Theme.toast-duration; easing: ease-out; }
     changed settings-shown => {
         if root.settings-shown {
@@ -103,7 +102,12 @@ export component App inherits Window {
     property <PlayerPopover> popover: Playback.popover;
     changed dialog-shown => { root.take-keys(); }
     changed on-whole-screen => { root.take-keys(); }
-    changed popover => { root.take-keys(); }
+    // An open one has the focus itself.
+    changed popover => {
+        if root.popover == PlayerPopover.none {
+            root.take-keys();
+        }
+    }
     function take-keys() {
         if Playback.open && !root.dialog-shown {
             keys.focus();
@@ -133,6 +137,8 @@ export component App inherits Window {
     // Takes the focus on clicks that land on empty space, so a text field there stops editing,
     // and gets the keys that nothing in it wants.
     keys := FocusScope {
+        focus-on-tab-navigation: false;
+
         key-pressed(event) => {
             Playback.press(event.text, event.modifiers.control, event.repeat) ? EventResult.accept : EventResult.reject
         }
@@ -143,7 +149,7 @@ export component App inherits Window {
             width: root.width;
             height: root.height;
             visible: root.onboarding-presence < 1 && !Playback.full-screen;
-            opacity: clamp(1 - 2 * root.onboarding-presence, 0, 1);
+            opacity: 1 - Math.pow(clamp(2 * root.onboarding-presence, 0, 1), 2);
             padding-right: Theme.space-8;
             padding-bottom: Theme.space-8;
 
@@ -203,7 +209,7 @@ export component App inherits Window {
                             clip-grid := ClipGrid {
                                 width: parent.width;
                                 height: parent.height;
-                                visible: root.rows.length > 0;
+                                visible: root.rows.length > 0 && root.clips-problem == ClipsProblem.none;
                                 rows: root.rows;
                                 hover-path: root.hover-path;
                                 hover-strip: root.hover-strip;
@@ -217,6 +223,7 @@ export component App inherits Window {
                                 }
                                 hover-clip(clip) => { root.hover-clip(clip); }
                                 set-favorite(clip, favorite) => { root.set-favorite(clip, favorite); }
+                                trash-clip(clip) => { root.trash-clip(clip); }
                                 rename-clip(clip, name) => { root.rename-clip(clip, name); }
                                 open-menu(clip, corner) => {
                                     root.menu-anchor = corner;
@@ -225,16 +232,23 @@ export component App inherits Window {
                                 top-row-changed(row) => { root.top-row-changed(row); }
                             }
 
-                            if root.clips-known && root.rows.length == 0 && root.section == Section.favorites: FavoritesEmpty {
+                            if root.empty && root.section == Section.favorites: FavoritesEmpty {
                                 width: parent.width;
                                 height: parent.height;
                                 clicked => { root.section = Section.all; }
                             }
 
-                            if root.clips-known && root.rows.length == 0 && root.section == Section.all: ClipsEmpty {
+                            if root.empty && root.section == Section.all: ClipsEmpty {
                                 width: parent.width;
                                 height: parent.height;
                                 capture: root.capture;
+                            }
+
+                            if root.clips-problem != ClipsProblem.none: ClipsProblemState {
+                                width: parent.width;
+                                height: parent.height;
+                                problem: root.clips-problem;
+                                clicked => { root.settings-shown = true; }
                             }
                         }
                     }
@@ -254,7 +268,7 @@ export component App inherits Window {
                         open-in-folder => { root.show-in-folder(Playback.clip.path); }
                     }
 
-                    Toast {
+                    if !Playback.full-screen: Toast {
                         x: (parent.width - self.width) / 2;
                         y: parent.height - self.height - (Playback.open ? Theme.player-bar-height + 2 * Theme.player-bar-gap : Theme.space-24) + self.slide;
                         info: root.toast;
@@ -274,6 +288,14 @@ export component App inherits Window {
                 Playback.set-full-screen(false);
                 root.show-in-folder(Playback.clip.path);
             }
+        }
+        if Playback.full-screen: Toast {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - Theme.dock-height - 2 * Theme.dock-margin + self.slide;
+            info: root.toast;
+            shown <=> root.toast-shown;
+            undo(clip) => { root.restore-clip(clip); }
+            watch(clip) => { root.watch-clip(clip); }
         }
 
         PlayerPopovers {
@@ -312,7 +334,7 @@ export component App inherits Window {
     if root.onboarding-shown || root.onboarding-presence > 0: Onboarding {
         width: root.width;
         height: root.height;
-        opacity: clamp(2 * root.onboarding-presence - 1, 0, 1);
+        opacity: Math.pow(clamp(2 * root.onboarding-presence - 1, 0, 1), 2);
         started => { root.settings-opened(); }
         finished => {
             root.onboarding-shown = false;
@@ -331,12 +353,15 @@ export component App inherits Window {
         close => { root.close-window(); }
     }
 
-    if root.menu-clip != "" || root.menu-presence > 0: ClipMenu {
+    menu := Presence {
+        shown: root.menu-clip != "";
+    }
+    if menu.drawn: ClipMenu {
         width: root.width;
         height: root.height;
         anchor: root.menu-anchor;
-        shown: root.menu-clip != "";
-        presence: root.menu-presence;
+        shown: menu.shown;
+        presence: menu.value;
         rename => {
             if Playback.open {
                 root.renaming-playing = true;

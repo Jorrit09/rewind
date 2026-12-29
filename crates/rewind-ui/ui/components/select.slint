@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Opener } from "drop-list.slint";
+import { PressArea } from "press-area.slint";
 
 // Shows the chosen option; a press asks for the list with all of them.
 export component Select inherits Rectangle {
@@ -15,7 +16,7 @@ export component Select inherits Rectangle {
     width: Theme.select-width;
     height: Theme.control-height;
     border-radius: Theme.radius-md;
-    background: root.open ? Theme.border : area.has-hover ? Theme.button-hover : Theme.selected;
+    background: root.open || area.has-hover ? Theme.button-hover : Theme.selected;
     animate background { duration: Theme.hover-duration; }
     accessible-role: combobox;
     accessible-label: root.label;
@@ -47,11 +48,8 @@ export component Select inherits Rectangle {
         }
     }
 
-    area := TouchArea {
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                root.press();
-            }
-        }
+    area := PressArea {
+        open: root.open;
+        clicked => { root.press(); }
     }
 }

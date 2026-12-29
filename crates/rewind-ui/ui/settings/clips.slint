@@ -31,7 +31,7 @@ component FolderTile inherits Card {
 
     HorizontalLayout {
         x: Theme.space-20;
-        y: Theme.space-24;
+        y: Theme.space-20;
         width: root.inner-width;
         height: Theme.settings-title-height;
         spacing: Theme.space-12;
@@ -41,8 +41,8 @@ component FolderTile inherits Card {
 
             Image {
                 source: @image-url("../icons/folder.svg");
-                width: Theme.header-icon-size;
-                height: Theme.header-icon-size;
+                width: Theme.round-icon-size;
+                height: Theme.round-icon-size;
                 colorize: root.asking ? Theme.accent : Theme.text;
             }
         }
@@ -50,7 +50,7 @@ component FolderTile inherits Card {
             horizontal-stretch: 1;
             text: root.asking ? Preferences.new-folder : Preferences.folder;
             color: Theme.text;
-            font-size: Theme.title-size;
+            font-size: Theme.heading-size;
             font-weight: Theme.semibold;
             vertical-alignment: center;
             overflow: elide;
@@ -59,14 +59,14 @@ component FolderTile inherits Card {
 
     if root.asking: VerticalLayout {
         x: Theme.space-20;
-        y: Theme.space-24 + Theme.settings-title-height + Theme.space-16;
+        y: Theme.space-20 + Theme.settings-title-height + Theme.space-16;
         width: root.inner-width;
         height: self.preferred-height;
         spacing: Theme.space-4;
 
         Text {
             text: Preferences.room-to-move ? @tr("Move your clip here too?" | "Move your {n} clips here too?" % Preferences.clips-to-move)
-                : @tr("Your clip does not fit here" | "Your {n} clips do not fit here" % Preferences.clips-to-move);
+                : @tr("Your clip doesn't fit here" | "Your {n} clips don't fit here" % Preferences.clips-to-move);
             color: Theme.text;
             font-weight: Theme.medium;
             wrap: word-wrap;
@@ -134,8 +134,8 @@ component FolderTile inherits Card {
         x: Theme.space-20;
         y: Theme.usage-bar-y + Theme.usage-bar-height + Theme.space-12 + Theme.caption-line + Theme.space-6;
         width: root.inner-width;
-        text: Preferences.folder-problem == FolderProblem.cannot-save ? @tr("Rewind cannot save clips in {}", Preferences.new-folder)
-            : Preferences.folder-problem == FolderProblem.cannot-change ? @tr("The folder could not be changed")
+        text: Preferences.folder-problem == FolderProblem.cannot-save ? @tr("Rewind can't save clips in {}", Preferences.new-folder)
+            : Preferences.folder-problem == FolderProblem.cannot-change ? @tr("The folder couldn't be changed")
             : @tr("One clip is still in {1}" | "{n} clips are still in {1}" % Preferences.clips-left, "", Preferences.old-folder);
         color: Theme.danger;
         font-size: Theme.caption-size;
@@ -237,7 +237,7 @@ component ShrinkTile inherits Card {
 
     VerticalLayout {
         x: Theme.space-20;
-        y: Theme.space-24;
+        y: Theme.space-20;
         width: parent.width - 2 * Theme.space-20;
         height: self.preferred-height;
         spacing: Theme.space-20;

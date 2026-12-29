@@ -1,4 +1,3 @@
-use std::backtrace::Backtrace;
 use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -6,7 +5,7 @@ use std::time::Instant;
 
 use rewind_core::{crash, paths};
 use rewind_media::SAVER_THREAD;
-use rewind_platform_windows::{local_time, on_fatal_exception};
+use rewind_platform_windows::{calls, local_time, on_fatal_exception};
 
 static STARTED: OnceLock<(Instant, u32)> = OnceLock::new();
 static CRASHED: AtomicBool = AtomicBool::new(false);
@@ -18,13 +17,13 @@ pub fn install(restarts: u32) {
             tracing::error!("saving a clip failed: {info}");
             return;
         }
-        crashed(info.to_string());
+        crashed(info.to_string(), calls());
         std::process::abort();
     }));
     on_fatal_exception(crashed);
 }
 
-fn crashed(what: String) {
+fn crashed(what: String, calls: String) {
     if CRASHED.swap(true, Ordering::SeqCst) {
         loop {
             std::thread::park();
@@ -37,8 +36,7 @@ fn crashed(what: String) {
         relaunch(next);
     }
     tracing::error!("crashed: {what}");
-    let backtrace = Backtrace::force_capture().to_string();
-    let report = crash::report(env!("CARGO_PKG_VERSION"), uptime, &what, &backtrace);
+    let report = crash::report("Rewind", env!("CARGO_PKG_VERSION"), uptime, &what, &calls);
     let path = paths::logs_dir().join(crash::report_name(local_time()));
     if let Err(error) = std::fs::write(&path, report) {
         tracing::error!("cannot write the crash report: {error}");

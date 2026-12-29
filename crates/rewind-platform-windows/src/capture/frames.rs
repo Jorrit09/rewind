@@ -1,10 +1,11 @@
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
+use rewind_core::frame_limit::FrameLimit;
 use rewind_core::platform::{CaptureEvent, CaptureSink};
-use rewind_core::time::Timestamp;
+use rewind_core::time::{TICKS_PER_SECOND, Timestamp};
 use windows::Foundation::TimeSpan;
-use windows::Graphics::Capture::Direct3D11CaptureFramePool;
+use windows::Graphics::Capture::{Direct3D11CaptureFrame, Direct3D11CaptureFramePool};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
@@ -15,15 +16,31 @@ use windows::core::{Interface, Result};
 use super::texture::{GpuFrame, TexturePool};
 
 pub(super) const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
-pub(super) const BUFFERS: i32 = 2;
+/// One of them may be waiting as [`State::skipped`].
+pub(super) const BUFFERS: i32 = 3;
 
 /// Windows sometimes gives two frames the same time. The clip's 1/90000 s clock must still tell them apart.
 const MIN_STEP: Duration = Duration::from_millis(1);
+
+/// How long the screen has to stand still before a skipped frame is used after all.
+const STANDS_STILL: Duration = Duration::from_millis(100);
 
 struct AgileDevice(IDirect3DDevice);
 
 // Devices made by CreateDirect3D11DeviceFromDXGIDevice are agile.
 unsafe impl Send for AgileDevice {}
+
+/// A frame that came too soon after the one before it.
+struct Skipped {
+    frame: Direct3D11CaptureFrame,
+    since: Instant,
+}
+
+impl Drop for Skipped {
+    fn drop(&mut self) {
+        let _ = self.frame.Close();
+    }
+}
 
 struct State {
     sink: Option<Box<dyn CaptureSink<GpuFrame>>>,
@@ -34,9 +51,16 @@ struct State {
     last_time: Option<Timestamp>,
     dropped: u64,
     running: bool,
+    limit: Option<FrameLimit>,
+    /// Kept for when nothing comes after it: a still screen must be recorded as it looks.
+    skipped: Option<Skipped>,
+    nothing_skipped: bool,
 }
 
-pub(super) struct Frames(Mutex<State>);
+pub(super) struct Frames {
+    state: Mutex<State>,
+    changed: Condvar,
+}
 
 impl Frames {
     pub fn new(
@@ -44,9 +68,10 @@ impl Frames {
         device: ID3D11Device,
         winrt_device: IDirect3DDevice,
         size: SizeInt32,
+        max_fps: Option<u32>,
     ) -> Result<Self> {
         let pool = TexturePool::new(device.clone(), unsafe { device.GetImmediateContext()? });
-        Ok(Self(Mutex::new(State {
+        let state = State {
             sink: Some(sink),
             device,
             winrt_device: AgileDevice(winrt_device),
@@ -55,7 +80,14 @@ impl Frames {
             last_time: None,
             dropped: 0,
             running: true,
-        })))
+            limit: max_fps.map(|fps| FrameLimit::new(fps, TICKS_PER_SECOND as f64)),
+            skipped: None,
+            nothing_skipped: false,
+        };
+        Ok(Self {
+            state: Mutex::new(state),
+            changed: Condvar::new(),
+        })
     }
 
     pub fn is_running(&self) -> bool {
@@ -66,9 +98,40 @@ impl Frames {
         let sink = {
             let mut state = self.lock();
             state.running = false;
+            state.skipped = None;
             state.sink.take()
         };
+        self.changed.notify_all();
         drop(sink);
+    }
+
+    /// Hands over skipped frames once the screen stands still, until the capture stops.
+    pub fn hand_over_late(&self) {
+        let mut state = self.lock();
+        loop {
+            state.nothing_skipped = true;
+            state = self
+                .changed
+                .wait_while(state, |s| s.running && s.skipped.is_none())
+                .unwrap_or_else(PoisonError::into_inner);
+            state.nothing_skipped = false;
+            state = self
+                .changed
+                .wait_timeout_while(state, STANDS_STILL, |s| s.running)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+            if !state.running {
+                return;
+            }
+            let late = state
+                .skipped
+                .take_if(|skipped| skipped.since.elapsed() >= STANDS_STILL);
+            if let Some(late) = late
+                && let Err(e) = state.hand_over_skipped(&late.frame)
+            {
+                state.lose(&e);
+            }
+        }
     }
 
     pub fn closed(&self) {
@@ -85,8 +148,12 @@ impl Frames {
             return;
         }
         if let Err(e) = state.next_frame(pool) {
-            state.running = false;
-            state.emit(CaptureEvent::Lost(e.to_string()));
+            state.lose(&e);
+        }
+        let wake = !state.running || (state.nothing_skipped && state.skipped.is_some());
+        drop(state);
+        if wake {
+            self.changed.notify_all();
         }
     }
 
@@ -94,12 +161,15 @@ impl Frames {
         let mut state = self.lock();
         if state.running {
             state.running = false;
+            state.skipped = None;
             state.emit(event);
         }
+        drop(state);
+        self.changed.notify_all();
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -110,6 +180,12 @@ impl State {
         }
     }
 
+    fn lose(&mut self, error: &windows::core::Error) {
+        self.running = false;
+        self.skipped = None;
+        self.emit(CaptureEvent::Lost(error.to_string()));
+    }
+
     fn next_frame(&mut self, pool: &Direct3D11CaptureFramePool) -> Result<()> {
         let Ok(frame) = pool.TryGetNextFrame() else {
             return Ok(());
@@ -117,20 +193,42 @@ impl State {
         let size = frame.ContentSize()?;
         if size != self.size {
             self.size = size;
+            self.skipped = None;
             pool.Recreate(&self.winrt_device.0, PIXEL_FORMAT, BUFFERS, size)?;
             let (width, height) = (size.Width.max(0) as u32, size.Height.max(0) as u32);
             self.emit(CaptureEvent::Resized { width, height });
             return frame.Close();
         }
 
+        let timestamp = to_timestamp(frame.SystemRelativeTime()?);
+        if let Some(limit) = &mut self.limit
+            && !limit.keep(timestamp.ticks() as f64)
+        {
+            self.skipped = Some(Skipped {
+                frame,
+                since: Instant::now(),
+            });
+            return Ok(());
+        }
+        self.skipped = None;
+        self.hand_over(&frame, timestamp)?;
+        frame.Close()
+    }
+
+    fn hand_over_skipped(&mut self, frame: &Direct3D11CaptureFrame) -> Result<()> {
+        let Some(due) = self.limit.as_mut().and_then(FrameLimit::fill) else {
+            return Ok(());
+        };
+        self.hand_over(frame, Timestamp::from_ticks(due as u64))
+    }
+
+    fn hand_over(&mut self, frame: &Direct3D11CaptureFrame, timestamp: Timestamp) -> Result<()> {
         let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
         let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe { texture.GetDesc(&mut desc) };
-        let timestamp = to_timestamp(frame.SystemRelativeTime()?);
 
         let copied = self.pool.copy(&texture, &desc)?;
-        frame.Close()?;
         unsafe { self.device.GetDeviceRemovedReason()? };
 
         match copied {
@@ -192,7 +290,7 @@ mod tests {
             Height: 64,
         };
         (
-            Frames::new(Box::new(ChannelSink(sender)), device, winrt, size).unwrap(),
+            Frames::new(Box::new(ChannelSink(sender)), device, winrt, size, Some(60)).unwrap(),
             receiver,
         )
     }

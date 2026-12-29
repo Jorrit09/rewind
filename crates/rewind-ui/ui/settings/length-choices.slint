@@ -5,11 +5,12 @@ import { Preferences } from "preferences.slint";
 component Choice inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
+    in property <length> room;
     callback clicked();
 
-    width: label.preferred-width + 2 * Theme.space-8;
+    width: label.preferred-width + 2 * root.room;
     border-radius: Theme.radius-sm;
-    background: root.selected ? Theme.border : area.has-hover ? Theme.selected : transparent;
+    background: root.selected ? Theme.choice : area.pressed ? Theme.hover : area.has-hover ? Theme.selected : transparent;
     animate background { duration: Theme.hover-duration; }
     accessible-role: button;
     accessible-label: root.text;
@@ -23,12 +24,15 @@ component Choice inherits Rectangle {
         font-weight: Theme.medium;
     }
     area := PressArea {
+        radius: Theme.radius-sm;
         clicked => { root.clicked(); }
     }
 }
 
 export component LengthChoices inherits Rectangle {
     in property <bool> editing;
+    // In a narrow tile.
+    in property <bool> tight;
     out property <int> longest: root.choices[root.choices.length - 1];
     callback custom();
 
@@ -45,11 +49,13 @@ export component LengthChoices inherits Rectangle {
 
         for seconds in root.choices: Choice {
             text: seconds;
+            room: root.tight ? Theme.space-6 : Theme.space-8;
             selected: !root.editing && Preferences.clip-seconds == seconds;
             clicked => { Preferences.set-clip-seconds(seconds); }
         }
         Choice {
             text: @tr("Custom");
+            room: root.tight ? Theme.space-6 : Theme.space-8;
             selected: root.editing || root.is-custom;
             clicked => { root.custom(); }
         }

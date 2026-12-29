@@ -3,14 +3,16 @@ mod engine;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
 
-use rewind_media::SoundTrack;
+use rewind_media::{PlayerError, SoundTrack};
 use slint::{ComponentHandle, GraphicsAPI, Image, RenderingState, Weak};
 
 use crate::grid::{Card, Grid};
 use crate::library::clips::with_grid;
 use crate::ui::{App, ClipSound, Playback, PlayingClip};
-use engine::Engine;
+use engine::{Engine, Started};
 
 /// The clip that is open, and where it is in the list.
 struct Current {
@@ -34,6 +36,7 @@ impl Current {
 #[derive(Default)]
 struct Session {
     engine: Option<Engine>,
+    starting: Option<Receiver<Result<Started, PlayerError>>>,
     current: Option<Current>,
     speed: f32,
 }
@@ -54,6 +57,7 @@ pub fn connect(app: &App) {
     };
     playback.on_close(with(close));
     playback.on_list_changed(with(follow_list));
+    playback.on_started(with(started));
     playback.on_toggle(with(toggle));
     playback.on_play({
         let (app, session) = (app.as_weak(), session.clone());
@@ -157,7 +161,7 @@ pub fn connect(app: &App) {
 
 fn open(app: &App, session: &Shared, place: usize, card: &Card) {
     let playback = app.global::<Playback>();
-    let started = {
+    let possible = {
         let session = &mut *session.borrow_mut();
         session.current = Some(Current {
             clip: card.clip.clone(),
@@ -165,34 +169,66 @@ fn open(app: &App, session: &Shared, place: usize, card: &Card) {
             place,
             listed: true,
         });
-        if session.engine.is_none() {
-            session.engine = Engine::start(&app.as_weak())
-                .inspect_err(|error| tracing::error!("cannot play clips: {error}"))
-                .ok();
-            if let Some(engine) = &session.engine {
-                for (track, volume) in [
-                    (SoundTrack::Game, playback.get_game_volume()),
-                    (SoundTrack::Other, playback.get_other_volume()),
-                    (SoundTrack::Microphone, playback.get_microphone_volume()),
-                ] {
-                    engine.player.set_volume(track, volume);
-                }
-            }
-        }
         if let Some(engine) = &session.engine {
             engine.player.set_speed(f64::from(session.speed));
             engine.player.open(&card.clip, true);
+        } else if session.starting.is_none() {
+            session.starting = start(app);
         }
-        session.engine.is_some()
+        session.engine.is_some() || session.starting.is_some()
     };
     playback.set_has_picture(false);
     playback.set_position(0.0);
     playback.set_duration(card.seconds);
-    playback.set_playing(started);
-    playback.set_failed(!started);
+    playback.set_playing(possible);
+    playback.set_failed(!possible);
     playback.invoke_forget_part();
     playback.set_open(true);
     follow_list(app, session);
+}
+
+/// Makes the player in the background, as the window would stand still until it is there.
+fn start(app: &App) -> Option<Receiver<Result<Started, PlayerError>>> {
+    let (done, starting) = mpsc::channel();
+    let app = app.as_weak();
+    thread::Builder::new()
+        .name("player start".to_owned())
+        .spawn(move || {
+            let _ = done.send(Started::start(&app));
+            let _ = app.upgrade_in_event_loop(|app| app.global::<Playback>().invoke_started());
+        })
+        .inspect_err(|error| tracing::error!("cannot start the player: {error}"))
+        .ok()
+        .map(|_| starting)
+}
+
+/// Opens the clip that waits for the player.
+fn started(app: &App, session: &Shared) {
+    let session = &mut *session.borrow_mut();
+    let Some(result) = session.starting.take().and_then(|made| made.recv().ok()) else {
+        return;
+    };
+    let playback = app.global::<Playback>();
+    let engine = match result {
+        Ok(made) => session.engine.insert(Engine::new(made)),
+        Err(error) => {
+            tracing::error!("cannot play clips: {error}");
+            playback.set_playing(false);
+            playback.set_failed(session.current.is_some());
+            return;
+        }
+    };
+    for (track, volume) in [
+        (SoundTrack::Game, playback.get_game_volume()),
+        (SoundTrack::Other, playback.get_other_volume()),
+        (SoundTrack::Microphone, playback.get_microphone_volume()),
+    ] {
+        engine.player.set_volume(track, volume);
+    }
+    engine.player.set_speed(f64::from(session.speed));
+    if let Some(current) = &session.current {
+        engine.player.open(&current.clip, playback.get_playing());
+    }
 }
 
 /// Shows the new version of the open clip from its start, playing when it was.
@@ -238,11 +274,17 @@ fn set_speed(app: &App, session: &Shared, speed: f32) {
     app.global::<Playback>().set_speed(speed);
 }
 
-fn toggle(_: &App, session: &Shared) {
-    if let Some(engine) = &session.borrow().engine {
-        if engine.player.status().playing {
+fn toggle(app: &App, session: &Shared) {
+    let session = session.borrow();
+    if session.starting.is_some() {
+        let playback = app.global::<Playback>();
+        playback.set_playing(!playback.get_playing());
+    }
+    if let Some(engine) = &session.engine {
+        let status = engine.player.status();
+        if status.playing {
             engine.player.pause();
-        } else {
+        } else if !status.failed {
             engine.player.play();
         }
     }
@@ -367,11 +409,16 @@ fn render(app: &App, session: &Shared, state: RenderingState, api: &GraphicsAPI<
     }
 }
 
+const USUAL_ASPECT: f32 = 16.0 / 9.0;
+
 fn show_status(playback: &Playback<'_>, status: &rewind_media::Status, failed: bool) {
     if status.aspect > 0.0 {
         playback.set_aspect(status.aspect);
         playback.set_duration(status.duration as f32);
         playback.set_position(status.position as f32);
+    } else if status.failed || failed {
+        // Not the shape of the clip before, that may be too narrow for the message.
+        playback.set_aspect(USUAL_ASPECT);
     }
     playback.set_playing(status.playing && !failed);
     playback.set_failed(status.failed || failed);

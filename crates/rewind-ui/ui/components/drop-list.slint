@@ -9,27 +9,44 @@ export struct Opener {
     width: length,
 }
 
-export component ListItem inherits Rectangle {
+// A row of a list or a menu.
+export component ListRow inherits Rectangle {
+    // The mouse or the arrow keys are on it.
+    in property <bool> current;
+    callback hovered();
+    callback clicked();
+
+    height: Theme.list-row-height;
+    border-radius: Theme.radius-md;
+    background: root.current ? (area.pressed ? Theme.selected : Theme.button-hover) : transparent;
+    accessible-action-default => { root.clicked(); }
+
+    area := TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.move {
+                root.hovered();
+            }
+        }
+        clicked => { root.clicked(); }
+    }
+
+    @children
+}
+
+export component ListItem inherits ListRow {
     in property <string> title;
     in property <string> detail;
     in property <bool> checked;
-    // The mouse or the arrow keys are on it.
-    in property <bool> current;
     in property <image> icon;
     // Shown when there is no icon; without both the item is only text.
     in property <string> letter;
-    callback hovered();
-    callback clicked();
 
     property <bool> has-icon: root.letter != "" || root.icon.width > 0;
 
     height: root.detail != "" ? Theme.list-tall-row-height : Theme.list-row-height;
-    border-radius: Theme.radius-md;
-    background: root.current ? Theme.button-hover : transparent;
     accessible-role: list-item;
     accessible-label: root.title;
     accessible-item-selected: root.checked;
-    accessible-action-default => { root.clicked(); }
 
     HorizontalLayout {
         // In line with the text and the arrow of the button.
@@ -79,15 +96,6 @@ export component ListItem inherits Rectangle {
             }
         }
     }
-
-    TouchArea {
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.move {
-                root.hovered();
-            }
-        }
-        clicked => { root.clicked(); }
-    }
 }
 
 export component ListDivider inherits VerticalLayout {
@@ -133,7 +141,6 @@ export component DropList inherits Popover {
         }
     }
 
-    solid: true;
     anchor: { x: root.opener.left + (root.at-left ? 0px : root.opener.width), y: root.opener.bottom };
     opener-height: Theme.control-height;
     gap: Theme.space-6;

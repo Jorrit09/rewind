@@ -1,6 +1,8 @@
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use crate::place::write_whole;
 use std::sync::{Mutex, PoisonError};
 
 use super::edit::edited;
@@ -90,7 +92,7 @@ pub fn change(path: &Path, apply: impl FnOnce(&mut Config)) -> Result<Config, Co
             path: path.to_owned(),
             message,
         })?;
-    replace(path, &text).map_err(io_err)?;
+    write_whole(path, text.as_bytes()).map_err(io_err)?;
     Ok(after)
 }
 
@@ -98,29 +100,10 @@ fn without_mark(text: &str) -> &str {
     text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
-fn replace(path: &Path, text: &str) -> std::io::Result<()> {
-    let tmp = temp_path(path);
-    let result = write_synced(&tmp, text.as_bytes()).and_then(|()| fs::rename(&tmp, path));
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
-}
-
-fn temp_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.tmp", std::process::id()));
-    path.with_file_name(name)
-}
-
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut file = File::create(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use crate::config::{Fps, ShrinkFps};
     use crate::hotkey::Hotkey;
@@ -419,7 +402,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         fs::create_dir(&path).unwrap();
-        assert!(replace(&path, "").is_err());
+        assert!(write_whole(&path, b"").is_err());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 

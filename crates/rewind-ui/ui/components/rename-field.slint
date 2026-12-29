@@ -4,6 +4,8 @@ import { Theme } from "../theme.slint";
 export component RenameField inherits Rectangle {
     in property <string> text;
     in property <string> label: @tr("Clip name");
+    in property <length> text-size: Theme.body-size;
+    in property <int> weight: Theme.medium;
     callback accepted(string);
     callback cancelled();
 
@@ -38,7 +40,8 @@ export component RenameField inherits Rectangle {
             height: parent.height;
             text: root.text;
             color: Theme.text;
-            font-weight: Theme.medium;
+            font-size: root.text-size;
+            font-weight: root.weight;
             vertical-alignment: center;
             single-line: true;
             selection-background-color: Theme.selection;

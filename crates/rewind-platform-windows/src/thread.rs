@@ -1,7 +1,10 @@
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, GetProcessAffinityMask, IDLE_PRIORITY_CLASS,
-    MEMORY_PRIORITY_INFORMATION, MEMORY_PRIORITY_LOW, ProcessMemoryPriority, SetPriorityClass,
-    SetProcessAffinityMask, SetProcessInformation, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+    MEMORY_PRIORITY_INFORMATION, MEMORY_PRIORITY_LOW, PROCESS_INFORMATION_CLASS,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_STATE, ProcessMemoryPriority, ProcessPowerThrottling,
+    SetPriorityClass, SetProcessAffinityMask, SetProcessInformation, SetThreadPriority,
+    THREAD_MODE_BACKGROUND_BEGIN, THREAD_PRIORITY_ABOVE_NORMAL,
 };
 
 pub fn enter_background_mode() {
@@ -12,8 +15,18 @@ pub fn enter_background_mode() {
     }
 }
 
-/// Runs the whole process at idle CPU priority with low memory priority, on at most half of the
-/// logical processors. Background mode is left out: it throttles encoding about fifty times.
+/// For the thread that hands frames to the encoder: it has little to do, but a game that uses every
+/// processor must not make it late.
+pub fn stay_on_time() {
+    if let Err(error) =
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) }
+    {
+        tracing::warn!("cannot raise the thread priority: {error}");
+    }
+}
+
+/// Runs the whole process at idle CPU priority with low memory priority, saving power, on at most
+/// half of the logical processors. Background mode is left out: it throttles encoding about fifty times.
 pub fn enter_idle_process_mode() {
     let process = unsafe { GetCurrentProcess() };
     if let Err(error) = unsafe { SetPriorityClass(process, IDLE_PRIORITY_CLASS) } {
@@ -22,16 +35,13 @@ pub fn enter_idle_process_mode() {
     let memory = MEMORY_PRIORITY_INFORMATION {
         MemoryPriority: MEMORY_PRIORITY_LOW,
     };
-    if let Err(error) = unsafe {
-        SetProcessInformation(
-            process,
-            ProcessMemoryPriority,
-            std::ptr::from_ref(&memory).cast(),
-            size_of::<MEMORY_PRIORITY_INFORMATION>() as u32,
-        )
-    } {
-        tracing::warn!("cannot lower the memory priority: {error}");
-    }
+    let slower = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    };
+    set(ProcessMemoryPriority, &memory);
+    set(ProcessPowerThrottling, &slower);
     let (mut allowed, mut system) = (0usize, 0usize);
     if unsafe { GetProcessAffinityMask(process, &mut allowed, &mut system) }.is_ok() {
         let half = upper_half(allowed);
@@ -40,6 +50,16 @@ pub fn enter_idle_process_mode() {
         {
             tracing::warn!("cannot limit the processors: {error}");
         }
+    }
+}
+
+fn set<T>(class: PROCESS_INFORMATION_CLASS, value: &T) {
+    let value_ptr = std::ptr::from_ref(value).cast();
+    let size = size_of::<T>() as u32;
+    if let Err(error) =
+        unsafe { SetProcessInformation(GetCurrentProcess(), class, value_ptr, size) }
+    {
+        tracing::warn!(?class, "cannot run the process more quietly: {error}");
     }
 }
 

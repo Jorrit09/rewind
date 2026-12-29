@@ -19,7 +19,11 @@ struct TrashedClip {
 
 impl Trash {
     pub fn add(&mut self, library: Option<&Library>, clip: &Path) -> io::Result<()> {
-        self.remember(library, clip, false)
+        self.remember(library, clip, false)?;
+        if let Some(Err(error)) = library.map(|library| library.forget(clip)) {
+            tracing::warn!(clip = %clip.display(), "cannot forget the clip: {error}");
+        }
+        Ok(())
     }
 
     /// Puts `file` in the place of a clip, which goes to the Recycle Bin.

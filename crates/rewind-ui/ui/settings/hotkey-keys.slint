@@ -6,7 +6,7 @@ export global HotkeyText {
     // Why the key that was pressed cannot be used, or empty.
     out property <string> problem: Preferences.hotkey-problem == HotkeyProblem.taken ? @tr("{} is already taken", Preferences.problem-key)
         : Preferences.hotkey-problem == HotkeyProblem.needs-modifier ? @tr("Hold Ctrl, Alt or Shift with {}", Preferences.problem-key)
-        : Preferences.hotkey-problem == HotkeyProblem.unusable ? @tr("That key does not work here")
+        : Preferences.hotkey-problem == HotkeyProblem.unusable ? @tr("That key doesn't work here")
         : "";
 }
 

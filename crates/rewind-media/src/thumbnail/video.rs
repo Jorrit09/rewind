@@ -1,17 +1,14 @@
 use std::cell::RefCell;
 
-use rsmpeg::avcodec::{AVCodec, AVCodecContext};
+use rsmpeg::avcodec::AVCodecContext;
 use rsmpeg::avformat::AVFormatContextInput;
 use rsmpeg::avutil::{AVFrame, AVHWDeviceContext};
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
 use super::PictureError;
-use crate::open::open_with;
-use crate::shrink::gpu;
-
-/// More threads only decode frames ahead that are thrown away after the next seek.
-const DECODER_THREADS: &std::ffi::CStr = c"1";
+use crate::codec::{DecodeOn, decoder};
+use crate::source;
 
 thread_local! {
     /// Opening the graphics card takes longer than making a whole clip's pictures, so each thread keeps its device.
@@ -22,6 +19,7 @@ pub(super) struct Video {
     index: usize,
     decoder: AVCodecContext,
     on_gpu: bool,
+    quarter_turns: u8,
 }
 
 impl Video {
@@ -32,30 +30,22 @@ impl Video {
             .enumerate()
             .find(|(_, stream)| stream.codecpar().codec_type == ffi::AVMEDIA_TYPE_VIDEO)
             .ok_or(PictureError::NoVideo)?;
-        let codecpar = stream.codecpar();
-        let codec = if on_gpu {
-            gpu::hardware_decoder(
-                codecpar.codec_id,
-                ffi::AV_PIX_FMT_D3D11,
-                ffi::AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX,
-            )
-            .and_then(AVCodec::find_decoder_by_name)
-        } else {
-            AVCodec::find_decoder(codecpar.codec_id)
-        }
-        .ok_or(PictureError::Missing("decoder"))?;
-        let mut decoder = AVCodecContext::new(&codec);
-        decoder.apply_codecpar(&codecpar)?;
-        decoder.set_pkt_timebase(stream.time_base);
-        if on_gpu {
-            decoder.set_hw_device_ctx(device()?);
-        }
-        open_with(&mut decoder, &[(c"threads", DECODER_THREADS)])?;
+        let device = on_gpu.then(device).transpose()?;
+        // More threads only decode frames ahead that are thrown away after the next seek.
+        let on = device.as_ref().map_or(DecodeOn::Processor(c"1"), |device| {
+            DecodeOn::Device(device, 0)
+        });
+        let decoder = decoder(&stream.codecpar(), stream.time_base, on)?;
         Ok(Self {
             index,
             decoder,
             on_gpu,
+            quarter_turns: source::quarter_turns(stream),
         })
+    }
+
+    pub fn quarter_turns(&self) -> u8 {
+        self.quarter_turns
     }
 
     pub fn on_gpu(&self) -> bool {
@@ -98,6 +88,13 @@ impl Video {
         }
         let mut copy = AVFrame::new();
         copy.hwframe_transfer_data(&frame)?;
+        // The transfer leaves out how the colors are stored.
+        unsafe {
+            let raw = copy.as_mut_ptr();
+            (*raw).colorspace = frame.colorspace;
+            (*raw).color_range = frame.color_range;
+            (*raw).color_trc = frame.color_trc;
+        }
         Ok(copy)
     }
 }

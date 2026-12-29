@@ -3,9 +3,13 @@ use rsmpeg::ffi;
 use rsmpeg::swscale::SwsContext;
 
 use super::PictureError;
+use super::colors::Colors;
 
 const BLACK_LUMA: u8 = 0;
 const NEUTRAL_CHROMA: u8 = 128;
+
+/// The format and size of the source, the width of the tile and whether the range is full.
+type Shape = (i32, i32, i32, i32, bool);
 
 /// One picture made of `count` equal tiles side by side, in the format JPEG stores.
 pub(super) struct Canvas {
@@ -13,7 +17,7 @@ pub(super) struct Canvas {
     tile_width: i32,
     tile_height: i32,
     tiles: u32,
-    scaler: Option<((i32, i32, i32, bool), SwsContext)>,
+    scaler: Option<(Shape, SwsContext)>,
     drawn: bool,
 }
 
@@ -47,29 +51,35 @@ impl Canvas {
         &self.frame
     }
 
-    /// Scales the middle of `source` that has this canvas's tile shape into tile `slot`.
-    pub fn draw(&mut self, source: &AVFrame, slot: u32) -> Result<(), PictureError> {
+    /// Scales the middle of `source` that has this canvas's tile shape into tile `slot`,
+    /// turned `quarter_turns` times clockwise.
+    pub fn draw(
+        &mut self,
+        source: &AVFrame,
+        slot: u32,
+        quarter_turns: u8,
+    ) -> Result<(), PictureError> {
         if slot >= self.tiles {
             return Err(PictureError::Missing("tile"));
         }
         if source.width < 2 || source.height < 2 {
             return Err(PictureError::NoVideo);
         }
-        let (x, y, width, height) = crop(
-            source.width,
-            source.height,
-            self.tile_width,
-            self.tile_height,
-        );
+        let (tile_width, tile_height) = if quarter_turns.is_multiple_of(2) {
+            (self.tile_width, self.tile_height)
+        } else {
+            (self.tile_height, self.tile_width)
+        };
+        let (x, y, width, height) = crop(source.width, source.height, tile_width, tile_height);
         let full_range = source.color_range == ffi::AVCOL_RANGE_JPEG;
-        let shape = (source.format, width, height, full_range);
+        let shape = (source.format, width, height, tile_width, full_range);
         if self.scaler.as_ref().is_none_or(|(old, _)| *old != shape) {
             let scaler = SwsContext::get_context(
                 width,
                 height,
                 source.format,
-                self.tile_width,
-                self.tile_height,
+                tile_width,
+                tile_height,
                 ffi::AV_PIX_FMT_YUV420P,
                 ffi::SWS_BICUBIC,
                 None,
@@ -85,7 +95,20 @@ impl Canvas {
         };
         let source_planes = planes_at(source, x, y)?;
         let tile = i32::try_from(slot).map_err(|_| PictureError::Missing("tile"))?;
-        let target_planes = planes_at(&self.frame, tile * self.tile_width, 0)?;
+        let left = tile * self.tile_width;
+        let colors = Colors::of(source);
+        let mut upright: Option<AVFrame> = None;
+        let (target_planes, target_lines) = if quarter_turns == 0 && colors.suit_jpeg() {
+            (planes_at(&self.frame, left, 0)?, self.frame.linesize)
+        } else {
+            let mut frame = AVFrame::new();
+            frame.set_format(ffi::AV_PIX_FMT_YUV420P);
+            frame.set_width(tile_width);
+            frame.set_height(tile_height);
+            frame.alloc_buffer()?;
+            let frame = upright.insert(frame);
+            (planes_at(frame, 0, 0)?, frame.linesize)
+        };
         unsafe {
             scaler.scale(
                 source_planes.as_ptr().cast(),
@@ -93,11 +116,48 @@ impl Canvas {
                 0,
                 height,
                 target_planes.as_ptr(),
-                self.frame.linesize.as_ptr(),
+                target_lines.as_ptr(),
             )?;
+        }
+        if let Some(tile) = &mut upright {
+            if !colors.suit_jpeg() {
+                colors.to_jpeg(tile);
+            }
+            self.turn(tile, left, quarter_turns)?;
         }
         self.drawn = true;
         Ok(())
+    }
+
+    /// Copies `from` into the tile that starts at `left`, turned clockwise.
+    fn turn(&self, from: &AVFrame, left: i32, quarter_turns: u8) -> Result<(), PictureError> {
+        let targets = planes_at(&self.frame, left, 0)?;
+        for (plane, half) in [(0, 0), (1, 1), (2, 1)] {
+            let size = (from.width >> half, from.height >> half);
+            for y in 0..self.tile_height >> half {
+                for x in 0..self.tile_width >> half {
+                    let (from_x, from_y) = before_turning((x, y), size, quarter_turns);
+                    let read = from_y as isize * from.linesize[plane] as isize + from_x as isize;
+                    let write = y as isize * self.frame.linesize[plane] as isize + x as isize;
+                    unsafe { *targets[plane].offset(write) = *from.data[plane].offset(read) };
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where in a picture of `width` x `height` the pixel at (`x`, `y`) of the turned picture is.
+fn before_turning(
+    (x, y): (i32, i32),
+    (width, height): (i32, i32),
+    quarter_turns: u8,
+) -> (i32, i32) {
+    match quarter_turns {
+        1 => (y, height - 1 - x),
+        2 => (width - 1 - x, height - 1 - y),
+        3 => (width - 1 - y, x),
+        _ => (x, y),
     }
 }
 
@@ -175,7 +235,17 @@ fn fill(frame: &mut AVFrame) {
 
 #[cfg(test)]
 mod tests {
-    use super::crop;
+    use super::{before_turning, crop};
+
+    #[test]
+    fn a_quarter_turn_clockwise_puts_the_bottom_left_at_the_top_left() {
+        let size = (4, 2);
+        assert_eq!(before_turning((0, 0), size, 1), (0, 1));
+        assert_eq!(before_turning((1, 3), size, 1), (3, 0));
+        assert_eq!(before_turning((0, 0), size, 2), (3, 1));
+        assert_eq!(before_turning((0, 0), size, 3), (3, 0));
+        assert_eq!(before_turning((1, 3), size, 3), (0, 1));
+    }
 
     #[test]
     fn crops_to_the_middle_with_even_edges() {

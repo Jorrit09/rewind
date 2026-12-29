@@ -10,8 +10,9 @@ use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
 use super::backend::{Backend, backends};
+use super::rate::max_bit_rate;
 use super::{EncodeError, EncoderSettings, VideoEncoder, VideoFormat, d3d11};
-use crate::open::open_with;
+use crate::codec::{missing_encoder, open_with, receive_packets};
 use crate::packet;
 
 const TICKS_PER_SECOND: i32 = 10_000_000;
@@ -50,30 +51,26 @@ impl FfmpegEncoder {
     }
 
     fn receive(&mut self, out: &mut Vec<VideoPacket>) -> Result<(), EncodeError> {
-        loop {
-            match self.context.receive_packet() {
-                Ok(packet) => out.push(self.convert(&packet)?),
-                Err(RsmpegError::EncoderDrainError | RsmpegError::EncoderFlushedError) => {
-                    return Ok(());
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
-    }
-
-    fn convert(&self, packet: &AVPacket) -> Result<VideoPacket, EncodeError> {
-        let duration = u64::try_from(packet.duration)
-            .ok()
-            .filter(|&ticks| ticks > 0)
-            .map_or(self.frame_duration, ticks_to_duration);
-        Ok(VideoPacket {
-            pts: timestamp(packet.pts)?,
-            dts: timestamp(packet.dts)?,
-            duration,
-            keyframe: packet.flags & ffi::AV_PKT_FLAG_KEY as i32 != 0,
-            data: packet::bytes(packet).into(),
+        let frame_duration = self.frame_duration;
+        receive_packets(&mut self.context, |packet, _| {
+            out.push(convert(&packet, frame_duration)?);
+            Ok(())
         })
     }
+}
+
+fn convert(packet: &AVPacket, frame_duration: Duration) -> Result<VideoPacket, EncodeError> {
+    let duration = u64::try_from(packet.duration)
+        .ok()
+        .filter(|&ticks| ticks > 0)
+        .map_or(frame_duration, ticks_to_duration);
+    Ok(VideoPacket {
+        pts: timestamp(packet.pts)?,
+        dts: timestamp(packet.dts)?,
+        duration,
+        keyframe: packet.flags & ffi::AV_PKT_FLAG_KEY as i32 != 0,
+        data: packet::bytes(packet).into(),
+    })
 }
 
 impl VideoEncoder for FfmpegEncoder {
@@ -129,8 +126,7 @@ fn open_backend(
     first: &dyn GpuSurface,
     settings: EncoderSettings,
 ) -> Result<FfmpegEncoder, EncodeError> {
-    let codec = AVCodec::find_encoder_by_name(backend.name)
-        .ok_or(RsmpegError::AVError(ffi::AVERROR_ENCODER_NOT_FOUND))?;
+    let codec = AVCodec::find_encoder_by_name(backend.name).ok_or(missing_encoder())?;
     let fps = i32::try_from(settings.fps.max(1)).map_err(RsmpegError::TryFromIntError)?;
     let keyframe_frames = settings.keyframe_interval.as_secs_f64() * f64::from(fps);
 
@@ -142,6 +138,14 @@ fn open_backend(
     context.set_framerate(ra(fps, 1));
     context.set_gop_size((keyframe_frames.ceil() as i32).saturating_mul(4).max(1));
     context.set_bit_rate(0);
+    if backend.limited {
+        let most = max_bit_rate(first.width(), first.height(), settings);
+        unsafe {
+            let raw = context.as_mut_ptr();
+            (*raw).rc_max_rate = most;
+            (*raw).rc_buffer_size = i32::try_from(most).unwrap_or(i32::MAX);
+        }
+    }
     context.set_flags(ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32);
     if let Some(b_frames) = backend.b_frames {
         context.set_max_b_frames(b_frames);

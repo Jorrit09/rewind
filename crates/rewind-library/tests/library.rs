@@ -272,14 +272,52 @@ fn games_are_summed() {
 
 #[cfg(windows)]
 fn clip_at(root: &Path, relative: &str, minutes: u64) -> PathBuf {
+    let path = clip(root, relative);
+    set_times(&path, minutes, minutes);
+    path
+}
+
+#[cfg(windows)]
+fn set_times(path: &Path, created: u64, modified: u64) {
     use std::os::windows::fs::FileTimesExt;
 
-    let path = clip(root, relative);
-    let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + minutes * 60);
-    let file = File::options().write(true).open(&path).unwrap();
-    file.set_times(FileTimes::new().set_created(time).set_modified(time))
-        .unwrap();
-    path
+    let at = |minutes| SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + minutes * 60);
+    let times = FileTimes::new()
+        .set_created(at(created))
+        .set_modified(at(modified));
+    let file = File::options().write(true).open(path).unwrap();
+    file.set_times(times).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_copied_clip_keeps_the_day_it_was_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let copied = clip(root, "Game/Copied.mp4");
+    set_times(&copied, 20, 5);
+    clip_at(root, "Game/Other.mp4", 10);
+    let mut library = Library::in_memory(root).unwrap();
+    library.refresh().unwrap();
+    let clips = library.clips(&Filter::All).unwrap();
+    assert_eq!(clips[1].name, "Copied");
+    assert_eq!(clips[1].recorded_ms, 1_800_000_300_000);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_known_clip_gets_its_new_day_and_stays_a_favorite() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = clip_at(root, "Game/A.mp4", 20);
+    let mut library = Library::in_memory(root).unwrap();
+    library.refresh().unwrap();
+    library.set_favorite(&path, true).unwrap();
+    set_times(&path, 5, 20);
+    assert_eq!(library.refresh().unwrap(), changes(0, 0, 1));
+    let clips = library.clips(&Filter::Favorites).unwrap();
+    assert_eq!(clips[0].recorded_ms, 1_800_000_300_000);
+    assert_eq!(library.refresh().unwrap(), changes(0, 0, 0));
 }
 
 #[cfg(windows)]

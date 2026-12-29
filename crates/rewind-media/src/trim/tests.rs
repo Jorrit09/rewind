@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tempfile::TempDir;
 
 use super::*;
+use crate::shrink::ShrinkSettings;
 
 const FPS: usize = 30;
 /// Pictures show their own number as black and white bars, one for every bit.
@@ -44,6 +45,12 @@ const H264: &[&str] = &[
 ];
 const NAMES: [&str; 2] = ["All sound", "Microphone"];
 
+/// The NVIDIA driver can crash when one process opens several encoders at once.
+fn one_encoder() -> MutexGuard<'static, ()> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn ffmpeg(args: &[&str]) -> Vec<u8> {
     let output = Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-nostdin"])
@@ -79,9 +86,7 @@ impl Clips {
     }
 
     fn trim(&self, from: f64, to: f64, on_gpu: bool) -> PathBuf {
-        // The NVIDIA driver can crash when one process opens several encoders at once.
-        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let _turn = one_encoder();
         let output = self.dir.path().join("piece.mp4");
         let stop = AtomicBool::new(false);
         trim_on(&self.clip, &output, from, to, &stop, on_gpu).unwrap();
@@ -260,4 +265,29 @@ fn a_file_that_cannot_be_written_is_an_error() {
     assert!(matches!(result, Err(TrimError::Write(_))), "{result:?}");
     drop(blocker);
     assert!(!output.exists());
+}
+
+#[test]
+fn a_phone_video_stays_upright() {
+    let clips = Clips::new(H264, "");
+    let phone = clips.dir.path().join("phone.mp4");
+    let (clip, turned) = (clips.clip.to_str().unwrap(), phone.to_str().unwrap());
+    let turn = ["-display_rotation", "270", "-i", clip, "-c", "copy", turned];
+    ffmpeg(&turn);
+    let clips = Clips {
+        clip: phone,
+        ..clips
+    };
+    let turns = |clip: &Path| {
+        let input = source::open(clip).unwrap();
+        source::quarter_turns(&input.streams()[0])
+    };
+    assert_eq!(turns(&clips.clip), 1);
+    assert_eq!(turns(&clips.trim(1.3, 3.0, false)), 1);
+
+    let small = clips.dir.path().join("small.mp4");
+    let stop = AtomicBool::new(false);
+    let _turn = one_encoder();
+    crate::shrink::shrink(&clips.clip, &small, ShrinkSettings::STANDARD, &stop).unwrap();
+    assert_eq!(turns(&small), 1);
 }

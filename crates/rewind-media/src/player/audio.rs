@@ -5,7 +5,7 @@ use rewind_core::audio::{
     AudioFormat, GAME_TRACK_NAME, MICROPHONE_TRACK_NAME, MIXED_TRACK_NAME, OLD_MIXED_TRACK_NAME,
     OTHER_TRACK_NAME,
 };
-use rsmpeg::avcodec::{AVCodec, AVCodecContext};
+use rsmpeg::avcodec::AVCodecContext;
 use rsmpeg::avformat::{AVFormatContextInput, AVStreamRef};
 use rsmpeg::avutil::{AVChannelLayout, AVFrame};
 use rsmpeg::error::RsmpegError;
@@ -13,6 +13,7 @@ use rsmpeg::ffi;
 use rsmpeg::swresample::SwrContext;
 
 use super::PlayerError;
+use crate::codec::{DecodeOn, decoder};
 use crate::source;
 
 /// A sound with its own volume.
@@ -168,13 +169,8 @@ impl AudioReader {
 
 impl Track {
     fn open(stream: &AVStreamRef, index: usize, part: Part) -> Result<Self, PlayerError> {
-        let codecpar = stream.codecpar();
-        let codec =
-            AVCodec::find_decoder(codecpar.codec_id).ok_or(PlayerError::Missing("decoder"))?;
-        let mut decoder = AVCodecContext::new(&codec);
-        decoder.apply_codecpar(&codecpar)?;
-        decoder.set_pkt_timebase(stream.time_base);
-        decoder.open(None)?;
+        let on = DecodeOn::Processor(c"1");
+        let decoder = decoder(&stream.codecpar(), stream.time_base, on)?;
         Ok(Self {
             index,
             part,

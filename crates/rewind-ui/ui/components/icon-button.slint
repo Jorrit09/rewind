@@ -10,21 +10,30 @@ export component IconButton inherits Rectangle {
     in property <color> hover-color: Theme.text;
     // Its popover is open.
     in property <bool> open;
+    // Gets the focus back when that closes.
+    in property <bool> returns: true;
     // What it turns on is on.
     in property <bool> active;
     in property <bool> enabled: true;
+    in property <bool> tab-stop: true;
     out property <bool> hovered: area.has-hover;
+    out property <bool> focused: area.focused;
     callback clicked();
 
     width: root.size;
     height: root.size;
-    border-radius: Theme.radius-sm;
+    border-radius: Theme.radius-md;
     opacity: root.enabled ? 1 : Theme.disabled-opacity;
-    background: root.active ? (area.has-hover ? Theme.accent-hover : Theme.accent-soft) : root.open ? Theme.button-hover : area.pressed ? Theme.hover : area.has-hover ? Theme.selected : transparent;
+    background: root.active ? (area.has-hover && !area.pressed ? Theme.accent-hover : Theme.accent-soft) : root.open ? Theme.button-hover : area.pressed ? Theme.hover : area.has-hover ? Theme.selected : transparent;
     animate background { duration: Theme.hover-duration; }
     accessible-role: button;
     accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
 
     Image {
         source: root.icon;
@@ -35,6 +44,9 @@ export component IconButton inherits Rectangle {
 
     area := PressArea {
         enabled: root.enabled;
+        tab-stop: root.tab-stop;
+        open: root.open;
+        returns: root.returns;
         clicked => { root.clicked(); }
     }
 }

@@ -25,7 +25,7 @@ use rewind_core::config::Config;
 use rewind_core::games::Game;
 use rewind_core::hotkey::Hotkey;
 use rewind_core::platform::{
-    AudioDevice, AudioSource, AudioSourceKind, GameDetector, Hotkeys, SystemEvent,
+    AudioDevice, AudioSource, AudioSourceKind, GameDetector, GpuInfo, Hotkeys, SystemEvent,
 };
 use rewind_core::status::HOTKEY_CHOICE;
 use rewind_core::tray::{self, TrayCommand};
@@ -36,12 +36,12 @@ use rewind_platform_windows::{
     Banner, FileWatch, InfoLines, SystemEvents, Tray, TrayHandler, TrayUpdates, WasapiAudio,
     WinGameDetector, WinHotkeys, announce_status, app_in_front, encoder_gpu, enter_background_mode,
     instance_running, now, on_console_stop, open_app, open_app_settings, open_folder,
-    running_as_admin, single_instance, stop_finished,
+    running_as_admin, single_instance, stay_on_time, stop_finished,
 };
 
 use control::Control;
-use pipeline::{Ended, Input, Settings};
-use screen::Screen;
+use pipeline::{Ended, Input, Posters, Recorded, Settings};
+use screen::{FALLBACK_FPS, Screen};
 use shrinker::Shrinker;
 use sound::Sounds;
 use update::Updates;
@@ -49,8 +49,8 @@ use update::Updates;
 pub(crate) use rewind_core::status::RECORDER_INSTANCE as INSTANCE;
 const WAIT_AFTER_CRASH: Duration = Duration::from_secs(30);
 const ENDING_REASON: &str = "Saving a clip";
-const SCREEN_TRIES: u32 = 5;
-const TRY_SCREEN_AGAIN_AFTER: Duration = Duration::from_secs(2);
+const GPU_TRIES: u32 = 5;
+const TRY_GPU_AGAIN_AFTER: Duration = Duration::from_secs(2);
 
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
@@ -143,12 +143,20 @@ fn run_until_quit(first_run: bool) -> Result<(), String> {
     }) {
         tracing::warn!("cannot catch Ctrl+C: {error}");
     }
+    let saver = Saver::start(enter_background_mode)
+        .map_err(|e| format!("cannot start the clip saver: {e}"))?;
+    let banner = Banner::start()
+        .inspect_err(|error| tracing::warn!("saving without a banner: {error}"))
+        .ok();
     let mut paused = false;
     let mut lasting = Lasting {
         updates,
         shrinker,
         control,
         tray: None,
+        recorded: Recorded::new(),
+        saver: Some(saver),
+        banner,
     };
     loop {
         match run(&path, &config, notice.take(), paused, &mut lasting)? {
@@ -186,6 +194,10 @@ struct Lasting {
     shrinker: Shrinker,
     control: Control,
     tray: Option<Tray>,
+    recorded: Recorded,
+    /// None once recording has stopped for good.
+    saver: Option<Saver>,
+    banner: Option<Banner>,
 }
 
 fn run(
@@ -200,21 +212,32 @@ fn run(
         shrinker,
         control,
         tray,
+        recorded,
+        saver,
+        banner,
     } = lasting;
-    let gpu = encoder_gpu().ok_or("no NVIDIA or AMD GPU found")?;
+    let saving = saver.as_ref().ok_or("the clip saver has stopped")?;
+    let gpu = wait_for_gpu().ok_or("no NVIDIA or AMD GPU found")?;
     let hotkey = config.hotkey.map(|h| h.to_string());
     tracing::info!(gpu = %gpu.name, hotkey = hotkey.as_deref().unwrap_or("none"), output_dir = %config.output_dir.display(), "config loaded");
 
     let (inputs, queue) = mpsc::channel();
     let mut screen = Screen::new(config.monitor.clone(), config.fps, inputs.clone());
-    let fps = start_screen(&mut screen)?;
+    // Without a screen, recording starts once there is one.
+    let fps = screen.start().unwrap_or_else(|error| {
+        tracing::warn!("cannot capture the screen yet: {error}");
+        FALLBACK_FPS
+    });
+    let window = Duration::from_secs(u64::from(config.buffer_seconds));
     let settings = Settings {
         vendor: gpu.vendor,
         encoder: EncoderSettings {
             fps,
+            window,
             ..EncoderSettings::default()
         },
-        window: Duration::from_secs(u64::from(config.buffer_seconds)),
+        window,
+        microphone: config.microphone,
         output_dir: config.output_dir.clone(),
         start_paused,
         warn_admin_games: config.hotkey.is_some() && !running_as_admin(),
@@ -226,19 +249,7 @@ fn run(
         let _ = inputs.send(Input::Stop(None));
     }
 
-    let system_inputs = inputs.clone();
-    let mut system = SystemEvents::start(
-        ENDING_REASON,
-        Box::new(move |event| {
-            let input = match event {
-                SystemEvent::Resumed => Input::Resumed,
-                SystemEvent::Ending => Input::Stop(None),
-            };
-            let _ = system_inputs.send(input);
-        }),
-    )
-    .inspect_err(|error| tracing::warn!("cannot follow sleep and sign-out: {error}"))
-    .ok();
+    let mut system = follow_system(&inputs);
     let mut finish_on_error = FinishOnDrop(true);
 
     let mut hotkeys = WinHotkeys::start().map_err(|e| format!("cannot start hotkeys: {e}"))?;
@@ -266,18 +277,7 @@ fn run(
     let mut sounds = Sounds::new(config, &inputs);
     sounds.start();
 
-    let mut games = WinGameDetector::new(config.game_rules());
-    let focus = inputs.clone();
-    let focus_updates = updates.clone();
-    let focus_shrinker = shrinker.clone();
-    if let Err(error) = games.start(Box::new(move |focused| {
-        log_focus(focused.as_ref().map(|f| &f.game));
-        focus_updates.set_game_in_focus(focused.is_some());
-        focus_shrinker.set_game_in_focus(focused.is_some());
-        let _ = focus.send(Input::Focus(focused, now()));
-    })) {
-        tracing::warn!("{error}");
-    }
+    let mut games = follow_games(config, &inputs, updates, shrinker);
 
     if tray.is_some() {
         announce_status();
@@ -294,22 +294,21 @@ fn run(
     let mut watch = watch_settings(path, config.clone(), inputs.clone());
     drop(inputs);
 
-    let mut banner = Banner::start()
-        .inspect_err(|error| tracing::warn!("saving without a banner: {error}"))
-        .ok();
-    if let (Some(banner), Some(notice)) = (&banner, notice) {
+    if let (Some(banner), Some(notice)) = (&*banner, notice) {
         banner.poster().show(notice);
     }
-    let saver = Saver::start(enter_background_mode)
-        .map_err(|e| format!("cannot start the clip saver: {e}"))?;
     tracing::info!("recording");
+    stay_on_time();
     let stopped = pipeline::run(
         &queue,
         &settings,
+        recorded,
         &mut screen,
-        &saver,
-        banner.as_ref().map(Banner::poster),
-        tray.as_ref().map(Tray::poster),
+        saving,
+        Posters {
+            banner: banner.as_ref().map(Banner::poster),
+            tray: tray.as_ref().map(Tray::poster),
+        },
         &mut sounds,
     );
     control.disconnect(&queue);
@@ -320,20 +319,21 @@ fn run(
     if let Some(hotkey) = hotkey {
         hotkeys.unregister(hotkey);
     }
-    if !matches!(stopped, Ended::Reload { .. }) {
+    let again = matches!(stopped, Ended::Reload { .. });
+    if !again {
         *tray = None;
     }
     games.stop();
     screen.stop();
     audio.stop();
     sounds.stop();
-    drop(saver);
-    if let Some(banner) = banner.as_mut() {
-        banner.stop();
-    }
-    if matches!(stopped, Ended::Reload { .. }) {
+    if again {
         finish_on_error.0 = false;
     } else {
+        *saver = None;
+        if let Some(banner) = banner.as_mut() {
+            banner.stop();
+        }
         stop_finished();
     }
     if let Some(system) = system.as_mut() {
@@ -357,20 +357,53 @@ fn register_hotkey(hotkeys: &mut WinHotkeys, hotkey: Hotkey, inputs: &Sender<Inp
         .is_ok()
 }
 
-/// The screen can be missing for a moment, such as while a driver restarts.
-fn start_screen(screen: &mut Screen) -> Result<u32, String> {
-    let mut tries = 1;
-    loop {
-        match screen.start() {
-            Ok(fps) => return Ok(fps),
-            Err(error) if tries == SCREEN_TRIES || QUIT_REQUESTED.load(Ordering::SeqCst) => {
-                return Err(format!("cannot capture the screen: {error}"));
-            }
-            Err(error) => tracing::warn!("cannot capture the screen, trying again: {error}"),
-        }
-        tries += 1;
-        std::thread::sleep(TRY_SCREEN_AGAIN_AFTER);
+fn follow_system(inputs: &Sender<Input>) -> Option<SystemEvents> {
+    let inputs = inputs.clone();
+    SystemEvents::start(
+        ENDING_REASON,
+        Box::new(move |event| {
+            let input = match event {
+                SystemEvent::Resumed => Input::Resumed,
+                SystemEvent::ScreensChanged => Input::ScreensChanged,
+                SystemEvent::Ending => Input::Stop(None),
+            };
+            let _ = inputs.send(input);
+        }),
+    )
+    .inspect_err(|error| tracing::warn!("cannot follow sleep and sign-out: {error}"))
+    .ok()
+}
+
+fn follow_games(
+    config: &Config,
+    inputs: &Sender<Input>,
+    updates: &Updates,
+    shrinker: &Shrinker,
+) -> WinGameDetector {
+    let mut games = WinGameDetector::new(config.game_rules());
+    let (inputs, updates, shrinker) = (inputs.clone(), updates.clone(), shrinker.clone());
+    if let Err(error) = games.start(Box::new(move |focused| {
+        log_focus(focused.as_ref().map(|f| &f.game));
+        updates.set_game_in_focus(focused.is_some());
+        shrinker.set_game_in_focus(focused.is_some());
+        let _ = inputs.send(Input::Focus(focused, now()));
+    })) {
+        tracing::warn!("{error}");
     }
+    games
+}
+
+/// The graphics card can be missing for a moment, such as while its driver restarts.
+fn wait_for_gpu() -> Option<GpuInfo> {
+    for _ in 1..GPU_TRIES {
+        let gpu = encoder_gpu();
+        if gpu.is_some() || QUIT_REQUESTED.load(Ordering::SeqCst) {
+            return gpu;
+        }
+        tracing::warn!("no NVIDIA or AMD GPU, trying again");
+        std::thread::sleep(TRY_GPU_AGAIN_AFTER);
+    }
+    encoder_gpu()
 }
 
 /// Restarts recording when the settings file changes, or shows what is wrong with it.

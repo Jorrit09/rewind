@@ -1,4 +1,6 @@
 import { Theme } from "../theme.slint";
+import { Glass } from "../components/glass.slint";
+import { Layer } from "../components/layer.slint";
 import { NavItem, NavIcon } from "../components/nav-item.slint";
 import { IconButton } from "../components/icon-button.slint";
 import { PressArea } from "../components/press-area.slint";
@@ -37,7 +39,6 @@ export component Settings inherits Rectangle {
     property <Page> page;
     property <string> title: @tr("Recording");
     property <OpenList> open-list;
-    property <Opener> list-opener;
     property <bool> typing-fps;
     property <length> side-width: root.compact ? Theme.sidebar-compact-width : Theme.sidebar-width;
     property <[PageEntry]> pages: [
@@ -54,13 +55,13 @@ export component Settings inherits Rectangle {
     // An open list has the focus itself.
     function take-focus() {
         if root.open-list == OpenList.none {
-            keys.focus();
+            layer.take-focus();
         }
     }
 
     // Moves the focus first, so a number that is being typed is kept.
     function leave() {
-        keys.focus();
+        layer.take-focus();
         if Preferences.folder-state == FolderState.asking {
             Preferences.keep-folder();
         }
@@ -71,13 +72,13 @@ export component Settings inherits Rectangle {
     property <FolderState> folder-state: Preferences.folder-state;
     changed folder-state => {
         if root.page == Page.clips {
-            keys.focus();
+            layer.take-focus();
         }
     }
     property <int> program-count: Preferences.added-games.length + Preferences.ignored-programs.length;
     changed program-count => {
         if root.page == Page.games {
-            keys.focus();
+            layer.take-focus();
         }
     }
     changed open-list => {
@@ -86,7 +87,7 @@ export component Settings inherits Rectangle {
         }
     }
 
-    init => { keys.focus(); }
+    init => { layer.take-focus(); }
 
     TouchArea {
         pointer-event(event) => {
@@ -97,30 +98,23 @@ export component Settings inherits Rectangle {
         scroll-event(event) => { accept }
     }
 
-    keys := FocusScope {
-        focus-on-click: false;
-        key-pressed(event) => {
+    layer := Layer {
+        key(event) => {
             if event.text == Key.Escape {
                 root.leave();
             }
             accept
         }
 
-        surface := Rectangle {
+        surface := Glass {
             width: min(Theme.settings-width, root.width - 2 * Theme.space-24);
             height: min(Theme.settings-height, root.height - 2 * Theme.title-bar-height);
-            border-radius: Theme.radius-lg;
-            border-width: 1px;
-            border-color: Theme.border;
-            background: Theme.dialog;
-            backdrop-blur: Theme.glass-blur;
-            drop-shadow-color: Theme.glass-shadow;
-            drop-shadow-blur: Theme.space-24;
-            drop-shadow-offset-y: Theme.space-8;
             accessible-role: groupbox;
             accessible-label: @tr("Settings");
 
-            PressArea { }
+            PressArea {
+                tab-stop: false;
+            }
 
             side := Rectangle {
                 x: 0;
@@ -260,8 +254,7 @@ export component Settings inherits Rectangle {
                                 typing-fps <=> root.typing-fps;
                                 typed => { root.take-focus(); }
                                 open-list(list, opener) => {
-                                    root.list-opener = opener;
-                                    root.open-list = list;
+                                    lists.show(list, opener);
                                 }
                             }
                             if root.page == Page.clips: ClipsPage {
@@ -273,8 +266,7 @@ export component Settings inherits Rectangle {
                             if root.page == Page.games: GamesPage {
                                 typed => { root.take-focus(); }
                                 open-list(list, opener) => {
-                                    root.list-opener = opener;
-                                    root.open-list = list;
+                                    lists.show(list, opener);
                                 }
                             }
                             if root.page == Page.general: GeneralPage { }
@@ -282,7 +274,9 @@ export component Settings inherits Rectangle {
                                 update-version: root.update-version;
                             }
                         }
-                        if root.broken: PressArea { }
+                        if root.broken: PressArea {
+                            tab-stop: false;
+                        }
                     }
                 }
             }
@@ -297,11 +291,10 @@ export component Settings inherits Rectangle {
             }
         }
 
-        Lists {
+        lists := Lists {
             width: root.width;
             height: root.height;
             open <=> root.open-list;
-            opener: root.list-opener;
             custom-fps => { root.typing-fps = true; }
         }
     }

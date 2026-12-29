@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -35,25 +35,31 @@ fn backfill(wanted: &Receiver<Vec<Missing>>) {
     let mut tried = HashSet::new();
     let mut queue = Vec::new();
     loop {
-        if queue.is_empty() {
-            match wanted.recv() {
-                Ok(list) => queue = list,
-                Err(_) => return,
-            }
+        let list = match next_try(&queue) {
+            Some(at) => wanted.recv_timeout(at),
+            None => wanted.recv().map_err(RecvTimeoutError::from),
+        };
+        match list {
+            Ok(newer) => queue = newer,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
         }
         while let Ok(newer) = wanted.try_recv() {
             queue = newer;
         }
-        queue.reverse();
-        while let Some(next) = queue.pop() {
-            if wanted_now(&next, &tried) {
-                wait_while_gaming();
-                tried.insert(next.clip.clone());
+        queue.retain(|clip| !tried.contains(&clip.pictures.poster) && !clip.pictures.exist());
+        while let Some(index) = queue.iter().position(|clip| wait_for(clip).is_zero()) {
+            let next = queue.remove(index);
+            wait_while_gaming();
+            if !next.pictures.exist() {
                 make(&next);
             }
+            tried.insert(next.pictures.poster);
             if let Ok(newer) = wanted.try_recv() {
                 queue = newer;
-                break;
+                queue.retain(|clip| {
+                    !tried.contains(&clip.pictures.poster) && !clip.pictures.exist()
+                });
             }
         }
     }
@@ -66,13 +72,16 @@ pub fn wait_while_gaming() {
     }
 }
 
-fn wanted_now(missing: &Missing, tried: &HashSet<PathBuf>) -> bool {
-    !tried.contains(&missing.clip)
-        && missing
-            .modified
-            .elapsed()
-            .is_ok_and(|age| age >= LEAVE_NEW_CLIPS_FOR)
-        && !missing.pictures.exist()
+/// How long until the app may make the pictures of `clip`. The recorder's own clips are never from
+/// the future, so one that is does not wait.
+fn wait_for(clip: &Missing) -> Duration {
+    clip.modified.elapsed().map_or(Duration::ZERO, |age| {
+        LEAVE_NEW_CLIPS_FOR.saturating_sub(age)
+    })
+}
+
+fn next_try(queue: &[Missing]) -> Option<Duration> {
+    queue.iter().map(wait_for).min()
 }
 
 fn make(missing: &Missing) {
@@ -92,25 +101,27 @@ fn make(missing: &Missing) {
 mod tests {
     use super::*;
 
-    fn missing(dir: &std::path::Path, age: Duration) -> Missing {
+    fn missing(age: Duration) -> Missing {
         Missing {
-            clip: dir.join("clip.mp4"),
+            clip: PathBuf::from("clip.mp4"),
             modified: SystemTime::now() - age,
-            pictures: Thumbnails::new(dir, 1, 1),
+            pictures: Thumbnails::new(std::path::Path::new("nowhere"), 1, 1),
         }
     }
 
     #[test]
-    fn only_older_clips_without_pictures_that_were_not_tried_are_wanted() {
-        let dir = tempfile::tempdir().unwrap();
-        let old = missing(dir.path(), LEAVE_NEW_CLIPS_FOR * 2);
-        let mut tried = HashSet::new();
-        assert!(wanted_now(&old, &tried));
-        assert!(!wanted_now(&missing(dir.path(), Duration::ZERO), &tried));
-        tried.insert(old.clip.clone());
-        assert!(!wanted_now(&old, &tried));
-        std::fs::write(&old.pictures.poster, b"").unwrap();
-        std::fs::write(&old.pictures.strip, b"").unwrap();
-        assert!(!wanted_now(&old, &HashSet::new()));
+    fn a_new_clip_gets_its_turn_once_it_is_old_enough() {
+        assert_eq!(wait_for(&missing(LEAVE_NEW_CLIPS_FOR * 2)), Duration::ZERO);
+        let new = missing(Duration::from_secs(20));
+        let wait = next_try(&[new, missing(Duration::ZERO)]).unwrap();
+        assert!(wait <= Duration::from_secs(100) && wait > Duration::from_secs(95));
+        assert_eq!(next_try(&[]), None);
+    }
+
+    #[test]
+    fn a_clip_from_the_future_does_not_wait() {
+        let mut clip = missing(Duration::ZERO);
+        clip.modified = SystemTime::now() + Duration::from_secs(86_400);
+        assert_eq!(wait_for(&clip), Duration::ZERO);
     }
 }

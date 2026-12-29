@@ -2,6 +2,7 @@ mod backfill;
 mod capture;
 pub mod clips;
 mod folder;
+mod rescued;
 mod sidebar;
 mod toast;
 mod trash;
@@ -17,9 +18,9 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use rewind_core::naming::LocalTime;
 use rewind_core::paths;
 use rewind_core::thumbnail;
-use rewind_library::{Filter, Library, LibraryError};
+use rewind_library::{Clip, Filter, Library, LibraryError};
 use rewind_platform_windows::{
-    AppListener, AppMessage, FileWatch, disk_space, install_recorder_update, local_time,
+    AppListener, AppMessage, FileWatch, disk_space, install_recorder_update, is_in_use, local_time,
     local_time_at, recorder_update, show_in_folder,
 };
 use slint::{ComponentHandle, Weak};
@@ -28,12 +29,12 @@ use crate::frame;
 use crate::graphics;
 use crate::grid::Card;
 use crate::settings::SettingsLink;
-use crate::ui::{App, RecorderState, ToastKind};
+use crate::ui::{App, ClipsProblem, RecorderState, ToastKind};
 use backfill::Missing;
 use folder::{ClipsFolder, FolderRequest};
 use sidebar::{SidebarClips, Status};
 use trash::Trash;
-use trim::Trimmed;
+use trim::{Trimmed, Trims};
 use update::UpdateProgress;
 
 const CHECK_EVERY: Duration = Duration::from_secs(5);
@@ -41,11 +42,32 @@ const FEED_THREAD: &str = "library";
 /// Pictures of clips that are gone stay this long, as a clip being saved may not be indexed yet.
 const KEEP_UNKNOWN_PICTURES: Duration = Duration::from_secs(3600);
 
+const WAIT_FOR_FILE: Duration = Duration::from_secs(1);
+/// How long closing the app waits for a part of a clip that is being saved.
+const FINISH_TRIM: Duration = Duration::from_secs(60);
+const FINISH_REQUESTS: Duration = Duration::from_secs(5);
+
 /// Keeps the sidebar and the grid in step with the clips folder, the drive and the recorder.
 pub struct Feed {
-    _pictures_watch: Option<FileWatch>,
-    _messages: Option<AppListener>,
-    _requests: Sender<Request>,
+    pictures_watch: Option<FileWatch>,
+    messages: Option<AppListener>,
+    requests: Sender<Request>,
+    trims: Trims,
+}
+
+impl Feed {
+    /// Ends what the user asked for just before closing the app.
+    pub fn finish(self) {
+        // A second start of the app no longer finds this one and waits for it to be gone.
+        drop((self.messages, self.pictures_watch));
+        self.trims.wait(FINISH_TRIM);
+        let (done, finished) = mpsc::channel();
+        if self.requests.send(Request::Finish(done)).is_ok()
+            && finished.recv_timeout(FINISH_REQUESTS).is_err()
+        {
+            tracing::warn!("closing before the last change was done");
+        }
+    }
 }
 
 /// What the library thread is asked to do.
@@ -60,6 +82,7 @@ pub enum Request {
     Restore(PathBuf),
     Trimmed(Trimmed),
     Folder(FolderRequest),
+    Finish(Sender<()>),
 }
 
 struct Snapshot {
@@ -72,7 +95,8 @@ pub fn start(app: &App, clips: PathBuf, settings: SettingsLink) -> Feed {
     let (requests, received) = mpsc::channel();
     sidebar::connect(app, requests.clone());
     clips::connect(app, requests.clone());
-    trim::connect(app, requests.clone());
+    let trims = Trims::default();
+    trim::connect(app, requests.clone(), trims.clone());
     folder::connect(app, &requests);
     let pictures_watch = watch_pictures(app);
     let messages = AppListener::start({
@@ -112,9 +136,10 @@ pub fn start(app: &App, clips: PathBuf, settings: SettingsLink) -> Feed {
         tracing::error!("cannot start the library thread: {error}");
     }
     Feed {
-        _pictures_watch: pictures_watch,
-        _messages: messages,
-        _requests: requests,
+        pictures_watch,
+        messages,
+        requests,
+        trims,
     }
 }
 
@@ -141,12 +166,14 @@ fn feed(
     missing: Option<&Sender<Vec<Missing>>>,
 ) {
     let mut library = None;
+    let mut unavailable = false;
     let mut trash = Trash::default();
     let mut progress = UpdateProgress::default();
     let mut clips_changed = true;
     let mut shown = None;
     let mut today = None;
     let mut empty = false;
+    let mut listed = false;
     let mut capture = capture::read();
     // Only tried while nothing is recorded, and once.
     let mut card = None;
@@ -155,17 +182,34 @@ fn feed(
             library = Library::open(&paths::library_file(), folder.root())
                 .inspect_err(|error| tracing::warn!("cannot open the library: {error}"))
                 .ok();
+            unavailable = library.is_none();
             clips_changed |= library.is_some();
             if let Some(library) = &library {
                 folder.resume_move(library);
+                if let Some(repair) = library.repair() {
+                    toast::repaired(app, repair);
+                }
             }
         }
+        clips_changed |= folder.look(library.as_ref());
         let now = local_time();
         clips_changed |= today.replace(now.day_number()) != Some(now.day_number());
-        let snapshot = match (&mut library, clips_changed) {
-            (Some(library), true) => read(library, now, missing)
-                .inspect_err(|error| tracing::warn!("cannot read the library: {error}"))
-                .ok(),
+        let read = clips_changed && !folder.missing();
+        if let (Some(open), true) = (&library, read && !listed) {
+            show_stored(app, open, now);
+            listed = true;
+        }
+        let snapshot = match (&mut library, read) {
+            (Some(open), true) => match look_and_list(open, now, missing) {
+                Ok(snapshot) => Some(snapshot),
+                Err(error) => {
+                    tracing::warn!("cannot read the library: {error}");
+                    if error.is_damage() {
+                        library = None;
+                    }
+                    None
+                }
+            },
             _ => None,
         };
         if let Some(snapshot) = &snapshot {
@@ -190,6 +234,13 @@ fn feed(
             unsupported: card.clone().flatten(),
             update: progress.follow(answers, ready, Instant::now()),
             capture: capture.clone(),
+            problem: if unavailable {
+                ClipsProblem::ListUnavailable
+            } else if folder.missing() {
+                ClipsProblem::FolderMissing
+            } else {
+                ClipsProblem::None
+            },
             space: disk_space(folder.root())
                 .ok()
                 .map(|space| (space.free, space.total)),
@@ -225,23 +276,30 @@ fn handle(
     match request {
         Request::Refresh => {}
         Request::CheckRecorder | Request::Folder(_) => return false,
+        Request::Finish(done) => {
+            let _ = done.send(());
+            return false;
+        }
         Request::InstallUpdate => {
             install_update(progress);
             return false;
         }
         Request::Favorite(clip, favorite) => {
-            change(library.as_ref(), &clip, "change the favorite", |library| {
-                library.set_favorite(&clip, favorite)
-            });
+            if let Err(error) = change(library.as_ref(), |l| l.set_favorite(&clip, favorite)) {
+                tracing::warn!(clip = %clip.display(), "cannot change the favorite: {error}");
+                toast::failed(app, ToastKind::ChangeFailed, &clip);
+            }
         }
         Request::Rename(clip, name) => {
-            change(library.as_ref(), &clip, "rename the clip", |library| {
-                library.rename(&clip, &name).map(|_| ())
-            });
+            if let Err(error) = change(library.as_ref(), |l| rename(l, &clip, &name)) {
+                tracing::warn!(clip = %clip.display(), "cannot rename the clip: {error}");
+                toast::failed(app, ToastKind::RenameFailed, &clip);
+            }
         }
         Request::ShowInFolder(clip) => {
             if let Err(error) = show_in_folder(&clip) {
                 tracing::warn!(clip = %clip.display(), "cannot show the clip in its folder: {error}");
+                toast::failed(app, ToastKind::NotShown, &clip);
             }
             return false;
         }
@@ -279,20 +337,44 @@ fn install_update(progress: &mut UpdateProgress) {
 
 fn change(
     library: Option<&Library>,
-    clip: &Path,
-    what: &str,
     act: impl FnOnce(&Library) -> Result<(), LibraryError>,
-) {
-    let done = match library {
+) -> Result<(), String> {
+    match library {
         Some(library) => act(library).map_err(|error| error.to_string()),
         None => Err("the library is not open".to_owned()),
-    };
-    if let Err(error) = done {
-        tracing::warn!(clip = %clip.display(), "cannot {what}: {error}");
     }
 }
 
-fn read(
+/// Tries again for a moment, as a virus scanner or the pictures of the clip may hold the file.
+fn rename(library: &Library, clip: &Path, name: &str) -> Result<(), LibraryError> {
+    let started = Instant::now();
+    loop {
+        match library.rename(clip, name) {
+            Err(LibraryError::Io(error))
+                if is_in_use(&error) && started.elapsed() < WAIT_FOR_FILE =>
+            {
+                thread::sleep(WAIT_FOR_FILE / 10);
+            }
+            result => return result.map(|_| ()),
+        }
+    }
+}
+
+/// Shows the clips as they were last time, as looking through the folder can take a while.
+fn show_stored(app: &Weak<App>, library: &Library, today: LocalTime) {
+    let stored = library
+        .clips(&Filter::All)
+        .and_then(|clips| list(library, &clips, today));
+    match stored {
+        Ok(stored) if !stored.cards.is_empty() => {
+            let _ = app.upgrade_in_event_loop(move |app| show_clips(&app, stored));
+        }
+        Ok(_) => {}
+        Err(error) => tracing::debug!("cannot show the stored list: {error}"),
+    }
+}
+
+fn look_and_list(
     library: &mut Library,
     today: LocalTime,
     missing: Option<&Sender<Vec<Missing>>>,
@@ -320,6 +402,11 @@ fn read(
                 .collect(),
         );
     }
+    list(library, &clips, today)
+}
+
+fn list(library: &Library, clips: &[Clip], today: LocalTime) -> Result<Snapshot, LibraryError> {
+    let thumbnails = paths::thumbnails_dir();
     let cards = clips
         .iter()
         .map(|clip| Card::new(clip, &thumbnails, recorded_at(clip.recorded_ms)))
@@ -338,9 +425,13 @@ fn recorded_at(unix_ms: i64) -> Option<LocalTime> {
 fn show(app: &Weak<App>, snapshot: Option<Snapshot>, status: Status) {
     let _ = app.upgrade_in_event_loop(move |app| {
         if let Some(snapshot) = snapshot {
-            sidebar::show_clips(&app, snapshot.sidebar);
-            clips::show(&app, snapshot.cards, snapshot.today);
+            show_clips(&app, snapshot);
         }
         sidebar::show_status(&app, status);
     });
+}
+
+fn show_clips(app: &App, snapshot: Snapshot) {
+    sidebar::show_clips(app, snapshot.sidebar);
+    clips::show(app, snapshot.cards, snapshot.today);
 }

@@ -3759,14 +3759,14 @@ dependencies = [
 
 [[package]]
 name = "rewind-build"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "embed-resource",
 ]
 
 [[package]]
 name = "rewind-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dirs",
  "serde",
@@ -3782,7 +3782,7 @@ dependencies = [
 
 [[package]]
 name = "rewind-library"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "rewind-core",
  "rusqlite",
@@ -3793,7 +3793,7 @@ dependencies = [
 
 [[package]]
 name = "rewind-media"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "rewind-core",
  "rewind-platform-windows",
@@ -3805,7 +3805,7 @@ dependencies = [
 
 [[package]]
 name = "rewind-platform-windows"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "rewind-core",
  "tempfile",
@@ -3818,7 +3818,7 @@ dependencies = [
 
 [[package]]
 name = "rewind-recorder"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "rewind-build",
  "rewind-core",
@@ -3831,7 +3831,7 @@ dependencies = [
 
 [[package]]
 name = "rewind-ui"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "image",
  "rewind-build",
@@ -6207,9 +6207,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+checksum = "2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -6242,9 +6242,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",

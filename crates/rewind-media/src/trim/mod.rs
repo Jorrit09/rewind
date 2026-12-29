@@ -10,9 +10,9 @@ use rsmpeg::avformat::AVFormatContextInput;
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
+use crate::codec::{Output, c_path};
 use crate::player::PlayerError;
-use crate::shrink::output::Output;
-use crate::shrink::{ShrinkError, c_path, verify};
+use crate::shrink::{ShrinkError, verify};
 use crate::source;
 use header::InFront;
 use lead::Lead;
@@ -84,9 +84,10 @@ fn write(
         None
     };
 
-    let mut output = Output::create(&c_path(output)?)?;
+    let mut output =
+        Output::create(&c_path(output).ok_or(ShrinkError::Path)?).map_err(ShrinkError::from)?;
     let mut tracks = tracks(&input, &plan, lead.as_ref(), &mut output)?;
-    output.start()?;
+    output.start().map_err(ShrinkError::from)?;
     if let Some(track) = tracks.get_mut(plan.video).and_then(Option::as_mut) {
         for packet in lead.into_iter().flat_map(|lead| lead.packets) {
             track.write(packet, &mut output)?;
@@ -107,7 +108,7 @@ fn write(
         }
     }
     let sounds = tracks.iter().flatten().count() - 1;
-    output.finish()?;
+    output.finish().map_err(ShrinkError::from)?;
     Ok(verify::Piece {
         seconds: to.min(source::duration(&input)) - from,
         sounds,
@@ -224,7 +225,9 @@ impl Track {
     fn write(&self, mut packet: AVPacket, output: &mut Output) -> Result<(), TrimError> {
         packet.set_pts(packet.pts - self.start);
         packet.set_dts(packet.dts - self.start);
-        Ok(output.write(packet, self.base, self.index)?)
+        output
+            .write(packet, self.base, self.index)
+            .map_err(|error| ShrinkError::from(error).into())
     }
 }
 

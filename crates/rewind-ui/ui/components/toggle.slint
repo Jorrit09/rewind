@@ -36,6 +36,8 @@ export component Toggle inherits Rectangle {
 
     area := PressArea {
         enabled: root.enabled;
+        radius: root.height / 2;
+        ring-gap: Theme.toggle-inset;
         clicked => { root.toggled(!root.on); }
     }
 }

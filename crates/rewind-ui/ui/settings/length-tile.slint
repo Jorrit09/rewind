@@ -79,6 +79,7 @@ export component LengthTile inherits Tile {
     choices := LengthChoices {
         y: Theme.tile-control-y;
         editing: root.editing;
+        tight: root.width < Theme.narrow-tile-width;
         custom => { root.editing = true; }
     }
 }

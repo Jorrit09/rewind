@@ -8,7 +8,7 @@ import { Playback } from "playback.slint";
 export component VideoView inherits Rectangle {
     in property <length> radius;
     in property <length> arrow-inset: Theme.space-16;
-    in property <bool> arrows: area.has-hover || previous.hovered || next.hovered;
+    in property <bool> arrows: area.has-hover || previous.hovered || next.hovered || previous.focused || next.focused;
     in property <MouseCursor> cursor;
     // Puts the arrows at the sides of all the room there is, instead of on the picture.
     in property <bool> arrows-outside;
@@ -34,6 +34,7 @@ export component VideoView inherits Rectangle {
     changed in-view => { root.report-size(); }
 
     area := PressArea {
+        tab-stop: false;
         mouse-cursor: root.cursor;
         clicked => {
             if !Playback.failed {

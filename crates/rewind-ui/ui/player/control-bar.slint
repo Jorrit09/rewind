@@ -9,7 +9,7 @@ component PlayButton inherits Rectangle {
     width: Theme.player-bar-height;
     height: Theme.player-bar-height;
     border-radius: self.width / 2;
-    background: area.has-hover ? Theme.on-close : Theme.text;
+    background: area.pressed ? Theme.text-pressed : area.has-hover ? Theme.text-hover : Theme.text;
     opacity: Playback.failed ? Theme.disabled-opacity : 1;
     accessible-role: button;
     accessible-label: Playback.playing ? @tr("Pause") : @tr("Play");
@@ -24,6 +24,8 @@ component PlayButton inherits Rectangle {
 
     area := PressArea {
         enabled: !Playback.failed;
+        radius: root.border-radius;
+        ring-gap: Theme.focus-gap;
         clicked => { Playback.toggle(); }
     }
 }
@@ -32,9 +34,9 @@ component SpeedButton inherits Rectangle {
     callback clicked();
 
     width: Theme.speed-button-width;
-    height: Theme.player-button-size;
+    height: Theme.control-height;
     border-radius: Theme.radius-md;
-    background: Playback.popover == PlayerPopover.speed ? Theme.button-hover : area.has-hover ? Theme.selected : transparent;
+    background: Playback.popover == PlayerPopover.speed ? Theme.button-hover : area.pressed ? Theme.hover : area.has-hover ? Theme.selected : transparent;
     animate background { duration: Theme.hover-duration; }
     accessible-role: button;
     accessible-label: @tr("Speed");
@@ -47,6 +49,7 @@ component SpeedButton inherits Rectangle {
     }
 
     area := PressArea {
+        open: Playback.popover == PlayerPopover.speed;
         clicked => { root.clicked(); }
     }
 }
@@ -103,7 +106,7 @@ export component ControlBar inherits HorizontalLayout {
                 clicked => { root.open-popover(PlayerPopover.speed); }
             }
             IconButton {
-                size: Theme.player-button-size;
+                size: Theme.control-height;
                 icon: @image-url("../icons/volume.svg");
                 icon-color: Theme.text;
                 label: @tr("Sound");
@@ -112,7 +115,7 @@ export component ControlBar inherits HorizontalLayout {
                 clicked => { root.open-popover(PlayerPopover.sound); }
             }
             IconButton {
-                size: Theme.player-button-size;
+                size: Theme.control-height;
                 icon: @image-url("../icons/scissors.svg");
                 icon-color: Theme.text;
                 label: Playback.trimming ? @tr("Stop trimming") : @tr("Trim");
@@ -127,7 +130,7 @@ export component ControlBar inherits HorizontalLayout {
                 }
             }
             IconButton {
-                size: Theme.player-button-size;
+                size: Theme.control-height;
                 enabled: !Playback.trimming;
                 icon: Playback.full-screen ? @image-url("../icons/leave-full-screen.svg") : @image-url("../icons/full-screen.svg");
                 icon-color: Theme.text;

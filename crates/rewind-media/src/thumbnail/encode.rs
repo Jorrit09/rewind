@@ -1,9 +1,10 @@
-use rsmpeg::avcodec::{AVCodec, AVCodecContext, AVPacket};
+use rsmpeg::avcodec::{AVCodec, AVCodecContext};
 use rsmpeg::avutil::AVFrame;
-use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
 use super::PictureError;
+use crate::codec::receive_packets;
+use crate::packet;
 
 /// JPEG quality on FFmpeg's scale, where 2 is best and 31 worst.
 const QUALITY: i32 = 5;
@@ -42,23 +43,12 @@ fn encode(mut encoder: AVCodecContext, mut picture: AVFrame) -> Result<Vec<u8>, 
     encoder.send_frame(Some(&picture))?;
     encoder.send_frame(None)?;
     let mut data = Vec::new();
-    loop {
-        match encoder.receive_packet() {
-            Ok(packet) => data.extend_from_slice(packet_data(&packet)),
-            Err(RsmpegError::EncoderDrainError | RsmpegError::EncoderFlushedError) => break,
-            Err(error) => return Err(error.into()),
-        }
-    }
+    receive_packets::<PictureError>(&mut encoder, |packet, _| {
+        data.extend_from_slice(packet::bytes(&packet));
+        Ok(())
+    })?;
     if data.is_empty() {
         return Err(PictureError::Missing("picture output"));
     }
     Ok(data)
-}
-
-fn packet_data(packet: &AVPacket) -> &[u8] {
-    let size = usize::try_from(packet.size).unwrap_or(0);
-    if packet.data.is_null() || size == 0 {
-        return &[];
-    }
-    unsafe { std::slice::from_raw_parts(packet.data, size) }
 }

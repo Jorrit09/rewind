@@ -9,23 +9,22 @@ use windows::Win32::Media::Audio::{
 };
 use windows::Win32::System::Com::CLSCTX_ALL;
 use windows::Win32::System::Threading::{
-    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, INFINITE,
+    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
 };
 use windows::core::w;
 
 use super::AudioError;
 use super::client::{FORMAT, STREAM_FLAGS, wave_format};
 use super::devices;
-use super::stream::{Wait, wait};
+use super::stream::{RETRY, Wait, wait};
 use super::watch::DefaultWatch;
 use crate::com::Apartment;
 use crate::event::OwnedEvent;
 
 /// Long enough to never run dry, short enough that pausing is heard at once.
 const BUFFER_TICKS: i64 = 400_000;
-const RETRY_MS: u32 = 1_000;
 /// A device that asks for nothing this long has stopped without saying so.
-const SILENT_DEVICE_MS: u32 = 2_000;
+const SILENT_DEVICE: Duration = Duration::from_secs(2);
 
 struct Signals {
     stop: OwnedEvent,
@@ -84,7 +83,10 @@ fn run(mut feed: Box<dyn AudioFeed>, signals: &Signals) {
     let mut task = 0;
     let priority = unsafe { AvSetMmThreadCharacteristicsW(w!("Audio"), &mut task) };
     while !matches!(
-        wait(&[signals.stop.handle(), signals.wake.handle()], INFINITE),
+        wait(
+            &[signals.stop.handle(), signals.wake.handle()],
+            Duration::MAX
+        ),
         Wait::Signaled(0) | Wait::Failed
     ) {
         if let Ending::Stopped = play(feed.as_mut(), signals) {
@@ -110,7 +112,7 @@ fn play(feed: &mut dyn AudioFeed, signals: &Signals) -> Ending {
             Ok(None) => {}
             Err(error) => {
                 tracing::debug!("no sound for now: {error}");
-                if let Wait::Signaled(_) = wait(&[signals.stop.handle()], RETRY_MS) {
+                if let Wait::Signaled(_) = wait(&[signals.stop.handle()], RETRY) {
                     return Ending::Stopped;
                 }
                 if !feed.fill(&mut [], Duration::ZERO) {
@@ -140,7 +142,7 @@ fn play_on_default(
         speakers.ready.handle(),
     ];
     loop {
-        match wait(&handles, SILENT_DEVICE_MS) {
+        match wait(&handles, SILENT_DEVICE) {
             Wait::Signaled(0) | Wait::Failed => return Ok(Some(Ending::Stopped)),
             Wait::Signaled(1) | Wait::Timeout => return Ok(None),
             Wait::Signaled(_) => {

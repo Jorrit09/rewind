@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rewind_core::paths;
 use rewind_core::thumbnail::Thumbnails;
@@ -21,6 +21,23 @@ use crate::grid::{Decoded, decode};
 use crate::ui::{App, Playback, ToastInfo, ToastKind};
 
 const TRIM_THREAD: &str = "trim";
+/// The one that waits and the one that starts parts.
+const IDLE_TRIMS: usize = 2;
+const LOOK_EVERY: Duration = Duration::from_millis(20);
+
+/// Counts the parts that are being saved, by how often it is cloned.
+#[derive(Clone, Default)]
+pub struct Trims(Arc<()>);
+
+impl Trims {
+    /// Waits until all parts are saved, once the app no longer starts new ones.
+    pub fn wait(&self, at_most: Duration) {
+        let started = Instant::now();
+        while Arc::strong_count(&self.0) > IDLE_TRIMS && started.elapsed() < at_most {
+            thread::sleep(LOOK_EVERY);
+        }
+    }
+}
 
 /// A part of a clip that is ready to take its place among the clips.
 pub struct Trimmed {
@@ -28,6 +45,7 @@ pub struct Trimmed {
     file: PathBuf,
     poster: Decoded,
     stop: Arc<AtomicBool>,
+    _busy: Trims,
 }
 
 #[derive(Clone)]
@@ -38,7 +56,7 @@ struct Part {
     replace: bool,
 }
 
-pub fn connect(app: &App, requests: Sender<Request>) {
+pub fn connect(app: &App, requests: Sender<Request>, trims: Trims) {
     let running = std::rc::Rc::new(RefCell::new(Arc::new(AtomicBool::new(false))));
     let playback = app.global::<Playback>();
     playback.on_stop_saving({
@@ -61,7 +79,8 @@ pub fn connect(app: &App, requests: Sender<Request>) {
         running.replace(stop.clone());
         let started = thread::Builder::new().name(TRIM_THREAD.to_owned()).spawn({
             let (app, requests, part) = (app.clone(), requests.clone(), part.clone());
-            move || save(&app, &requests, part, stop)
+            let busy = trims.clone();
+            move || save(&app, &requests, part, stop, busy)
         });
         match started {
             Ok(_) => playback.set_saving(true),
@@ -73,7 +92,13 @@ pub fn connect(app: &App, requests: Sender<Request>) {
     });
 }
 
-fn save(app: &Weak<App>, requests: &Sender<Request>, part: Part, stop: Arc<AtomicBool>) {
+fn save(
+    app: &Weak<App>,
+    requests: &Sender<Request>,
+    part: Part,
+    stop: Arc<AtomicBool>,
+    busy: Trims,
+) {
     let started = Instant::now();
     let file = trimming_path(&part.clip);
     let (from, to) = (f64::from(part.from), f64::from(part.to));
@@ -88,6 +113,7 @@ fn save(app: &Weak<App>, requests: &Sender<Request>, part: Part, stop: Arc<Atomi
                 file,
                 poster,
                 stop,
+                _busy: busy,
             }));
         }
         Ok(Err(TrimError::Stopped)) => ended(app, false),
@@ -125,6 +151,7 @@ pub fn place(app: &Weak<App>, library: Option<&Library>, trash: &mut Trash, trim
         file,
         poster,
         stop,
+        _busy,
     } = trimmed;
     if stop.load(Ordering::Relaxed) {
         let _ = fs::remove_file(&file);

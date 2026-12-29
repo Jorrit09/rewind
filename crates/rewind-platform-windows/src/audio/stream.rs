@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -20,43 +19,29 @@ pub(super) struct Stream {
     thread: Option<JoinHandle<()>>,
 }
 
-pub(super) type Started = SyncSender<Result<(), AudioError>>;
-
 impl Stream {
     pub fn start(
         kind: AudioSourceKind,
         device: AudioDevice,
         sink: Box<dyn AudioSink>,
     ) -> Result<Self, AudioError> {
-        Self::spawn(move |stop, started| run(kind, device, sink, stop, started))
+        Self::spawn(move |stop| run(kind, device, sink, stop))
     }
 
-    pub fn spawn(
-        run: impl FnOnce(&OwnedEvent, Started) + Send + 'static,
-    ) -> Result<Self, AudioError> {
+    /// Does not wait until sound comes in: Windows can take seconds, and video waits meanwhile.
+    pub fn spawn(run: impl FnOnce(&OwnedEvent) + Send + 'static) -> Result<Self, AudioError> {
         let stop = Arc::new(OwnedEvent::new(true)?);
-        let (started, result) = sync_channel(1);
         let thread = std::thread::Builder::new()
             .name("audio-capture".to_owned())
             .spawn({
                 let stop = stop.clone();
-                move || run(&stop, started)
+                move || run(&stop)
             })
             .map_err(|e| windows::core::Error::new(E_FAIL, e.to_string()))?;
-        match result.recv() {
-            Ok(Ok(())) => Ok(Self {
-                stop,
-                thread: Some(thread),
-            }),
-            Ok(Err(error)) => {
-                let _ = thread.join();
-                Err(error)
-            }
-            Err(_) => {
-                let _ = thread.join();
-                Err(windows::core::Error::from(E_FAIL).into())
-            }
-        }
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
     }
 
     pub fn is_running(&self) -> bool {
@@ -74,6 +59,11 @@ impl Drop for Stream {
 }
 
 pub(super) const RETRY: Duration = Duration::from_secs(1);
+/// Windows hands over sound every 10 ms and keeps 200 ms of it. Taking a few pieces at once wakes
+/// the processor less often.
+const GATHER: Duration = Duration::from_millis(30);
+/// A device can stop without a sign, such as when its sample rate changes.
+const CHECK_SILENT: Duration = Duration::from_secs(2);
 
 struct Endpoints {
     kind: AudioSourceKind,
@@ -123,10 +113,10 @@ struct Capture {
 }
 
 impl Capture {
-    fn drain(&mut self) -> windows::core::Result<()> {
+    fn drain(&mut self) -> windows::core::Result<bool> {
         match &mut self.client {
             Some(client) => client.drain(&mut self.scratch, self.sink.as_mut()),
-            None => Ok(()),
+            None => Ok(false),
         }
     }
 
@@ -189,41 +179,21 @@ impl Capture {
     }
 }
 
-fn run(
-    kind: AudioSourceKind,
-    device: AudioDevice,
-    sink: Box<dyn AudioSink>,
-    stop: &OwnedEvent,
-    started: Started,
-) {
+fn run(kind: AudioSourceKind, device: AudioDevice, sink: Box<dyn AudioSink>, stop: &OwnedEvent) {
     let _apartment = match Apartment::multi_threaded() {
         Ok(apartment) => apartment,
         Err(error) => {
-            let _ = started.send(Err(error.into()));
+            tracing::warn!(?kind, "recording without this sound: {error}");
             return;
         }
     };
-    let setup = Endpoints::new(kind, &device).and_then(|endpoints| {
-        let client = match endpoints.open(&device) {
-            Ok(client) => Some(client),
-            Err(AudioError::NoDefaultDevice | AudioError::DeviceUnavailable(_)) => None,
-            Err(error) => return Err(error),
-        };
-        Ok((endpoints, client))
-    });
-    let (mut endpoints, client) = match setup {
-        Ok(setup) => {
-            let _ = started.send(Ok(()));
-            setup
-        }
-        Err(error) => {
-            let _ = started.send(Err(error));
-            return;
-        }
+    let Some(mut endpoints) = wait_for_audio(kind, &device, stop) else {
+        return;
     };
-    if client.is_none() {
-        tracing::info!(?kind, "no audio device yet, waiting for one");
-    }
+    let client = endpoints
+        .open(&device)
+        .inspect_err(|error| tracing::warn!(?kind, "no sound yet, trying again: {error}"))
+        .ok();
     let mut capture = Capture {
         sink,
         client,
@@ -232,34 +202,34 @@ fn run(
     };
 
     let mut next_retry = Instant::now() + RETRY;
+    let mut gather = Gather::default();
     loop {
         let mut handles = [stop.handle(), endpoints.changed.handle(), HANDLE::default()];
         let count = match &capture.client {
-            Some(client) => {
+            Some(client) if !gather.resting() => {
                 handles[2] = client.ready();
                 3
             }
-            None => 2,
+            _ => 2,
         };
         let retrying = capture.client.is_none() || capture.switch_pending;
-        let timeout = if retrying {
-            let left = next_retry.saturating_duration_since(Instant::now());
-            u32::try_from(left.as_millis()).unwrap_or(INFINITE - 1)
-        } else {
-            INFINITE
-        };
+        let mut timeout = gather.timeout();
+        if retrying {
+            timeout = timeout.min(next_retry.saturating_duration_since(Instant::now()));
+        }
         match wait(&handles[..count], timeout) {
             Wait::Signaled(0) => return,
             Wait::Signaled(1) => {
                 capture.reconnect(&mut endpoints, &device);
                 next_retry = Instant::now() + RETRY;
             }
-            Wait::Timeout => {}
-            Wait::Signaled(_) => {
-                if let Err(error) = capture.drain() {
+            Wait::Timeout | Wait::Signaled(_) => {
+                let any = capture.drain().unwrap_or_else(|error| {
                     tracing::warn!(%error, "audio device stopped");
                     capture.lose();
-                }
+                    false
+                });
+                gather.rest_if(any);
             }
             Wait::Failed => {
                 tracing::error!("waiting for audio failed");
@@ -274,13 +244,59 @@ fn run(
     }
 }
 
+/// The audio service can still be starting when the user signs in. None when told to stop.
+fn wait_for_audio(
+    kind: AudioSourceKind,
+    device: &AudioDevice,
+    stop: &OwnedEvent,
+) -> Option<Endpoints> {
+    let mut warned = false;
+    loop {
+        match Endpoints::new(kind, device) {
+            Ok(endpoints) => return Some(endpoints),
+            Err(error) if !warned => {
+                tracing::warn!(?kind, "Windows has no sound yet, trying again: {error}");
+                warned = true;
+            }
+            Err(_) => {}
+        }
+        if !matches!(wait(&[stop.handle()], RETRY), Wait::Timeout) {
+            return None;
+        }
+    }
+}
+
+/// Lets sound pile up for a moment after it was taken.
+#[derive(Default)]
+pub(super) struct Gather {
+    until: Option<Instant>,
+}
+
+impl Gather {
+    pub fn resting(&self) -> bool {
+        self.until.is_some()
+    }
+
+    pub fn timeout(&self) -> Duration {
+        self.until.map_or(CHECK_SILENT, |until| {
+            until.saturating_duration_since(Instant::now())
+        })
+    }
+
+    /// Without sound, Windows says when there is some again.
+    pub fn rest_if(&mut self, any: bool) {
+        self.until = any.then(|| Instant::now() + GATHER);
+    }
+}
+
 pub(super) enum Wait {
     Signaled(usize),
     Timeout,
     Failed,
 }
 
-pub(super) fn wait(handles: &[HANDLE], timeout: u32) -> Wait {
+pub(super) fn wait(handles: &[HANDLE], timeout: Duration) -> Wait {
+    let timeout = u32::try_from(timeout.as_millis()).unwrap_or(INFINITE - 1);
     let result = unsafe { WaitForMultipleObjects(handles, false, timeout) };
     if result == WAIT_TIMEOUT {
         return Wait::Timeout;

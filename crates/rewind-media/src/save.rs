@@ -3,25 +3,39 @@ use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::thread::JoinHandle;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use rewind_core::audio::AudioFormat;
 use rewind_core::banner::SaveFailure;
 use rewind_core::buffer::Clip;
-use rewind_core::naming::CLIP_EXTENSION;
+use rewind_core::naming::{CLIP_EXTENSION, MAX_NAME_NUMBER, numbered};
+use rewind_core::place::rename_new;
+use rewind_core::unfinished::saving_path;
 use rsmpeg::ffi;
 
 use crate::encoder::VideoFormat;
-use crate::mux::{MuxError, write_mp4_on};
+use crate::mux::{MuxError, Pace, write_mp4_on};
 
-const MAX_SUFFIX: u32 = 1_000;
+/// A drive can need a moment, such as to wake up.
+const TRY_AGAIN_AFTER: Duration = Duration::from_secs(1);
 
 pub struct SaveRequest {
     pub clip: Clip<Arc<VideoFormat>>,
     pub audio_format: AudioFormat,
     pub dir: PathBuf,
+    /// Where the clip goes when it cannot be saved in `dir`, best place first.
+    pub rescue_dirs: Vec<PathBuf>,
     pub stem: String,
+}
+
+#[derive(Debug)]
+pub struct Saved {
+    pub path: PathBuf,
+    /// Why the clip is in one of the rescue folders.
+    pub rescued: Option<SaveFailure>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -40,6 +54,14 @@ const ERROR_HANDLE_DISK_FULL: i32 = 39;
 const ERROR_DISK_FULL: i32 = 112;
 
 impl SaveError {
+    fn is_about_the_folder(&self) -> bool {
+        matches!(self, Self::Io(_) | Self::Mux(MuxError::Ffmpeg(_)))
+    }
+
+    fn can_pass(&self) -> bool {
+        self.is_about_the_folder() && self.failure() != SaveFailure::DiskFull
+    }
+
     pub fn failure(&self) -> SaveFailure {
         let disk_full = match self {
             Self::Io(error) => {
@@ -62,7 +84,7 @@ impl SaveError {
     }
 }
 
-pub type SaveDone = Box<dyn FnOnce(Result<PathBuf, SaveError>) + Send>;
+pub type SaveDone = Box<dyn FnOnce(Result<Saved, SaveError>) + Send>;
 
 /// Saves clips one at a time on its own thread. Dropping it finishes the queued saves first.
 pub const SAVER_THREAD: &str = "clip-saver";
@@ -70,26 +92,35 @@ pub const SAVER_THREAD: &str = "clip-saver";
 pub struct Saver {
     jobs: Option<Sender<(SaveRequest, SaveDone)>>,
     worker: Option<JoinHandle<()>>,
+    /// Clips after the one that is being saved.
+    waiting: Arc<AtomicUsize>,
 }
 
 impl Saver {
     pub fn start(on_thread_start: impl Fn() + Send + Sync + 'static) -> io::Result<Self> {
         let (jobs, queue) = channel::<(SaveRequest, SaveDone)>();
-        let worker = std::thread::Builder::new()
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let still_waiting = Arc::clone(&waiting);
+        let worker = thread::Builder::new()
             .name(SAVER_THREAD.to_owned())
             .spawn(move || {
                 on_thread_start();
+                let pace = Pace {
+                    on_thread_start: &on_thread_start,
+                    hurry: &|| still_waiting.load(Ordering::Relaxed) > 0,
+                };
                 for (request, done) in queue {
-                    let result = panic::catch_unwind(AssertUnwindSafe(|| {
-                        save_on(&request, &on_thread_start)
-                    }))
-                    .unwrap_or(Err(SaveError::Crashed));
+                    still_waiting.fetch_sub(1, Ordering::Relaxed);
+                    let result =
+                        panic::catch_unwind(AssertUnwindSafe(|| save_or_rescue(&request, pace)))
+                            .unwrap_or(Err(SaveError::Crashed));
                     done(result);
                 }
             })?;
         Ok(Self {
             jobs: Some(jobs),
             worker: Some(worker),
+            waiting,
         })
     }
 
@@ -97,6 +128,7 @@ impl Saver {
         let Some(jobs) = &self.jobs else {
             return done(Err(SaveError::Stopped));
         };
+        self.waiting.fetch_add(1, Ordering::Relaxed);
         if let Err(rejected) = jobs.send((request, done)) {
             (rejected.0.1)(Err(SaveError::Stopped));
         }
@@ -112,24 +144,51 @@ impl Drop for Saver {
     }
 }
 
-pub fn save_now(request: &SaveRequest) -> Result<PathBuf, SaveError> {
-    save_on(request, &|| {})
+pub fn save_now(request: &SaveRequest) -> Result<Saved, SaveError> {
+    save_or_rescue(request, Pace::default())
 }
 
-fn save_on(
-    request: &SaveRequest,
-    on_thread_start: &(dyn Fn() + Sync),
-) -> Result<PathBuf, SaveError> {
-    fs::create_dir_all(&request.dir)?;
-    let (partial, target) = reserve(&request.dir, &request.stem)?;
-    let written = write_mp4_on(
-        &partial,
-        &request.clip,
-        request.audio_format,
-        on_thread_start,
-    )
-    .map_err(SaveError::from)
-    .and_then(|()| finish(&partial, &target));
+fn save_or_rescue(request: &SaveRequest, pace: Pace<'_>) -> Result<Saved, SaveError> {
+    let save = |dir: &Path| save_in(dir, request, pace);
+    let result = match save(&request.dir) {
+        Err(error) if error.can_pass() => {
+            tracing::warn!(dir = %request.dir.display(), "trying to save again: {error}");
+            thread::sleep(TRY_AGAIN_AFTER);
+            save(&request.dir)
+        }
+        result => result,
+    };
+    let error = match result {
+        Ok(path) => {
+            return Ok(Saved {
+                path,
+                rescued: None,
+            });
+        }
+        Err(error) if error.is_about_the_folder() => error,
+        Err(error) => return Err(error),
+    };
+    for dir in &request.rescue_dirs {
+        tracing::warn!(dir = %dir.display(), "saving in another folder: {error}");
+        match save(dir) {
+            Ok(path) => {
+                return Ok(Saved {
+                    path,
+                    rescued: Some(error.failure()),
+                });
+            }
+            Err(error) => tracing::warn!(dir = %dir.display(), "cannot save there either: {error}"),
+        }
+    }
+    Err(error)
+}
+
+fn save_in(dir: &Path, request: &SaveRequest, pace: Pace<'_>) -> Result<PathBuf, SaveError> {
+    fs::create_dir_all(dir)?;
+    let (partial, target) = reserve(dir, &request.stem)?;
+    let written = write_mp4_on(&partial, &request.clip, request.audio_format, pace)
+        .map_err(SaveError::from)
+        .and_then(|()| finish(&partial, &target));
     if let Err(error) = written {
         let _ = fs::remove_file(&partial);
         return Err(error);
@@ -138,21 +197,14 @@ fn save_on(
 }
 
 fn finish(partial: &Path, target: &Path) -> Result<(), SaveError> {
-    if target.exists() {
-        return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
-    }
-    fs::rename(partial, target)?;
-    Ok(())
+    Ok(rename_new(partial, target)?)
 }
 
 fn reserve(dir: &Path, stem: &str) -> io::Result<(PathBuf, PathBuf)> {
-    for number in 1..=MAX_SUFFIX {
-        let name = match number {
-            1 => stem.to_owned(),
-            n => format!("{stem} ({n})"),
-        };
+    for number in 1..=MAX_NAME_NUMBER {
+        let name = numbered(stem, number);
         let target = dir.join(format!("{name}.{CLIP_EXTENSION}"));
-        let partial = dir.join(format!("{name}.{CLIP_EXTENSION}.part"));
+        let partial = saving_path(&target);
         if target.exists() {
             continue;
         }
@@ -215,10 +267,11 @@ mod tests {
                 }),
                 video: Vec::new(),
                 audio: Vec::new(),
-                window: std::time::Duration::from_secs(45),
+                window: Duration::from_secs(45),
             },
             audio_format: AudioFormat::STANDARD,
             dir: dir.to_owned(),
+            rescue_dirs: Vec::new(),
             stem: "Rewind 2026-12-11 10-00-00".to_owned(),
         }
     }
@@ -228,7 +281,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (first_part, first) = reserve(dir.path(), "a").unwrap();
         let (_, second) = reserve(dir.path(), "a").unwrap();
-        assert_eq!(first_part.file_name().unwrap(), "a.mp4.part");
+        assert_eq!(first_part.file_name().unwrap(), "a.mp4.saving");
         assert_eq!(first.file_name().unwrap(), "a.mp4");
         assert_eq!(second.file_name().unwrap(), "a (2).mp4");
         fs::write(dir.path().join("b.mp4"), b"clip").unwrap();
@@ -239,7 +292,7 @@ mod tests {
     #[test]
     fn finishing_never_replaces_a_clip() {
         let dir = tempfile::tempdir().unwrap();
-        let partial = dir.path().join("a.mp4.part");
+        let partial = dir.path().join("a.mp4.saving");
         let target = dir.path().join("a.mp4");
         fs::write(&partial, b"new").unwrap();
         fs::write(&target, b"old").unwrap();

@@ -9,11 +9,13 @@ pub(super) struct Backend {
     pub codec: VideoCodec,
     pub ten_bit: bool,
     pub b_frames: Option<i32>,
+    /// Whether Rewind sets the most bits a second.
+    pub limited: bool,
     pub options: &'static [(&'static CStr, &'static CStr)],
 }
 
 const NVENC_OPTIONS: &[(&CStr, &CStr)] = &[
-    (c"preset", c"p5"),
+    (c"preset", c"p3"),
     (c"tune", c"hq"),
     (c"rc", c"vbr"),
     (c"cq", c"18"),
@@ -40,6 +42,7 @@ const NVIDIA: &[Backend] = &[
         codec: VideoCodec::Av1,
         ten_bit: true,
         b_frames: Some(0),
+        limited: true,
         options: NVENC_OPTIONS,
     },
     Backend {
@@ -47,6 +50,7 @@ const NVIDIA: &[Backend] = &[
         codec: VideoCodec::Hevc,
         ten_bit: true,
         b_frames: Some(0),
+        limited: true,
         options: NVENC_OPTIONS,
     },
 ];
@@ -57,6 +61,7 @@ const AMD: &[Backend] = &[
         codec: VideoCodec::Av1,
         ten_bit: false,
         b_frames: None,
+        limited: false,
         options: AMF_OPTIONS,
     },
     Backend {
@@ -64,6 +69,7 @@ const AMD: &[Backend] = &[
         codec: VideoCodec::Hevc,
         ten_bit: false,
         b_frames: None,
+        limited: false,
         options: AMF_OPTIONS,
     },
 ];

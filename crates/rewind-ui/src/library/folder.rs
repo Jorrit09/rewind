@@ -15,6 +15,7 @@ use slint::{ComponentHandle, Weak};
 
 use super::Request;
 use super::backfill::wait_while_gaming;
+use super::rescued;
 use crate::format::short_folder;
 use crate::ui::{App, FolderProblem, FolderState, Preferences};
 
@@ -51,7 +52,9 @@ pub struct ClipsFolder {
     app: Weak<App>,
     requests: Sender<Request>,
     root: PathBuf,
-    _watch: Option<FileWatch>,
+    watch: Option<FileWatch>,
+    /// None until the first look.
+    there: Option<bool>,
     picking: bool,
     picked: Option<PathBuf>,
     moving: Option<Arc<AtomicBool>>,
@@ -79,7 +82,8 @@ impl ClipsFolder {
             app,
             requests,
             root: PathBuf::new(),
-            _watch: None,
+            watch: None,
+            there: None,
             picking: false,
             picked: None,
             moving: None,
@@ -237,18 +241,49 @@ impl ClipsFolder {
 
     fn set_root(&mut self, root: PathBuf) {
         self.root = root;
-        if let Err(error) = fs::create_dir_all(&self.root) {
-            tracing::warn!(folder = %self.root.display(), "cannot create the clips folder: {error}");
+        self.watch = None;
+        self.there = None;
+        let shown = short_folder(&self.root, TITLE_ROOM);
+        self.with_settings(move |settings| settings.set_folder(shown.into()));
+    }
+
+    pub fn missing(&self) -> bool {
+        self.there == Some(false)
+    }
+
+    /// Looks whether the folder is there and says whether that is new. A folder that
+    /// had clips is not made again, as it may be on a drive that is not connected.
+    pub fn look(&mut self, library: Option<&Library>) -> bool {
+        let there = self.root.is_dir() || (library.is_some_and(is_empty) && self.create());
+        if self.there.replace(there) == Some(there) {
+            return false;
         }
+        if there {
+            self.watch = self.start_watching();
+            rescued::bring_home(&self.app, &self.root);
+        } else {
+            tracing::warn!(folder = %self.root.display(), "the clips folder is not there");
+            self.watch = None;
+        }
+        there
+    }
+
+    fn create(&self) -> bool {
+        fs::create_dir_all(&self.root)
+            .inspect_err(|error| {
+                tracing::debug!(folder = %self.root.display(), "cannot create the clips folder: {error}");
+            })
+            .is_ok()
+    }
+
+    fn start_watching(&self) -> Option<FileWatch> {
         let requests = self.requests.clone();
         let changed = Box::new(move || {
             let _ = requests.send(Request::Refresh);
         });
-        self._watch = FileWatch::folder(&self.root, changed)
+        FileWatch::folder(&self.root, changed)
             .inspect_err(|error| tracing::warn!("cannot watch the clips folder: {error}"))
-            .ok();
-        let shown = short_folder(&self.root, TITLE_ROOM);
-        self.with_settings(move |settings| settings.set_folder(shown.into()));
+            .ok()
     }
 
     fn start_moving(&mut self, from: PathBuf) {
@@ -340,6 +375,10 @@ impl ClipsFolder {
             .app
             .upgrade_in_event_loop(move |app| change(&app.global::<Preferences>()));
     }
+}
+
+fn is_empty(library: &Library) -> bool {
+    library.totals().is_ok_and(|totals| totals.clips == 0)
 }
 
 /// Moves the clips and tries the ones that stay behind a few times more.

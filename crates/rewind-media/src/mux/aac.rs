@@ -6,6 +6,7 @@ use rsmpeg::ffi;
 
 use super::MuxError;
 use crate::channel_layout;
+use crate::codec::receive_packets;
 
 const BIT_RATE: i64 = 320_000;
 
@@ -70,11 +71,8 @@ pub(super) fn encode(
 }
 
 fn drain(context: &mut AVCodecContext, packets: &mut Vec<AVPacket>) -> Result<(), MuxError> {
-    loop {
-        match context.receive_packet() {
-            Ok(packet) => packets.push(packet),
-            Err(RsmpegError::EncoderDrainError | RsmpegError::EncoderFlushedError) => return Ok(()),
-            Err(error) => return Err(error.into()),
-        }
-    }
+    receive_packets(context, |packet, _| {
+        packets.push(packet);
+        Ok(())
+    })
 }

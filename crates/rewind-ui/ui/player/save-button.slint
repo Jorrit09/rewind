@@ -5,9 +5,9 @@ import { Playback, PlayerPopover } from "playback.slint";
 // Opens the choice between a new clip and replacing this one.
 export component SaveButton inherits Rectangle {
     width: content.preferred-width;
-    height: Theme.player-button-size;
+    height: Theme.control-height;
     border-radius: Theme.radius-md;
-    background: area.has-hover || Playback.popover == PlayerPopover.save ? Theme.on-close : Theme.text;
+    background: area.pressed ? Theme.text-pressed : area.has-hover || Playback.popover == PlayerPopover.save ? Theme.text-hover : Theme.text;
     opacity: Playback.can-save ? 1 : Theme.disabled-opacity;
     accessible-role: button;
     accessible-label: label.text;
@@ -49,6 +49,8 @@ export component SaveButton inherits Rectangle {
 
     area := PressArea {
         enabled: Playback.can-save;
+        ring-gap: Theme.focus-gap;
+        open: Playback.popover == PlayerPopover.save;
         clicked => { root.choose(); }
     }
 }
