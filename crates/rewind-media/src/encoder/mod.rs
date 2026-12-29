@@ -1,6 +1,7 @@
 mod backend;
 pub(crate) mod d3d11;
 mod ffmpeg;
+mod rate;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,6 +30,8 @@ pub struct VideoFormat {
 pub struct EncoderSettings {
     pub fps: u32,
     pub keyframe_interval: Duration,
+    /// How much of the recording stays in memory.
+    pub window: Duration,
 }
 
 impl Default for EncoderSettings {
@@ -36,6 +39,7 @@ impl Default for EncoderSettings {
         Self {
             fps: 60,
             keyframe_interval: Duration::from_secs(1),
+            window: Duration::from_secs(45),
         }
     }
 }

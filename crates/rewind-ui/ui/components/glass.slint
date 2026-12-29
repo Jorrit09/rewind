@@ -1,13 +1,20 @@
 import { Theme } from "../theme.slint";
 
-// The surface of everything that floats over the clips.
+// The surface of a large panel over the app, such as the settings.
 export component Glass inherits Rectangle {
-    background: Theme.glass;
+    background: Theme.dialog;
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
     backdrop-blur: Theme.glass-blur;
-    drop-shadow-color: Theme.glass-shadow;
+    drop-shadow-color: Theme.surface-shadow;
     drop-shadow-blur: Theme.space-24;
     drop-shadow-offset-y: Theme.space-8;
+}
+
+// The surface of a menu, a list or a message. Nothing shows through it, so its text is
+// readable on any clip.
+export component Solid inherits Glass {
+    background: Theme.list;
+    backdrop-blur: 0;
 }

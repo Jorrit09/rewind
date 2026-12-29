@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { TextButton } from "../components/text-button.slint";
+import { Card } from "card.slint";
 import { Preferences } from "preferences.slint";
 import { SettingRow } from "setting-row.slint";
 
@@ -10,12 +11,8 @@ export component AboutPage inherits VerticalLayout {
     alignment: start;
     spacing: Theme.space-16;
 
-    Rectangle {
+    Card {
         height: Theme.version-tile-height;
-        border-radius: Theme.radius-lg;
-        border-width: 1px;
-        border-color: Theme.selected;
-        background: Theme.hover;
 
         HorizontalLayout {
             padding-left: Theme.space-24;

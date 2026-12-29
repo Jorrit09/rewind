@@ -45,7 +45,7 @@ impl InstalledPrograms {
 
     /// The name of the program whose folder holds `exe`. A folder that several programs
     /// share, like a launcher with more than one game, names none of them.
-    pub fn name_for(&self, exe: &Path) -> Option<&str> {
+    pub(crate) fn name_for(&self, exe: &Path) -> Option<&str> {
         let exe = PathKey::new(exe);
         let deepest = self
             .programs

@@ -7,7 +7,7 @@ use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_ESCAPE, VK_F4, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL,
-    VK_RMENU, VK_RSHIFT, VK_RWIN, VK_TAB,
+    VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_TAB,
 };
 use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -110,6 +110,10 @@ impl Listening {
                 };
             }
             VK_TAB | VK_F4 if self.held.alt => return Action::Pass,
+            // To go to a button and press it, also while this waits for a key.
+            VK_TAB | VK_RETURN if !self.held.ctrl && !self.held.alt && !self.held.win => {
+                return Action::Pass;
+            }
             _ if self.pressed.is_some_and(|(key, _)| key == vk) => return Action::Take,
             _ => {
                 self.pressed = Some((vk, self.press(vk, extended)));
@@ -245,6 +249,18 @@ mod tests {
         keys.on_key(VK_LMENU, false, true);
         assert_eq!(pressed(&mut keys, VK_TAB, false), None);
         assert_eq!(pressed(&mut keys, VK_F4, false), None);
+    }
+
+    #[test]
+    fn the_buttons_still_work_with_the_keyboard() {
+        let mut keys = listening();
+        assert_eq!(pressed(&mut keys, VK_TAB, false), None);
+        assert_eq!(pressed(&mut keys, VK_RETURN, false), None);
+        keys.on_key(VK_LSHIFT, false, true);
+        assert_eq!(pressed(&mut keys, VK_TAB, false), None);
+        keys.on_key(VK_LSHIFT, false, false);
+        keys.on_key(VK_LCONTROL, false, true);
+        assert!(pressed(&mut keys, VK_RETURN, false).is_some());
     }
 
     #[test]

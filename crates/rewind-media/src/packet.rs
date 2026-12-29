@@ -1,6 +1,6 @@
 use std::ptr;
 
-use rsmpeg::avcodec::AVPacket;
+use rsmpeg::avcodec::{AVCodecParameters, AVPacket};
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
@@ -29,6 +29,42 @@ pub(crate) fn prefixed(packet: &AVPacket, header: &[u8]) -> Result<AVPacket, Rsm
     whole.set_duration(packet.duration);
     whole.set_flags(packet.flags);
     Ok(whole)
+}
+
+/// How a video has to be turned before it is shown, as phones store it.
+pub(crate) fn display_matrix(codecpar: &ffi::AVCodecParameters) -> Option<&[u8]> {
+    let data = unsafe {
+        ffi::av_packet_side_data_get(
+            codecpar.coded_side_data,
+            codecpar.nb_coded_side_data,
+            ffi::AV_PKT_DATA_DISPLAYMATRIX,
+        )
+        .as_ref()
+    }?;
+    (data.size >= 9 * size_of::<i32>())
+        .then(|| unsafe { std::slice::from_raw_parts(data.data, data.size) })
+}
+
+pub(crate) fn copy_display_matrix(
+    from: &ffi::AVCodecParameters,
+    to: &mut AVCodecParameters,
+) -> Result<(), RsmpegError> {
+    let Some(matrix) = display_matrix(from) else {
+        return Ok(());
+    };
+    unsafe {
+        let to = &mut *to.as_mut_ptr();
+        let new = ffi::av_packet_side_data_new(
+            &mut to.coded_side_data,
+            &mut to.nb_coded_side_data,
+            ffi::AV_PKT_DATA_DISPLAYMATRIX,
+            matrix.len(),
+            0,
+        );
+        let new = new.as_ref().ok_or_else(no_memory)?;
+        ptr::copy_nonoverlapping(matrix.as_ptr(), new.data, matrix.len());
+    }
+    Ok(())
 }
 
 pub(crate) fn extradata(codecpar: &ffi::AVCodecParameters) -> &[u8] {

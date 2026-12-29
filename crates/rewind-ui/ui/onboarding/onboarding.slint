@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { Layer } from "../components/layer.slint";
 import { NumberField } from "../components/number-field.slint";
 import { Preferences, HotkeyProblem } from "../settings/preferences.slint";
 import { Opener } from "../components/drop-list.slint";
@@ -23,19 +24,18 @@ export component Onboarding inherits Rectangle {
     property <Page> page: GraphicsCard.unsupported ? Page.unsupported : Page.welcome;
     property <bool> typing-length;
     property <OpenList> open-list;
-    property <Opener> list-opener;
     property <bool> has-hotkey: Preferences.hotkey.length > 0;
 
     // An open list has the focus itself.
     function take-focus() {
         if root.open-list == OpenList.none {
-            keys.focus();
+            layer.take-focus();
         }
     }
 
     // Moves the focus first, so a number that is being typed is kept.
     function show(page: Page) {
-        keys.focus();
+        layer.take-focus();
         root.page = page;
         if page == Page.key {
             Preferences.keep-listening();
@@ -52,13 +52,13 @@ export component Onboarding inherits Rectangle {
                 root.show(Page.clips);
             }
         } else {
-            keys.focus();
+            layer.take-focus();
             root.finished();
         }
     }
 
     init => {
-        keys.focus();
+        layer.take-focus();
         if root.page != Page.unsupported {
             root.started();
         }
@@ -67,12 +67,16 @@ export component Onboarding inherits Rectangle {
 
     // Keeps the app underneath out of reach.
     TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                layer.take-focus();
+            }
+        }
         scroll-event(event) => { accept }
     }
 
-    keys := FocusScope {
-        focus-on-click: true;
-        key-pressed(event) => {
+    layer := Layer {
+        key(event) => {
             if event.text == Key.Return && !event.repeat {
                 root.next();
             }
@@ -115,7 +119,7 @@ export component Onboarding inherits Rectangle {
             width: root.width;
             height: root.height;
             current: root.page == Page.key;
-            title: @tr("Choose your clip key");
+            title: @tr("Choose your hotkey");
             text: Preferences.hotkey-problem == HotkeyProblem.taken ? @tr("{} is used by another app. Press a different key.", Preferences.problem-key)
                 : HotkeyText.problem != "" ? HotkeyText.problem
                 : root.has-hotkey ? @tr("Press another key to change it.")
@@ -178,8 +182,7 @@ export component Onboarding inherits Rectangle {
                         MicrophoneControl {
                             list-open: root.open-list == OpenList.microphones;
                             open-list(opener) => {
-                                root.list-opener = opener;
-                                root.open-list = OpenList.microphones;
+                                lists.show(OpenList.microphones, opener);
                             }
                         }
                     }
@@ -217,11 +220,10 @@ export component Onboarding inherits Rectangle {
             }
         }
 
-        Lists {
+        lists := Lists {
             width: root.width;
             height: root.height;
             open <=> root.open-list;
-            opener: root.list-opener;
         }
     }
 }

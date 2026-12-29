@@ -25,9 +25,10 @@ pub fn report_name(time: LocalTime) -> String {
     format!("{}.txt", clip_stem("crash", time))
 }
 
-pub fn report(version: &str, uptime: Duration, what: &str, backtrace: &str) -> String {
+/// `calls` are places in the programs, which the debug files of that version turn into lines of code.
+pub fn report(program: &str, version: &str, uptime: Duration, what: &str, calls: &str) -> String {
     format!(
-        "Rewind {version} crashed after {} s\n\n{what}\n\n{backtrace}\n",
+        "{program} {version} crashed after {} s\n\n{what}\n\n{calls}\n",
         uptime.as_secs()
     )
 }
@@ -68,7 +69,13 @@ mod tests {
             second: 5,
         };
         assert_eq!(report_name(time), "crash 2026-12-12 11-40-05.txt");
-        let text = report("0.2.0", Duration::from_secs(61), "panicked at x", "trace");
+        let text = report(
+            "Rewind",
+            "0.2.0",
+            Duration::from_secs(61),
+            "panicked at x",
+            "trace",
+        );
         assert!(text.starts_with("Rewind 0.2.0 crashed after 61 s"));
         assert!(text.contains("panicked at x") && text.contains("trace"));
     }

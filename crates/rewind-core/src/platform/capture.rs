@@ -33,6 +33,7 @@ pub enum CaptureTarget {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureOptions {
+    /// `None` gives every frame that the monitor shows.
     pub max_fps: Option<u32>,
     pub cursor: bool,
 }

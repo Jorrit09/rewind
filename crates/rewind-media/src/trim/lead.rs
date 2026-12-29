@@ -7,10 +7,9 @@ use rsmpeg::ffi;
 
 use super::plan::{Plan, is_key};
 use super::{TrimError, header};
+use crate::codec::encoder::{self, Choice, Picture};
+use crate::codec::{Converter, DecodeOn, decoder, gpu, receive_packets};
 use crate::packet;
-use crate::shrink::decode::{self, Converter};
-use crate::shrink::encoder::{self, Choice, Picture};
-use crate::shrink::gpu;
 use crate::source;
 
 /// The start of a piece, encoded again up to the first keyframe that can be copied.
@@ -62,7 +61,10 @@ impl Lead {
                 frames.as_ref().map(|(_, frames)| frames),
                 std::slice::from_ref(choice),
             )?;
-            let decoder = decode::open(&codecpar, plan.time_base, frames.as_ref())?;
+            let on = frames
+                .as_ref()
+                .map_or(DecodeOn::Processor(c"1"), DecodeOn::Frames);
+            let decoder = decoder(&codecpar, plan.time_base, on)?;
             (
                 frames,
                 decoder,
@@ -119,13 +121,10 @@ impl Lead {
 }
 
 fn receive(encoder: &mut AVCodecContext, packets: &mut Vec<AVPacket>) -> Result<(), TrimError> {
-    loop {
-        match encoder.receive_packet() {
-            Ok(packet) => packets.push(packet),
-            Err(RsmpegError::EncoderDrainError | RsmpegError::EncoderFlushedError) => return Ok(()),
-            Err(error) => return Err(error.into()),
-        }
-    }
+    receive_packets(encoder, |packet, _| {
+        packets.push(packet);
+        Ok(())
+    })
 }
 
 /// Makes the new packets fit in front of the copied ones.

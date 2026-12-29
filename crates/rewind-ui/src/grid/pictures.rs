@@ -8,7 +8,7 @@ use image::ImageFormat;
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
 
 /// Decoded pictures kept for scrolling back; a poster takes about 700 KB, a hover strip 1.7 MB.
-const KEEP: usize = 48;
+const KEEP: usize = 96;
 const DECODER_THREAD: &str = "pictures";
 
 pub type Decoded = Option<SharedPixelBuffer<Rgb8Pixel>>;

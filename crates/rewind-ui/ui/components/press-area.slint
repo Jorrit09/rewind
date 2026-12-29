@@ -1,14 +1,91 @@
+import { Theme } from "../theme.slint";
+
+export global KeyFocus {
+    // Tab went to something, and a line shows around it.
+    in-out property <bool> shown;
+}
+
 // Takes the keyboard focus on press, so a text field that is being edited elsewhere closes.
+// Tab stops at it too, and Enter or Space then does what a click does.
 export component PressArea inherits TouchArea {
+    in property <bool> tab-stop: true;
+    in property <length> radius: Theme.radius-md;
+    // Room between the edge and the line, for what is as light as the line itself.
+    in property <length> ring-gap;
+    // Off for what shows it in its own way, with `focused`.
+    in property <bool> ring: true;
+    // What has to be in view with it above and below, in a list that scrolls.
+    in property <length> room-above;
+    in property <length> room-below;
+    out property <bool> focused;
+    // What it opened is open. When that closes after a key opened it, the focus comes back here.
+    in property <bool> open;
+    in property <bool> returns: true;
+    property <bool> by-key;
+    // The keys that do something else here, while it has the focus.
+    callback key(string) -> EventResult;
+
+    // Without a size of its own, so a press never scrolls what is under the pointer.
     sink := FocusScope {
         width: 0;
         height: 0;
         focus-on-click: false;
+        focus-on-tab-navigation: false;
+    }
+    stop := FocusScope {
+        y: -root.room-above;
+        height: parent.height + root.room-above + root.room-below;
+        enabled: root.enabled && root.tab-stop;
+        focus-on-click: false;
+
+        focus-gained(reason) => {
+            root.focused = true;
+            KeyFocus.shown = true;
+        }
+        focus-lost(reason) => {
+            root.focused = false;
+            KeyFocus.shown = false;
+        }
+        key-pressed(event) => {
+            if root.key(event.text) == EventResult.accept {
+                root.by-key = root.open;
+                return accept;
+            }
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat {
+                    root.clicked();
+                    root.by-key = root.open;
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+    if root.focused && root.ring: Rectangle {
+        x: -root.ring-gap;
+        y: -root.ring-gap;
+        width: parent.width + 2 * root.ring-gap;
+        height: parent.height + 2 * root.ring-gap;
+        border-radius: root.radius + root.ring-gap;
+        border-width: Theme.focus-line;
+        border-color: Theme.accent;
     }
 
     // For who handles `pointer-event` itself, which replaces the one here.
     public function take-focus() {
+        root.by-key = false;
+        // Something that had it can be gone without a word.
+        KeyFocus.shown = false;
         sink.focus();
+    }
+
+    changed open => {
+        if !root.open {
+            if root.by-key && root.returns {
+                stop.focus();
+            }
+            root.by-key = false;
+        }
     }
 
     pointer-event(event) => {

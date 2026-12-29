@@ -31,7 +31,7 @@ CREATE INDEX clips_recorded ON clips (recorded_ms DESC);
 CREATE INDEX clips_game ON clips (game, recorded_ms DESC);
 ";
 
-/// Favorites of clips folders that are not in use, or not moved to yet.
+/// Favorites of clips that are not there now: in another clips folder, or gone for a while.
 const KEPT_FAVORITES: &str = "
 CREATE TABLE IF NOT EXISTS kept_favorites (
     root TEXT NOT NULL,
@@ -49,6 +49,7 @@ pub struct Index {
 pub struct Stored {
     pub size: u64,
     pub modified_ms: i64,
+    pub recorded_ms: i64,
     pub favorite: bool,
 }
 
@@ -78,6 +79,14 @@ impl Index {
         let version: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version != SCHEMA_VERSION {
             let tx = db.unchecked_transaction()?;
+            tx.execute_batch(KEPT_FAVORITES)?;
+            // Fails for an index without favorites, such as a new one.
+            let _ = tx.execute(
+                "INSERT OR IGNORE INTO kept_favorites (root, path)
+                 SELECT meta.value, clips.path FROM clips, meta
+                 WHERE meta.key = ?1 AND clips.favorite = 1",
+                [ROOT_KEY],
+            );
             tx.execute_batch("DROP TABLE IF EXISTS clips; DROP TABLE IF EXISTS meta;")?;
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -85,6 +94,25 @@ impl Index {
         }
         db.execute_batch(KEPT_FAVORITES)?;
         Ok(Self { db })
+    }
+
+    /// Reads the whole file, as damage shows only where it is read.
+    pub fn check(&self) -> rusqlite::Result<()> {
+        let found: String = self
+            .db
+            .query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
+        if found == "ok" {
+            return Ok(());
+        }
+        let damaged = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT);
+        Err(rusqlite::Error::SqliteFailure(damaged, Some(found)))
+    }
+
+    /// Writes a copy of the index to a file that does not exist yet.
+    pub fn copy_to(&self, file: &Path) -> rusqlite::Result<()> {
+        self.db
+            .execute("VACUUM INTO ?1", [file.to_string_lossy()])
+            .map(|_| ())
     }
 
     pub fn root(&self) -> rusqlite::Result<Option<String>> {
@@ -146,14 +174,15 @@ impl Index {
     pub fn stored(&self) -> rusqlite::Result<Vec<(String, Stored)>> {
         let mut statement = self
             .db
-            .prepare_cached("SELECT path, size, modified_ms, favorite FROM clips")?;
+            .prepare_cached("SELECT path, size, modified_ms, recorded_ms, favorite FROM clips")?;
         let rows = statement.query_map([], |row| {
             Ok((
                 row.get(0)?,
                 Stored {
                     size: row.get(1)?,
                     modified_ms: row.get(2)?,
-                    favorite: row.get(3)?,
+                    recorded_ms: row.get(3)?,
+                    favorite: row.get(4)?,
                 },
             ))
         })?;
@@ -219,6 +248,12 @@ impl Index {
         Ok(changed > 0)
     }
 
+    pub fn remove_clip(&self, path: &str) -> rusqlite::Result<()> {
+        self.db
+            .execute("DELETE FROM clips WHERE path = ?1", [path])
+            .map(|_| ())
+    }
+
     pub fn move_clip(&self, from: &str, to: &str, name: &str) -> rusqlite::Result<()> {
         self.db.execute(
             "UPDATE clips SET path = ?2, name = ?3 WHERE path = ?1",
@@ -232,6 +267,14 @@ fn set_meta(db: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
     db.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
         params![key, value],
+    )?;
+    Ok(())
+}
+
+pub fn keep_favorite(tx: &Transaction<'_>, root: &str, path: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO kept_favorites (root, path) VALUES (?1, ?2)",
+        params![root, path],
     )?;
     Ok(())
 }

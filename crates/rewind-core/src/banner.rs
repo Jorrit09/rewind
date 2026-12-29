@@ -1,8 +1,12 @@
+use std::path::Path;
 use std::time::Duration;
 
 const SAVED: &str = "Clip saved";
 const NOT_SAVED: &str = "Clip not saved";
 const DISK_FULL: &str = "Disk is full. Free up space and try again.";
+const CLIPS_DISK_FULL: &str = "The disk with your clips is full";
+const CLIPS_FOLDER_FAILED: &str = "Your clips folder can't be used";
+const SAVED_IN: &str = "Clip saved in";
 const FAILED: &str = "Something went wrong. The log has the details.";
 const NOTHING_YET: &str = "Nothing recorded yet";
 const STARTING: &str = "Rewind is still starting the recording.";
@@ -60,6 +64,17 @@ impl BannerMessage {
         Self::failure(NOT_SAVED, detail)
     }
 
+    /// The clip is in `folder` because of what went wrong in the clips folder.
+    pub fn saved_elsewhere(failure: SaveFailure, folder: &Path) -> Self {
+        let why = match failure {
+            SaveFailure::DiskFull => CLIPS_DISK_FULL,
+            SaveFailure::Other => CLIPS_FOLDER_FAILED,
+        };
+        let parts: Vec<_> = folder.iter().map(|part| part.to_string_lossy()).collect();
+        let place = parts[parts.len().saturating_sub(2)..].join("\\");
+        Self::setup(why, &format!("{SAVED_IN} {place}"))
+    }
+
     pub fn nothing_recorded() -> Self {
         Self::failure(NOTHING_YET, STARTING)
     }
@@ -110,7 +125,7 @@ impl BannerMessage {
     }
 }
 
-pub fn length_text(length: Duration) -> String {
+pub(crate) fn length_text(length: Duration) -> String {
     let seconds = length.as_secs_f64().round() as u64;
     match (seconds / 60, seconds % 60) {
         (0, s) => format!("{s} s"),
@@ -150,6 +165,10 @@ mod tests {
         assert_eq!(full.kind, BannerKind::Failed);
         assert_eq!(full.title, "Clip not saved");
         assert!(full.detail.starts_with("Disk is full"));
+        let folder = Path::new("C:\\Users\\Me\\Videos\\Rescued");
+        let elsewhere = BannerMessage::saved_elsewhere(SaveFailure::DiskFull, folder);
+        assert_eq!(elsewhere.kind, BannerKind::Setup);
+        assert_eq!(elsewhere.detail, "Clip saved in Videos\\Rescued");
         assert_eq!(BannerMessage::nothing_recorded().kind, BannerKind::Failed);
         assert_eq!(BannerMessage::paused().title, "Recording is paused");
     }

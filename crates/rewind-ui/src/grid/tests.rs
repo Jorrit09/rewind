@@ -231,3 +231,31 @@ fn only_a_grid_with_clips_has_a_sticky_heading() {
     assert_eq!(grid(Vec::new()).sticky().kind, CARD_ROW);
     assert_eq!(grid(vec![card(on(21))]).sticky().kind, TODAY);
 }
+
+#[test]
+fn only_rows_that_the_list_shows_are_kept() {
+    let grid = grid(vec![named(on(21), "a.mp4"), named(on(20), "b.mp4")]);
+    let shown = grid.row_data(1).unwrap();
+    drop(grid.row_data(3).unwrap());
+    assert!(grid.model_of_row(1).is_some());
+    assert!(grid.model_of_row(3).is_none());
+    grid.set_title("a.mp4", "new");
+    assert_eq!(shown.cards.row_data(0).unwrap().title, "new");
+    grid.set_title("b.mp4", "other");
+    assert_eq!(
+        grid.row_data(3).unwrap().cards.row_data(0).unwrap().title,
+        "other"
+    );
+}
+
+#[test]
+fn every_copy_of_a_clip_gets_its_picture() {
+    let grid = grid(vec![named(on(21), "a.mp4"), named(on(20), "a copy.mp4")]);
+    let rows = [grid.row_data(1).unwrap(), grid.row_data(3).unwrap()];
+    let poster = grid.at_place(0).unwrap().poster;
+    let picture = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(16, 9);
+    grid.picture_arrived(poster, Some(picture));
+    for row in rows {
+        assert_eq!(row.cards.row_data(0).unwrap().poster.size().width, 16);
+    }
+}

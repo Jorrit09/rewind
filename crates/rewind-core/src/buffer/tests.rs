@@ -378,3 +378,41 @@ fn a_still_screen_keeps_the_clip_as_long_as_the_sound() {
     assert_eq!(clip.end(), Some(sound_end));
     assert_eq!(clip.duration(), Duration::from_secs(4));
 }
+
+#[test]
+fn a_new_encoder_with_the_same_format_goes_on_with_the_clip() {
+    let mut buffer = buffer(10);
+    push_frames(&mut buffer, 0..2 * GOP + 5);
+    buffer.start_segment("1080p");
+    assert_eq!(buffer.snapshot().unwrap().video.len() as u64, 2 * GOP + 5);
+
+    buffer.push_video(delta(2 * GOP + 6)).unwrap();
+    push_frames(&mut buffer, 3 * GOP..4 * GOP);
+    let clip = buffer.snapshot().unwrap();
+    assert_eq!(clip.first_frame(), Some(frame_at(0)));
+    assert_eq!(clip.end(), Some(frame_at(4 * GOP)));
+    assert_eq!(clip.video.len() as u64, 3 * GOP + 5);
+    assert!(clip.video[2 * GOP as usize + 5].keyframe);
+}
+
+#[test]
+fn a_new_encoder_with_another_format_starts_a_new_clip() {
+    let mut buffer = buffer(10);
+    push_frames(&mut buffer, 0..GOP);
+    buffer.start_segment("1440p");
+    assert!(buffer.snapshot().is_none());
+    push_frames(&mut buffer, GOP..2 * GOP);
+    let clip = buffer.snapshot().unwrap();
+    assert_eq!(clip.config, "1440p");
+    assert_eq!(clip.first_frame(), Some(frame_at(GOP)));
+}
+
+#[test]
+fn a_long_break_leaves_nothing_of_what_was_before_it() {
+    let mut buffer = buffer(2);
+    push_frames(&mut buffer, 0..GOP);
+    buffer.start_segment("1080p");
+    push_frames(&mut buffer, 10 * GOP..11 * GOP);
+    let clip = buffer.snapshot().unwrap();
+    assert_eq!(clip.first_frame(), Some(frame_at(10 * GOP)));
+}

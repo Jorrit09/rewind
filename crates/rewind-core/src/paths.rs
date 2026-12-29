@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::naming::CLIP_EXTENSION;
 
 const APP_DIR: &str = "Rewind";
+const RESCUE_DIR: &str = "Rewind rescued clips";
 const CONFIG_FILE: &str = "config.toml";
 const LOGS_DIR: &str = "logs";
 const SHRINK_QUEUE_FILE: &str = "shrink-queue.toml";
@@ -18,7 +19,7 @@ pub fn local_data_dir() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(std::env::temp_dir)
 }
 
-pub fn app_data_dir() -> PathBuf {
+pub(crate) fn app_data_dir() -> PathBuf {
     local_data_dir().join(APP_DIR)
 }
 
@@ -59,6 +60,16 @@ pub fn default_output_dir() -> PathBuf {
         || app_data_dir().join("Clips"),
         |videos| videos.join(APP_DIR),
     )
+}
+
+/// Where clips go, best place first, while they cannot be saved in the clips folder. Windows can
+/// keep programs out of the videos folder, so there is one outside it too.
+pub fn rescue_dirs() -> Vec<PathBuf> {
+    [dirs::video_dir(), dirs::home_dir()]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join(RESCUE_DIR))
+        .collect()
 }
 
 /// Removes everything Rewind keeps for this user except the folders in `keep` and any

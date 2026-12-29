@@ -1,0 +1,27 @@
+import { Theme } from "../theme.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { Preferences } from "../settings/preferences.slint";
+
+export enum ClipsProblem { none, folder-missing, list-unavailable }
+
+// Takes the place of the clips while Rewind cannot get to them.
+export component ClipsProblemState inherits EmptyState {
+    in property <ClipsProblem> problem;
+
+    title: root.problem == ClipsProblem.folder-missing ? @tr("Your clips folder is missing") : @tr("Rewind can't open your list of clips");
+    text: root.problem == ClipsProblem.folder-missing
+        ? @tr("Rewind can't find {}.\nYour clips show up again when it is back. New ones wait in your Videos folder until then.", Preferences.folder)
+        : @tr("Another program may be using it. Your clips show up as soon as it opens.");
+    button: root.problem == ClipsProblem.folder-missing ? @tr("Open settings") : "";
+    duration: "";
+
+    Image {
+        x: root.card-center - self.width / 2;
+        y: (root.card-top + root.card-bottom - self.height) / 2;
+        width: Theme.header-icon-size;
+        height: self.width;
+        source: @image-url("../icons/folder.svg");
+        colorize: Theme.muted;
+        accessible-role: none;
+    }
+}

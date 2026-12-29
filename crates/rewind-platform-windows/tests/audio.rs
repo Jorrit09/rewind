@@ -168,31 +168,22 @@ fn lists_devices_with_one_default() {
 
 #[test]
 #[ignore = "needs audio devices"]
-fn chosen_devices_are_checked() {
+fn a_missing_device_is_waited_for() {
     let mut audio = WasapiAudio::default();
-    let unknown = AudioDevice::Id("{0.0.0.00000000}.{not-a-device}".to_owned());
-    let result = audio.start(
-        AudioSourceKind::SystemOutput,
-        &unknown,
-        Box::new(|_: AudioEvent<'_>| {}),
-    );
-    assert!(
-        matches!(result, Err(AudioError::DeviceNotFound(_))),
-        "{result:?}"
-    );
-
+    let mut missing = vec!["{0.0.0.00000000}.{not-a-device}".to_owned()];
     let microphones = audio.devices(AudioSourceKind::Microphone).unwrap();
-    if let Some(microphone) = microphones.first() {
-        let wrong_kind = AudioDevice::Id(microphone.id.clone());
-        let result = audio.start(
+    missing.extend(microphones.first().map(|microphone| microphone.id.clone()));
+    for id in missing {
+        let started = Instant::now();
+        let events = start(
+            &mut audio,
             AudioSourceKind::SystemOutput,
-            &wrong_kind,
-            Box::new(|_: AudioEvent<'_>| {}),
+            &AudioDevice::Id(id),
         );
-        assert!(
-            matches!(result, Err(AudioError::DeviceNotFound(_))),
-            "{result:?}"
-        );
+        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(collect(&events, Duration::from_millis(1500)).is_empty());
+        assert!(audio.is_running());
+        audio.stop();
     }
 
     let speakers = audio.devices(AudioSourceKind::SystemOutput).unwrap();

@@ -18,7 +18,7 @@ impl AudioFormat {
         channels: 2,
     };
 
-    pub fn frames_to_ticks(self, frames: u64) -> u64 {
+    pub(crate) fn frames_to_ticks(self, frames: u64) -> u64 {
         frames.saturating_mul(TICKS_PER_SECOND) / u64::from(self.sample_rate.max(1))
     }
 

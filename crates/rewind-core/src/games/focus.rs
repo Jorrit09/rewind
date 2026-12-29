@@ -20,6 +20,10 @@ impl FocusHistory {
         }
     }
 
+    pub fn set_keep(&mut self, keep: Duration) {
+        self.keep = keep;
+    }
+
     pub fn focus(&mut self, game: Option<Game>, at: Timestamp) {
         if let Some((previous, from)) = self.current.take() {
             self.past.push_back((previous, from, at));

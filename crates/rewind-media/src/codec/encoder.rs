@@ -3,10 +3,10 @@ use std::ffi::CStr;
 use rsmpeg::avcodec::{AVCodec, AVCodecContext};
 use rsmpeg::avformat::AVStreamRef;
 use rsmpeg::avutil::AVHWFramesContext;
+use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
-use super::{ShrinkError, gpu};
-use crate::open::open_with;
+use super::{gpu, missing_encoder, open_with};
 
 const MAX_FPS: i32 = 240;
 const FALLBACK_FPS: f64 = 60.0;
@@ -18,33 +18,6 @@ pub(crate) struct Choice {
     pub pixel_format: ffi::AVPixelFormat,
     pub options: &'static [(&'static CStr, &'static CStr)],
 }
-
-/// AV1 on the graphics card where it can, which keeps the processor free, otherwise SVT-AV1 on
-/// the processor. Both lose little on game footage.
-/// Without `maxrate`, NVENC caps the bitrate at the lowest AV1 level that fits the picture and `cq` does nothing.
-pub(crate) const SMALL: &[Choice] = &[
-    Choice {
-        name: c"av1_nvenc",
-        cuda: true,
-        pixel_format: ffi::AV_PIX_FMT_P010LE,
-        options: &[
-            (c"preset", c"p3"),
-            (c"tune", c"hq"),
-            (c"rc", c"vbr"),
-            (c"cq", c"35"),
-            (c"maxrate", c"300M"),
-            (c"rc-lookahead", c"32"),
-            (c"lookahead_level", c"1"),
-            (c"highbitdepth", c"1"),
-        ],
-    },
-    Choice {
-        name: c"libsvtav1",
-        cuda: false,
-        pixel_format: ffi::AV_PIX_FMT_YUV420P10LE,
-        options: &[(c"crf", c"38"), (c"preset", c"8")],
-    },
-];
 
 /// What the encoder needs to know about the video it gets.
 pub(crate) struct Picture {
@@ -99,8 +72,8 @@ pub(crate) fn open(
     picture: &Picture,
     gpu: Option<&AVHWFramesContext>,
     choices: &[Choice],
-) -> Result<(AVCodecContext, ffi::AVPixelFormat), ShrinkError> {
-    let mut last_error = ShrinkError::MissingCodec("encoder for this video");
+) -> Result<(AVCodecContext, ffi::AVPixelFormat), RsmpegError> {
+    let mut last_error = missing_encoder();
     for choice in choices {
         if choice.cuda != gpu.is_some() && !(choice.cuda && gpu::cuda_available()) {
             continue;
@@ -127,7 +100,7 @@ fn open_one(
     choice: &Choice,
     picture: &Picture,
     gpu: Option<&AVHWFramesContext>,
-) -> Result<(AVCodecContext, ffi::AVPixelFormat), ShrinkError> {
+) -> Result<(AVCodecContext, ffi::AVPixelFormat), RsmpegError> {
     let mut encoder = AVCodecContext::new(codec);
     encoder.set_width(picture.width);
     encoder.set_height(picture.height);

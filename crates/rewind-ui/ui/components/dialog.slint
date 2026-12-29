@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Glass } from "glass.slint";
+import { Layer } from "layer.slint";
 
 // A panel with a title over the app. Covers the window, so a click anywhere else closes it.
 export component Dialog inherits Rectangle {
@@ -18,7 +19,7 @@ export component Dialog inherits Rectangle {
 
     changed shown => {
         if root.shown {
-            keys.focus();
+            layer.take-focus();
         }
     }
 
@@ -31,9 +32,8 @@ export component Dialog inherits Rectangle {
         scroll-event(event) => { accept }
     }
 
-    keys := FocusScope {
-        focus-on-click: false;
-        key-pressed(event) => {
+    layer := Layer {
+        key(event) => {
             if event.text == Key.Escape || event.text == Key.Return {
                 root.shown = false;
             }
@@ -67,7 +67,7 @@ export component Dialog inherits Rectangle {
                     }
                     Text {
                         text: root.caption;
-                        color: Theme.glass-muted;
+                        color: Theme.muted;
                         font-size: Theme.caption-size;
                     }
                 }

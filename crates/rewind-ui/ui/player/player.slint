@@ -23,13 +23,14 @@ component Header inherits HorizontalLayout {
         alignment: center;
 
         IconButton {
-            size: Theme.player-button-size;
+            size: Theme.control-height;
             icon: @image-url("../icons/chevron-left.svg");
             label: @tr("Back to the clips");
             clicked => { Playback.leave(); }
         }
     }
     PressArea {
+        tab-stop: false;
         horizontal-stretch: 1;
         double-clicked => { root.renaming = true; }
 
@@ -60,8 +61,12 @@ component Header inherits HorizontalLayout {
                     label: Playback.clip.favorite ? @tr("Remove from favorites") : @tr("Add to favorites");
                     clicked => { root.set-favorite(!Playback.clip.favorite); }
                 }
+                // Its text is in the place of the title.
                 if root.renaming: RenameField {
-                    width: parent.width;
+                    x: -Theme.field-padding;
+                    width: parent.width + Theme.field-padding;
+                    text-size: Theme.heading-size;
+                    weight: Theme.semibold;
                     y: (parent.height - self.height) / 2;
                     text: Playback.clip.title;
                     accepted(name) => {
@@ -88,17 +93,17 @@ component Header inherits HorizontalLayout {
             spacing: Theme.space-4;
 
             if Playback.trimming: TextButton {
-                height: Theme.player-button-size;
                 text: @tr("Cancel");
                 quiet: true;
                 clicked => { Playback.stop-trimming(); }
             }
             if Playback.trimming: SaveButton { }
             IconButton {
-                size: Theme.player-button-size;
+                size: Theme.control-height;
                 icon: @image-url("../icons/more.svg");
                 label: @tr("More");
                 open: root.menu-open;
+                returns: !root.renaming;
                 clicked => {
                     root.open-menu({
                         x: self.absolute-position.x + self.width,
@@ -123,8 +128,9 @@ export component Player inherits Rectangle {
     property <length> room: self.width - 2 * Theme.space-24;
     property <length> video-top: Theme.player-header-top + Theme.player-header-height + Theme.player-gap;
     property <length> most-height: self.height - self.video-top - Theme.player-bar-height - 2 * Theme.player-bar-gap;
-    property <length> video-height: min(self.most-height, self.room / Playback.aspect);
-    property <length> left-over: self.most-height - self.video-height;
+    // Goes by a usual video, so the bar does not move from one clip to the next.
+    property <length> usual-height: min(self.most-height, self.room * 9 / 16);
+    property <length> left-over: self.most-height - self.usual-height;
     property <length> bar-gap: min(Theme.player-bar-gap-max, Theme.player-bar-gap + self.left-over / 2);
     property <length> bar-top: self.height - self.bar-gap - Theme.player-bar-height;
 

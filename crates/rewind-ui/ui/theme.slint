@@ -9,8 +9,8 @@ export global Theme {
     out property <color> field-focus-border: #ffffff47;
     out property <color> selection: #ffffff29;
     out property <color> text: #ededed;
-    out property <color> muted: #8f8f8f;
-    out property <color> faint: #606060;
+    out property <color> muted: #a8a8a8;
+    out property <color> faint: #8f8f8f;
     out property <color> accent: #a7e3c4;
     out property <color> accent-soft: #a7e3c41f;
     out property <color> accent-hover: #a7e3c43a;
@@ -24,9 +24,7 @@ export global Theme {
     out property <color> close-pressed: #b3271a;
     out property <color> on-close: #ffffff;
     out property <color> meter: #8f8f8fcc;
-    out property <color> glass: #0e0e0e73;
-    out property <color> glass-muted: #ffffffa6;
-    out property <color> glass-shadow: #00000040;
+    out property <color> surface-shadow: #00000040;
     out property <color> overlay: #00000099;
     out property <color> overlay-hover: #292929d9;
     out property <color> dialog: #0e0e0ed1;
@@ -46,6 +44,8 @@ export global Theme {
     out property <color> dock: #0e0e0e99;
     out property <color> choice: #ffffff1f;
     out property <color> on-text: #0b0b0b;
+    out property <color> text-hover: #ffffff;
+    out property <color> text-pressed: #c8c8c8;
     out property <color> hint-poster-start: #383838;
     out property <color> hint-poster-end: #1d1d1d;
     out property <float> hint-back-opacity: 0.7;
@@ -79,7 +79,6 @@ export global Theme {
     out property <length> caption-size: 12px;
     out property <length> caption-line: 16px;
     out property <length> monogram-size: 9px;
-    out property <int> regular: 400;
     out property <int> medium: 500;
     out property <int> semibold: 600;
 
@@ -97,6 +96,10 @@ export global Theme {
     out property <length> meter-height: 3px;
     out property <length> small-icon-size: 14px;
     out property <length> card-min-width: 300px;
+    // As wide as the pictures of the clips, in pixels of the screen.
+    out property <float> poster-pixels: 640;
+    out property <length> card-room-above: 40px;
+    out property <length> card-room-below: 120px;
     out property <length> grid-gap: 16px;
     // The first day's row, drawn by the sticky heading; a list loses its place on a row without height.
     out property <length> hidden-row-height: 1px;
@@ -104,8 +107,7 @@ export global Theme {
     out property <length> scroll-thumb-min: 32px;
     out property <length> scroll-fade-length: 32px;
     out property <length> glass-blur: 24px;
-    out property <length> menu-width: 200px;
-    out property <length> menu-item-height: 30px;
+    out property <length> menu-width: 224px;
     out property <length> dialog-width: 440px;
     out property <length> toast-poster-width: 64px;
     out property <length> toast-text-width: 280px;
@@ -125,26 +127,26 @@ export global Theme {
     out property <length> header-tile-size: 44px;
     out property <length> header-icon-size: 24px;
     out property <length> header-monogram-size: 13px;
-    out property <length> button-padding-y: 7px;
     out property <length> settings-width: 1040px;
     out property <length> settings-height: 600px;
     out property <length> settings-title-height: 26px;
     out property <length> settings-row-height: 60px;
     out property <length> fact-row-height: 72px;
+    out property <length> narrow-tile-width: 240px;
     out property <length> tile-height: 284px;
     out property <length> tile-title-y: 168px;
     out property <length> tile-caption-y: 188px;
     out property <length> tile-control-y: 226px;
     out property <length> control-height: 32px;
     out property <length> select-width: 240px;
-    out property <length> list-padding: 5px;
+    out property <length> list-padding: 4px;
     out property <length> list-row-height: 32px;
     out property <length> list-tall-row-height: 46px;
-    out property <length> list-header-height: 30px;
+    out property <length> list-header-height: 32px;
     out property <length> list-max-rows-height: 230px;
-    out property <length> clips-tile-height: 232px;
+    out property <length> clips-tile-height: 228px;
     out property <length> usage-bar-height: 8px;
-    out property <length> usage-bar-y: 92px;
+    out property <length> usage-bar-y: 88px;
     out property <length> size-bar-height: 20px;
     out property <length> programs-tile-height: 360px;
     out property <length> programs-list-width: 312px;
@@ -163,6 +165,8 @@ export global Theme {
     out property <length> number-size: 34px;
     // The font sits a bit high for the sake of small letters; digits alone go back by this share of their size.
     out property <float> digits-drop: 0.045;
+    out property <length> focus-line: 2px;
+    out property <length> focus-gap: 4px;
     out property <length> underline-height: 2px;
     out property <length> small-number-width: 40px;
     out property <length> screen-area-width: 200px;
@@ -188,7 +192,6 @@ export global Theme {
     out property <length> player-bar-gap-max: 36px;
     out property <length> player-bar-height: 36px;
     out property <length> player-bar-width: 1000px;
-    out property <length> player-button-size: 32px;
     out property <length> player-time-width: 32px;
     out property <length> player-minutes-time-width: 40px;
     out property <length> player-long-time-width: 56px;
@@ -221,6 +224,7 @@ export global Theme {
     out property <length> dock-max-width: 1024px;
     out property <length> dock-radius: 16px;
     out property <length> dock-margin: 28px;
+    out property <length> dock-height: root.player-bar-height + 2 * root.space-12;
     out property <length> shade-height: 120px;
     out property <int> max-columns: 6;
     out property <length> title-bar-height: 40px;
@@ -239,7 +243,7 @@ export global Theme {
     out property <length> popover-slide: 8px;
     out property <duration> toast-duration: 180ms;
     out property <duration> step-duration: 140ms;
-    out property <duration> onboarding-duration: 360ms;
+    out property <duration> onboarding-duration: 280ms;
     out property <duration> toast-time: 6s;
     out property <duration> controls-time: 2s;
     out property <float> on-video-muted: 0.8;

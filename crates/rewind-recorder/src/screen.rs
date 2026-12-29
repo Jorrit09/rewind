@@ -9,7 +9,7 @@ use rewind_platform_windows::{CaptureError, GpuFrame, WgcCapture};
 
 use crate::pipeline::Input;
 
-const FALLBACK_FPS: u32 = 60;
+pub const FALLBACK_FPS: u32 = 60;
 
 pub struct Screen {
     capture: WgcCapture,
@@ -18,7 +18,15 @@ pub struct Screen {
     inputs: Sender<Input>,
     session: u64,
     current: Option<MonitorInfo>,
+    rate: Rate,
     running: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rate {
+    fps: u32,
+    /// None when the monitor itself is not faster.
+    limit: Option<u32>,
 }
 
 impl Screen {
@@ -30,6 +38,7 @@ impl Screen {
             inputs,
             session: 0,
             current: None,
+            rate: Rate::of(fps, 0),
             running: false,
         }
     }
@@ -49,11 +58,11 @@ impl Screen {
         let Some(target) = choose_monitor(&self.choice, &monitors, game) else {
             return Ok(None);
         };
-        if self.running && Some(&target.id) == current {
+        let rate = Rate::of(self.fps, target.refresh_rate);
+        if self.running && Some(&target.id) == current && rate == self.rate {
             return Ok(None);
         }
-        let fps = self.frame_rate(target);
-        if let Err(error) = self.restart(target, fps) {
+        if let Err(error) = self.restart(target, rate) {
             self.current = None;
             return Err(error.to_string());
         }
@@ -61,11 +70,12 @@ impl Screen {
             monitor = %target.name,
             width = target.width,
             height = target.height,
-            fps,
+            fps = rate.fps,
             "capturing monitor"
         );
         self.current = Some(target.clone());
-        Ok(Some(fps))
+        self.rate = rate;
+        Ok(Some(rate.fps))
     }
 
     pub fn ended(&mut self, session: u64, reason: &str) {
@@ -104,15 +114,7 @@ impl Screen {
                 .is_none_or(|m| !self.choice.is_fixed_to(m))
     }
 
-    fn frame_rate(&self, monitor: &MonitorInfo) -> u32 {
-        match self.fps {
-            Fps::Fixed(fps) => fps,
-            Fps::Monitor if monitor.refresh_rate > 0 => monitor.refresh_rate,
-            Fps::Monitor => FALLBACK_FPS,
-        }
-    }
-
-    fn restart(&mut self, target: &MonitorInfo, fps: u32) -> Result<(), CaptureError> {
+    fn restart(&mut self, target: &MonitorInfo, rate: Rate) -> Result<(), CaptureError> {
         self.stop();
         self.session += 1;
         let session = self.session;
@@ -120,7 +122,7 @@ impl Screen {
         self.capture.start(
             &CaptureTarget::Monitor(target.id.clone()),
             CaptureOptions {
-                max_fps: Some(fps),
+                max_fps: rate.limit,
                 cursor: true,
             },
             Box::new(move |event| {
@@ -129,6 +131,19 @@ impl Screen {
         )?;
         self.running = true;
         Ok(())
+    }
+}
+
+impl Rate {
+    fn of(wanted: Fps, refresh_rate: u32) -> Self {
+        let fps = match wanted {
+            Fps::Fixed(fps) => fps,
+            Fps::Monitor if refresh_rate > 0 => refresh_rate,
+            Fps::Monitor => FALLBACK_FPS,
+        };
+        // A monitor is never exactly as fast as it says, so a limit at its own speed drops frames.
+        let limit = Some(fps).filter(|&fps| refresh_rate == 0 || fps < refresh_rate);
+        Self { fps, limit }
     }
 }
 
@@ -142,5 +157,22 @@ fn input(event: CaptureEvent<GpuFrame>, session: u64) -> Input {
         CaptureEvent::Lost(reason) => {
             Input::CaptureEnded(session, format!("screen capture lost: {reason}"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_refresh_rate_only_matters_when_it_changes_the_recording() {
+        let at = |refresh_rate| Rate::of(Fps::Monitor, refresh_rate);
+        assert_ne!(at(144), at(60));
+        assert_eq!(at(0).fps, FALLBACK_FPS);
+
+        let fixed = |refresh_rate| Rate::of(Fps::Fixed(60), refresh_rate);
+        assert_eq!(fixed(144), fixed(120));
+        assert_ne!(fixed(144), fixed(60));
+        assert_eq!(fixed(60).limit, None);
     }
 }

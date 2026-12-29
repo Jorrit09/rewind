@@ -1,9 +1,9 @@
 import { Theme } from "../theme.slint";
 import { Clock } from "clock.slint";
-import { Glass } from "glass.slint";
-import { PressArea } from "press-area.slint";
+import { Solid } from "glass.slint";
+import { TextButton } from "text-button.slint";
 
-export enum ToastKind { trashed, trash-failed, restore-failed, saved, trimmed, trim-failed }
+export enum ToastKind { trashed, trash-failed, restore-failed, saved, trimmed, trim-failed, list-restored, list-started-over, elsewhere, rename-failed, change-failed, not-shown }
 
 export struct ToastInfo {
     kind: ToastKind,
@@ -14,14 +14,15 @@ export struct ToastInfo {
     seconds: float,
 }
 
-// A short message about a clip that goes away by itself, but not while the pointer is on it.
-export component Toast inherits Glass {
+// A short message, mostly about a clip, that goes away by itself, but not while the pointer is on it.
+export component Toast inherits Solid {
     in property <ToastInfo> info;
     in-out property <bool> shown;
     callback undo(string);
     callback watch(string);
 
     property <bool> has-action: root.info.kind == ToastKind.trashed || root.info.kind == ToastKind.trimmed || root.info.kind == ToastKind.saved;
+    property <bool> list-repaired: root.info.kind == ToastKind.list-restored || root.info.kind == ToastKind.list-started-over;
 
     // How far below its place the toast still is while it slides in or out.
     out property <length> slide: (1 - root.presence) * Theme.space-16;
@@ -78,57 +79,35 @@ export component Toast inherits Glass {
 
             Text {
                 max-width: Theme.toast-text-width;
-                text: root.info.title;
+                text: root.list-repaired ? @tr("List of clips repaired") : root.info.title;
                 color: Theme.text;
                 font-weight: Theme.medium;
                 overflow: elide;
             }
             Text {
-                text: root.info.kind == ToastKind.trashed ? @tr("Moved to trash")
-                    : root.info.kind == ToastKind.trash-failed ? @tr("Could not be moved to trash")
+                text: root.info.kind == ToastKind.trashed ? @tr("Moved to the Recycle Bin")
+                    : root.info.kind == ToastKind.trash-failed ? @tr("Couldn't be moved to the Recycle Bin")
                     : root.info.kind == ToastKind.saved ? @tr("Saved as a new clip · {}", Clock.length(root.info.seconds))
                     : root.info.kind == ToastKind.trimmed ? @tr("Trimmed to {}", Clock.length(root.info.seconds))
-                    : root.info.kind == ToastKind.trim-failed ? @tr("Could not be trimmed")
-                    : @tr("Could not be restored, it is still in the Recycle Bin");
-                color: Theme.glass-muted;
+                    : root.info.kind == ToastKind.trim-failed ? @tr("Couldn't be trimmed")
+                    : root.info.kind == ToastKind.list-restored ? @tr("It was damaged, your favorites are still there")
+                    : root.info.kind == ToastKind.list-started-over ? @tr("It was damaged, your favorites couldn't be saved")
+                    : root.info.kind == ToastKind.rename-failed ? @tr("Couldn't be renamed, another program may have it open")
+                    : root.info.kind == ToastKind.change-failed ? @tr("Couldn't be saved as a favorite")
+                    : root.info.kind == ToastKind.not-shown ? @tr("Couldn't be opened in its folder")
+                    : root.info.kind == ToastKind.elsewhere ? @tr("Some clips are here and couldn't be moved to your clips folder")
+                    : @tr("Couldn't be restored, it is still in the Recycle Bin");
+                color: Theme.muted;
                 font-size: Theme.caption-size;
             }
         }
-        if root.has-action: HorizontalLayout {
-            spacing: Theme.space-8;
+        if root.has-action: VerticalLayout {
+            alignment: center;
 
-            VerticalLayout {
-                alignment: center;
-
-                Rectangle {
-                    width: 1px;
-                    height: Theme.space-20;
-                    background: Theme.border;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-
-                Rectangle {
-                    width: action-label.preferred-width + 2 * Theme.space-12;
-                    height: action-label.preferred-height + 2 * Theme.button-padding-y;
-                    border-radius: Theme.radius-md;
-                    background: root.action-hovered ? Theme.button-hover : transparent;
-                    animate background { duration: Theme.hover-duration; }
-                    accessible-role: button;
-                    accessible-label: action-label.text;
-                    accessible-action-default => { root.act(); }
-
-                    action-label := Text {
-                        text: root.info.kind == ToastKind.saved ? @tr("Watch") : @tr("Undo");
-                        color: Theme.text;
-                        font-weight: Theme.medium;
-                    }
-                    PressArea {
-                        changed has-hover => { root.action-hovered = self.has-hover; }
-                        clicked => { root.act(); }
-                    }
-                }
+            TextButton {
+                text: root.info.kind == ToastKind.saved ? @tr("Watch") : @tr("Undo");
+                changed hovered => { root.action-hovered = self.hovered; }
+                clicked => { root.act(); }
             }
         }
     }

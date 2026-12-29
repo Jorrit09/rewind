@@ -16,7 +16,11 @@ use windows::core::{HSTRING, Interface, Result, factory};
 
 use super::device::{RemovalWatch, create_for_monitor};
 use super::frames::{BUFFERS, Frames, PIXEL_FORMAT};
+use super::late::LateFrames;
 use super::texture::GpuFrame;
+
+/// Windows does not take less.
+const SHORTEST_INTERVAL: Duration = Duration::from_millis(1);
 
 const SESSION_CLASS: &str = "Windows.Graphics.Capture.GraphicsCaptureSession";
 
@@ -38,6 +42,7 @@ pub(super) struct Session {
     closed_token: i64,
     frames: Arc<Frames>,
     _removal: RemovalWatch,
+    _late_frames: Option<LateFrames>,
 }
 
 impl Session {
@@ -63,15 +68,21 @@ impl Session {
         let session = pool.CreateCaptureSession(&item)?;
         session.SetIsBorderRequired(false)?;
         session.SetIsCursorCaptureEnabled(options.cursor)?;
-        if let Some(interval) = update_interval(options.max_fps) {
-            if has_session_property("MinUpdateInterval") {
-                session.SetMinUpdateInterval(TimeSpan::from(interval))?;
-            } else {
-                tracing::debug!("this Windows version cannot cap the capture frame rate");
-            }
+        if has_session_property("MinUpdateInterval") {
+            session.SetMinUpdateInterval(TimeSpan::from(update_interval(options.max_fps)))?;
         }
 
-        let frames = Arc::new(Frames::new(sink, device.clone(), winrt_device, size)?);
+        let frames = Arc::new(Frames::new(
+            sink,
+            device.clone(),
+            winrt_device,
+            size,
+            options.max_fps,
+        )?);
+        let late_frames = options
+            .max_fps
+            .map(|_| LateFrames::start(frames.clone()))
+            .transpose()?;
         let frame_token = pool.FrameArrived(&TypedEventHandler::new({
             let frames = frames.clone();
             move |pool: windows::core::Ref<Direct3D11CaptureFramePool>, _| {
@@ -101,6 +112,7 @@ impl Session {
             closed_token,
             frames,
             _removal: removal,
+            _late_frames: late_frames,
         };
         session.session.StartCapture()?;
         Ok(session)
@@ -121,9 +133,12 @@ impl Drop for Session {
     }
 }
 
-fn update_interval(max_fps: Option<u32>) -> Option<Duration> {
-    let fps = max_fps.filter(|&fps| fps > 0)?;
-    Some(Duration::from_secs(1) / (fps + fps.div_ceil(10)))
+/// Windows rounds this up to whole refreshes, so it has to be much shorter than the time between the
+/// frames that are kept.
+fn update_interval(max_fps: Option<u32>) -> Duration {
+    max_fps.map_or(SHORTEST_INTERVAL, |fps| {
+        (Duration::from_secs(1) / fps.max(1) / 4).max(SHORTEST_INTERVAL)
+    })
 }
 
 #[cfg(test)]
@@ -131,11 +146,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frame_rate_cap_leaves_room_for_jitter() {
-        assert_eq!(update_interval(None), None);
-        assert_eq!(update_interval(Some(0)), None);
-        assert_eq!(update_interval(Some(60)), Some(Duration::from_secs(1) / 66));
-        assert_eq!(update_interval(Some(10)), Some(Duration::from_secs(1) / 11));
-        assert!(update_interval(Some(1)).is_some_and(|d| d < Duration::from_secs(1)));
+    fn windows_gives_more_frames_than_are_kept() {
+        assert_eq!(update_interval(None), SHORTEST_INTERVAL);
+        assert_eq!(update_interval(Some(0)), Duration::from_millis(250));
+        assert_eq!(update_interval(Some(50)), Duration::from_millis(5));
+        assert_eq!(update_interval(Some(500)), SHORTEST_INTERVAL);
     }
 }

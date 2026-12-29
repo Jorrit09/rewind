@@ -2,6 +2,7 @@ use std::mem::ManuallyDrop;
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
+use rewind_core::hdr::HdrCurve;
 use rewind_core::platform::{ColorMatrix, GpuPicture};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::{
@@ -11,23 +12,28 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
     D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
     D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
+    D3D11_VIDEO_PROCESSOR_ROTATION_90, D3D11_VIDEO_PROCESSOR_ROTATION_180,
+    D3D11_VIDEO_PROCESSOR_ROTATION_270, D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY,
     D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
     D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Device,
     ID3D11DeviceContext, ID3D11Texture2D, ID3D11VideoContext1, ID3D11VideoDevice,
     ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorOutputView,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_TYPE,
-    DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601, DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709,
-    DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601,
-    DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P2020,
-    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
+    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
+    DXGI_COLOR_SPACE_TYPE, DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601,
+    DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709, DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020,
+    DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
+    DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P2020, DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020,
+    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_RATIONAL,
+    DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice, IDXGIKeyedMutex, IDXGIResource};
 use windows::core::{Error, Interface, Result};
 
 use super::VideoDevice;
 use super::gl::{Gl, GlTexture, Loader, SharedDevice, SharedTexture};
+use super::hdr::HdrColors;
 use crate::capture::create_for_video;
 
 const HANDOVER_MS: u32 = 1_000;
@@ -48,12 +54,14 @@ pub struct VideoScreen {
     gl: Gl,
     shared: Option<Rc<SharedDevice>>,
     canvas: Option<Canvas>,
+    hdr: Option<(HdrCurve, Option<HdrColors>)>,
 }
 
 /// Everything made for one size of picture and one size on screen.
 struct Canvas {
     from: (u32, u32),
     to: (u32, u32),
+    hdr: bool,
     enumerator: ID3D11VideoProcessorEnumerator,
     processor: ID3D11VideoProcessor,
     view: ID3D11VideoProcessorOutputView,
@@ -90,7 +98,23 @@ impl VideoScreen {
             device,
             shared,
             canvas: None,
+            hdr: None,
         })
+    }
+
+    /// The colors for an HDR picture, or `None` to show it as a normal one.
+    fn colors(&mut self, curve: Option<HdrCurve>) {
+        let Some(curve) = curve else {
+            self.hdr = None;
+            return;
+        };
+        if self.hdr.as_ref().is_some_and(|(made, _)| *made == curve) {
+            return;
+        }
+        let colors = HdrColors::new(&self.device, curve)
+            .inspect_err(|error| tracing::warn!("cannot show HDR colors: {error}"))
+            .ok();
+        self.hdr = Some((curve, colors));
     }
 
     /// Draws `picture` at `width` x `height` and returns the texture it is in.
@@ -106,13 +130,24 @@ impl VideoScreen {
     ) -> Result<NonZeroU32> {
         let from = (picture.width, picture.height);
         let to = (width.max(1), height.max(1));
+        self.colors(picture.hdr);
+        let hdr = matches!(self.hdr, Some((_, Some(_))));
         let canvas = match self.canvas.take() {
-            Some(canvas) if canvas.from == from && canvas.to == to => canvas,
-            _ => self.canvas(from, to)?,
+            Some(canvas) if canvas.from == from && canvas.to == to && canvas.hdr == hdr => canvas,
+            _ => self.canvas(from, to, hdr)?,
         };
         let drawn = canvas.link.draw(&self.context, &canvas.target, to, || {
             self.blit(&canvas, picture)?;
             let _held = Held::take(&canvas.received)?;
+            if let Some((_, Some(colors))) = &self.hdr {
+                return colors.draw(
+                    &self.device,
+                    &self.context,
+                    &canvas.picture,
+                    &canvas.target,
+                    to,
+                );
+            }
             unsafe { self.context.CopyResource(&canvas.target, &canvas.picture) };
             Ok(())
         });
@@ -126,7 +161,7 @@ impl VideoScreen {
         self.canvas = None;
     }
 
-    fn canvas(&mut self, from: (u32, u32), to: (u32, u32)) -> Result<Canvas> {
+    fn canvas(&mut self, from: (u32, u32), to: (u32, u32), hdr: bool) -> Result<Canvas> {
         let content = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
             InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
             InputFrameRate: FRAME_RATE,
@@ -139,7 +174,7 @@ impl VideoScreen {
         };
         let enumerator = unsafe { self.video.CreateVideoProcessorEnumerator(&content) }?;
         let processor = unsafe { self.video.CreateVideoProcessor(&enumerator, 0) }?;
-        let surface = texture(&self.decoder, to, Use::Handover)?;
+        let surface = texture(&self.decoder, to, Use::Handover { hdr })?;
         let handle = unsafe { surface.cast::<IDXGIResource>()?.GetSharedHandle() }?;
         let mut picture: Option<ID3D11Texture2D> = None;
         unsafe { self.device.OpenSharedResource(handle, &mut picture) }?;
@@ -163,6 +198,7 @@ impl VideoScreen {
         Ok(Canvas {
             from,
             to,
+            hdr,
             enumerator,
             processor,
             link: self.link(&target, to)?,
@@ -228,10 +264,20 @@ impl VideoScreen {
         };
         let _held = Held::take(&canvas.drawn)?;
         let drawn = unsafe {
-            context.VideoProcessorSetStreamColorSpace1(processor, 0, color_space(picture));
+            let source = if canvas.hdr {
+                DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020
+            } else {
+                color_space(picture)
+            };
+            context.VideoProcessorSetStreamColorSpace1(processor, 0, source);
             context.VideoProcessorSetOutputColorSpace1(
                 processor,
-                DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
+                // Both sides alike, so the card leaves the colors for the table to change.
+                if canvas.hdr {
+                    DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+                } else {
+                    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
+                },
             );
             context.VideoProcessorSetStreamSourceRect(
                 processor,
@@ -244,6 +290,17 @@ impl VideoScreen {
                 0,
                 true,
                 Some(&raw const target_area),
+            );
+            context.VideoProcessorSetStreamRotation(
+                processor,
+                0,
+                picture.quarter_turns != 0,
+                match picture.quarter_turns {
+                    1 => D3D11_VIDEO_PROCESSOR_ROTATION_90,
+                    2 => D3D11_VIDEO_PROCESSOR_ROTATION_180,
+                    3 => D3D11_VIDEO_PROCESSOR_ROTATION_270,
+                    _ => D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY,
+                },
             );
             // Otherwise drivers may "improve" the colors.
             context.VideoProcessorSetStreamAutoProcessingMode(processor, 0, false);
@@ -288,8 +345,10 @@ impl Link {
 
 #[derive(PartialEq)]
 enum Use {
-    /// Goes from one device to the other.
-    Handover,
+    /// Goes from one device to the other. HDR needs finer steps between colors.
+    Handover {
+        hdr: bool,
+    },
     Drawn,
     Read,
 }
@@ -300,13 +359,17 @@ fn texture(
     purpose: Use,
 ) -> Result<ID3D11Texture2D> {
     let read = purpose == Use::Read;
+    let format: DXGI_FORMAT = match purpose {
+        Use::Handover { hdr: true } => DXGI_FORMAT_R10G10B10A2_UNORM,
+        _ => DXGI_FORMAT_B8G8R8A8_UNORM,
+    };
     let drawn = D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0;
     let desc = D3D11_TEXTURE2D_DESC {
         Width: width,
         Height: height,
         MipLevels: 1,
         ArraySize: 1,
-        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        Format: format,
         SampleDesc: DXGI_SAMPLE_DESC {
             Count: 1,
             Quality: 0,
@@ -322,7 +385,7 @@ fn texture(
         } else {
             0
         },
-        MiscFlags: if purpose == Use::Handover {
+        MiscFlags: if matches!(purpose, Use::Handover { .. }) {
             D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX.0 as u32
         } else {
             0

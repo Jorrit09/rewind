@@ -1,3 +1,4 @@
+mod colors;
 pub(crate) mod encode;
 mod picture;
 mod video;
@@ -14,7 +15,7 @@ use rewind_core::thumbnail::{
 use rsmpeg::avformat::AVFormatContextInput;
 use rsmpeg::error::RsmpegError;
 
-use crate::shrink::c_path;
+use crate::codec::c_path;
 use picture::Canvas;
 use video::Video;
 
@@ -39,7 +40,7 @@ pub fn make_thumbnails(clip: &Path, thumbnails: &Thumbnails) -> Result<(), Pictu
 }
 
 fn make(clip: &Path, thumbnails: &Thumbnails, on_gpu: bool) -> Result<(), PictureError> {
-    let path = c_path(clip).map_err(|_| PictureError::Path)?;
+    let path = c_path(clip).ok_or(PictureError::Path)?;
     let mut input = AVFormatContextInput::open(&path)?;
     let mut video = match Video::open(&input, on_gpu) {
         Err(_) if on_gpu => Video::open(&input, false)?,
@@ -64,9 +65,10 @@ fn make(clip: &Path, thumbnails: &Thumbnails, on_gpu: bool) -> Result<(), Pictur
         let Some(frame) = frame else {
             continue;
         };
-        strip.draw(&frame, slot)?;
+        let turns = video.quarter_turns();
+        strip.draw(&frame, slot, turns)?;
         if slot == STRIP_FRAMES / 2 || !poster.drawn() {
-            poster.draw(&frame, 0)?;
+            poster.draw(&frame, 0, turns)?;
         }
     }
     if !poster.drawn() {

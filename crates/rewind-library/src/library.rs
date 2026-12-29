@@ -5,8 +5,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::thread;
 
-use rewind_core::naming::{CLIP_EXTENSION, safe_name};
+use rewind_core::naming::{CLIP_EXTENSION, MAX_NAME_NUMBER, numbered, safe_name};
 
+use crate::backup::{self, Repair};
 use crate::clip::{Changes, Clip, Filter, GameSummary, Totals, VideoInfo};
 use crate::index::{self, Entry, Index, Stored};
 use crate::moving::move_file;
@@ -15,7 +16,6 @@ use crate::scan::{DiskClip, Scan, clip_name, full_path, relative_path, scan};
 
 const MAX_PROBE_THREADS: usize = 8;
 const RETRY_NEXT_TIME: i64 = -1;
-pub(crate) const MAX_NAME_NUMBER: u32 = 999;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
@@ -31,10 +31,20 @@ pub enum LibraryError {
     Database(#[from] rusqlite::Error),
 }
 
+impl LibraryError {
+    /// The index file itself is damaged; opening it again repairs it.
+    pub fn is_damage(&self) -> bool {
+        matches!(self, Self::Database(error) if backup::is_damage(error))
+    }
+}
+
 /// The clips in the clips folder, kept in a small index so the list is there at once.
 pub struct Library {
     root: PathBuf,
     index: Index,
+    /// None for an index in memory.
+    file: Option<PathBuf>,
+    repair: Option<Repair>,
 }
 
 impl Library {
@@ -42,15 +52,12 @@ impl Library {
         if let Some(folder) = index_file.parent() {
             fs::create_dir_all(folder)?;
         }
-        let index = match Index::open(index_file) {
-            Ok(index) => index,
-            Err(error) => {
-                tracing::warn!("rebuilding the library index: {error}");
-                remove_index(index_file);
-                Index::open(index_file)?
-            }
-        };
-        Self::with_index(index, root)
+        let (index, repair) = backup::open(index_file)?;
+        let mut library = Self::with_index(index, root)?;
+        library.file = Some(index_file.to_owned());
+        library.repair = repair;
+        library.back_up();
+        Ok(library)
     }
 
     pub fn in_memory(root: &Path) -> Result<Self, LibraryError> {
@@ -65,7 +72,21 @@ impl Library {
         Ok(Self {
             root: root.to_owned(),
             index,
+            file: None,
+            repair: None,
         })
+    }
+
+    /// Set when opening the index had to replace its file.
+    pub fn repair(&self) -> Option<Repair> {
+        self.repair
+    }
+
+    /// Favorites are the one thing in the index that the clips themselves cannot give back.
+    fn back_up(&self) {
+        if let Some(file) = &self.file {
+            backup::save(&self.index, file);
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -77,6 +98,7 @@ impl Library {
     pub fn change_root(&mut self, root: &Path, moving: bool) -> Result<(), LibraryError> {
         self.index.set_root(&root.to_string_lossy(), moving)?;
         self.root = root.to_owned();
+        self.back_up();
         Ok(())
     }
 
@@ -118,7 +140,11 @@ impl Library {
         for (path, clip) in &disk {
             match stored.get(path) {
                 None => fresh.push((path, clip, false)),
-                Some(old) if old.size != clip.size || old.modified_ms != clip.modified_ms => {
+                Some(old)
+                    if old.size != clip.size
+                        || old.modified_ms != clip.modified_ms
+                        || old.recorded_ms != clip.recorded_ms =>
+                {
                     updated += 1;
                     fresh.push((path, clip, old.favorite));
                 }
@@ -126,7 +152,7 @@ impl Library {
             }
         }
         let added = fresh.len() - updated;
-        keep_favorites_of_moved_clips(&mut fresh, &removed, &stored);
+        let gone = keep_favorites_of_moved_clips(&mut fresh, &removed, &stored);
 
         let root = self.root.to_string_lossy();
         let kept = self.index.kept_favorites(&root)?;
@@ -138,6 +164,9 @@ impl Library {
         let tx = self.index.transaction()?;
         for path in &removed {
             index::remove(&tx, path)?;
+        }
+        for path in gone {
+            index::keep_favorite(&tx, &root, path)?;
         }
         for ((path, clip, favorite), probed) in fresh.iter().zip(&videos) {
             let video = match probed {
@@ -186,10 +215,19 @@ impl Library {
             .relative(path)
             .ok_or_else(|| LibraryError::NotInLibrary(path.to_owned()))?;
         if self.index.set_favorite(&relative, favorite)? {
+            self.back_up();
             Ok(())
         } else {
             Err(LibraryError::NotInLibrary(path.to_owned()))
         }
+    }
+
+    /// Takes out a clip that was thrown away, so a new clip with its name starts afresh.
+    pub fn forget(&self, path: &Path) -> Result<(), LibraryError> {
+        if let Some(relative) = self.relative(path) {
+            self.index.remove_clip(&relative)?;
+        }
+        Ok(())
     }
 
     /// Renames the clip's file and returns its new path. Never replaces another clip: a name
@@ -216,6 +254,9 @@ impl Library {
                 }
             }
             self.index.move_clip(&relative, &target_relative, &name)?;
+            if entry.favorite {
+                self.back_up();
+            }
             return Ok(target);
         }
         Err(LibraryError::NameTaken(wanted))
@@ -251,21 +292,15 @@ impl Library {
     }
 }
 
-pub(crate) fn numbered(name: &str, number: u32) -> String {
-    if number == 1 {
-        name.to_owned()
-    } else {
-        format!("{name} ({number})")
-    }
-}
-
 /// A clip renamed or moved to another game folder outside Rewind shows up as one clip gone
-/// and one new clip with the same size and time; it keeps being a favorite.
-fn keep_favorites_of_moved_clips(
+/// and one new clip with the same size and time; it keeps being a favorite. Gives the
+/// favorites that are gone without such a new clip.
+fn keep_favorites_of_moved_clips<'a>(
     fresh: &mut [(&String, &DiskClip, bool)],
-    removed: &[&String],
+    removed: &[&'a String],
     stored: &HashMap<String, Stored>,
-) {
+) -> Vec<&'a String> {
+    let mut gone = Vec::new();
     for path in removed {
         let Some(old) = stored.get(*path).filter(|old| old.favorite) else {
             continue;
@@ -275,8 +310,11 @@ fn keep_favorites_of_moved_clips(
             .filter(|(_, clip, _)| clip.size == old.size && clip.modified_ms == old.modified_ms);
         if let (Some(moved), None) = (matches.next(), matches.next()) {
             moved.2 = true;
+        } else {
+            gone.push(*path);
         }
     }
+    gone
 }
 
 #[derive(Clone)]
@@ -315,14 +353,6 @@ fn probe_all(root: &Path, fresh: &[(&String, &DiskClip, bool)]) -> Vec<Probed> {
         }
     });
     results.into_inner().unwrap_or_default()
-}
-
-fn remove_index(index_file: &Path) {
-    for suffix in ["", "-wal", "-shm"] {
-        let mut name = index_file.as_os_str().to_owned();
-        name.push(suffix);
-        let _ = fs::remove_file(PathBuf::from(name));
-    }
 }
 
 fn probe_logged(path: &Path) -> Probed {

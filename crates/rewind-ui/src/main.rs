@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod crash;
 mod format;
 #[cfg(windows)]
 mod frame;
@@ -21,12 +23,19 @@ mod whats_new;
 
 use std::process::ExitCode;
 #[cfg(windows)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use rewind_core::status::APP_INSTANCE;
 use rewind_core::{config, log, paths};
+#[cfg(windows)]
+use rewind_platform_windows::{InstanceLock, show_running_app, single_instance};
 use slint::ComponentHandle;
+
+#[cfg(windows)]
+const WAIT_FOR_CLOSING_APP: Duration = Duration::from_secs(70);
+#[cfg(windows)]
+const LOOK_AGAIN_AFTER: Duration = Duration::from_millis(100);
 
 mod ui {
     #![allow(
@@ -42,6 +51,8 @@ use ui::App;
 
 fn main() -> ExitCode {
     let _log_guard = log::init(&paths::logs_dir(), "ui").ok();
+    #[cfg(windows)]
+    crash::install();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "ui starting");
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -52,12 +63,24 @@ fn main() -> ExitCode {
     }
 }
 
+/// None when another app is open, which then comes to the front. One that is still starting has
+/// no window yet, and one that is closing may still save something.
+#[cfg(windows)]
+fn only_app() -> Result<Option<InstanceLock>, String> {
+    let claim = |wait| single_instance(APP_INSTANCE, wait).map_err(|error| error.to_string());
+    let give_up = Instant::now() + WAIT_FOR_CLOSING_APP;
+    let mut lock = claim(Duration::ZERO)?;
+    while lock.is_none() && !show_running_app() && Instant::now() < give_up {
+        lock = claim(LOOK_AGAIN_AFTER)?;
+    }
+    Ok(lock)
+}
+
 fn run() -> Result<(), slint::PlatformError> {
     #[cfg(windows)]
-    let _instance = match rewind_platform_windows::single_instance(APP_INSTANCE, Duration::ZERO) {
+    let _instance = match only_app() {
         Ok(None) => {
             tracing::info!("the app is already open");
-            rewind_platform_windows::show_running_app();
             return Ok(());
         }
         Ok(lock) => lock,
@@ -92,7 +115,7 @@ fn run() -> Result<(), slint::PlatformError> {
     #[cfg(windows)]
     player::connect(&app);
     #[cfg(windows)]
-    let _library = library::start(
+    let library = library::start(
         &app,
         config::load_or_default(&paths::config_file()).0.output_dir,
         settings::start(&app),
@@ -105,6 +128,12 @@ fn run() -> Result<(), slint::PlatformError> {
     #[cfg(windows)]
     let _frame = frame::attach_when_shown(&app);
     slint::run_event_loop()?;
+    #[cfg(windows)]
+    {
+        app.global::<ui::Playback>().invoke_close();
+        app.hide()?;
+        library.finish();
+    }
     tracing::info!("ui closed");
     Ok(())
 }

@@ -18,6 +18,7 @@ component Handle inherits Rectangle {
     in property <length> room-right;
     callback moved-to(/* middle, within the parent */ length);
     callback released();
+    callback nudged(float);
 
     property <length> grabbed;
 
@@ -38,6 +39,15 @@ component Handle inherits Rectangle {
         x: -root.room-left;
         width: root.room-left + root.width + root.room-right;
         mouse-cursor: ew-resize;
+        radius: root.border-radius;
+        key(key) => {
+            if key == Key.LeftArrow || key == Key.RightArrow {
+                root.nudged(key == Key.RightArrow ? Playback.nudge : -Playback.nudge);
+                root.released();
+                return accept;
+            }
+            reject
+        }
         pointer-event(event) => {
             if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
                 area.take-focus();
@@ -123,7 +133,9 @@ export component Timeline inherits Rectangle {
         background: Theme.text;
     }
 
+    // The arrow keys always go through the clip, so Tab passes it by.
     area := PressArea {
+        tab-stop: false;
         enabled: !Playback.failed && Playback.duration > 0;
         pointer-event(event) => {
             if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
@@ -144,6 +156,7 @@ export component Timeline inherits Rectangle {
         time: Playback.trim-start;
         room-left: Theme.trim-handle-room;
         moved-to(x) => { Playback.move-start(root.time-at(x)); }
+        nudged(by) => { Playback.move-start(Playback.trim-start + by); }
         released => { Playback.check-start(); }
     }
     if Playback.trimming: Handle {
@@ -152,6 +165,7 @@ export component Timeline inherits Rectangle {
         time: Playback.trim-end;
         room-right: Theme.trim-handle-room;
         moved-to(x) => { Playback.move-end(root.time-at(x)); }
+        nudged(by) => { Playback.move-end(Playback.trim-end + by); }
         released => { Playback.check-end(); }
     }
     if Playback.trimming && !root.pointing: Text {

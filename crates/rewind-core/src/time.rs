@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-const TICKS_PER_SECOND: u64 = 10_000_000;
+pub const TICKS_PER_SECOND: u64 = 10_000_000;
 
 /// 100 ns ticks on the system's QPC clock, the clock that both WGC frames and WASAPI packets use.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

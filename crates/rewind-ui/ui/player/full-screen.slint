@@ -1,6 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Days } from "../components/day-heading.slint";
 import { Glass } from "../components/glass.slint";
+import { KeyFocus } from "../components/press-area.slint";
 import { ControlBar } from "control-bar.slint";
 import { Playback, PlayerPopover } from "playback.slint";
 import { VideoView } from "video-view.slint";
@@ -11,9 +12,11 @@ export component FullScreen inherits Rectangle {
     callback open-in-folder();
 
     property <bool> awake: true;
-    property <bool> controls: root.awake || Playback.failed || Playback.popover != PlayerPopover.none || bar.dragging;
+    property <bool> controls: root.awake || KeyFocus.shown || Playback.failed || Playback.popover != PlayerPopover.none || bar.dragging || dock-area.has-hover;
     property <float> presence: root.controls ? 1 : 0;
     animate presence { duration: Theme.toast-duration; easing: ease-out; }
+
+    init => { KeyFocus.shown = false; }
 
     function wake() {
         root.awake = true;
@@ -73,7 +76,7 @@ export component FullScreen inherits Rectangle {
     dock := Glass {
         y: root.height - self.height - Theme.dock-margin;
         width: min(Theme.dock-max-width, root.width - 2 * Theme.dock-margin);
-        height: Theme.player-bar-height + 2 * Theme.space-12;
+        height: Theme.dock-height;
         border-radius: Theme.dock-radius;
         background: Theme.dock;
         opacity: root.presence;
@@ -82,12 +85,13 @@ export component FullScreen inherits Rectangle {
         dock-area := TouchArea {
             changed mouse-x => { root.wake(); }
             changed mouse-y => { root.wake(); }
-        }
-        bar := ControlBar {
-            x: Theme.space-12;
-            y: Theme.space-12;
-            width: parent.width - 2 * Theme.space-12;
-            strip-frames: root.strip-frames;
+
+            bar := ControlBar {
+                x: Theme.space-12;
+                y: Theme.space-12;
+                width: parent.width - 2 * Theme.space-12;
+                strip-frames: root.strip-frames;
+            }
         }
     }
 }

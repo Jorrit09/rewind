@@ -39,14 +39,15 @@ impl Control {
         clips.clone_into(&mut current.clips);
     }
 
-    /// Keeps the requests that came in too late for the recording that ended.
+    /// Keeps the requests that came in too late for the recording that ended, also a save:
+    /// the next recording goes on with the same clip.
     pub fn disconnect(&self, queue: &Receiver<Input>) {
         let mut current = self.current();
         current.inputs = None;
         current.waiting.extend(
-            queue
-                .try_iter()
-                .filter(|input| matches!(input, Input::SetPaused(_) | Input::Stop(_))),
+            queue.try_iter().filter(|input| {
+                matches!(input, Input::Save | Input::SetPaused(_) | Input::Stop(_))
+            }),
         );
     }
 
@@ -77,6 +78,7 @@ mod tests {
         assert_eq!(control.clips_folder(), Path::new("b"));
         let mut received = queue.try_iter();
         assert!(matches!(received.next(), Some(Input::SetPaused(true))));
+        assert!(matches!(received.next(), Some(Input::Save)));
         assert!(matches!(received.next(), Some(Input::Stop(None))));
         assert!(matches!(received.next(), Some(Input::SetPaused(false))));
         assert!(received.next().is_none());

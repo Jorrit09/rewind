@@ -34,7 +34,10 @@ pub fn letter(name: &str) -> String {
 pub fn short_folder(folder: &Path, room: usize) -> String {
     let full = folder.display().to_string();
     let network = if full.starts_with("\\\\") { "\\\\" } else { "" };
-    let parts: Vec<&str> = full.split('\\').filter(|part| !part.is_empty()).collect();
+    let parts: Vec<&str> = full
+        .split(['\\', '/'])
+        .filter(|part| !part.is_empty())
+        .collect();
     if full.chars().count() <= room || parts.len() < 3 {
         return full;
     }
@@ -73,6 +76,7 @@ mod tests {
         for (folder, short) in [
             ("D:\\Clips", "D:\\Clips"),
             ("D:\\", "D:\\"),
+            ("C:/Users/Sam/Videos/Rewind", "C:\\…\\Videos\\Rewind"),
             ("C:\\Users\\Sam\\Videos\\Rewind", "C:\\…\\Videos\\Rewind"),
             (
                 "C:\\Users\\Sam\\A long folder name",

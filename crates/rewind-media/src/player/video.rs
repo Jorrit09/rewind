@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use rewind_core::platform::{ColorMatrix, GpuPicture};
-use rsmpeg::avcodec::{AVCodec, AVCodecContext};
+use rewind_core::platform::GpuPicture;
+use rsmpeg::avcodec::AVCodecContext;
 use rsmpeg::avformat::AVFormatContextInput;
 use rsmpeg::avutil::{AVFrame, AVHWDeviceContext, AVHWFramesContext};
 use rsmpeg::error::RsmpegError;
@@ -9,17 +9,16 @@ use rsmpeg::ffi;
 use rsmpeg::swscale::SwsContext;
 
 use super::PlayerError;
-use crate::open::open_with;
-use crate::shrink::gpu;
+use crate::codec::{DecodeOn, decoder};
 use crate::source;
 
 /// Pictures that wait to be shown, on top of what the decoder itself needs.
 const EXTRA_SURFACES: i32 = 6;
-const HD_HEIGHT: i32 = 720;
 
 /// A decoded picture and when it is shown, in seconds from the start of the clip.
 pub struct VideoFrame {
     frame: AVFrame,
+    quarter_turns: u8,
     pub time: f64,
 }
 
@@ -34,13 +33,10 @@ impl VideoFrame {
             slice: u32::try_from(frame.data[1] as usize).unwrap_or(0),
             width: u32::try_from(frame.width).unwrap_or(0),
             height: u32::try_from(frame.height).unwrap_or(0),
-            matrix: match frame.colorspace {
-                ffi::AVCOL_SPC_BT709 => ColorMatrix::Bt709,
-                ffi::AVCOL_SPC_BT2020_NCL | ffi::AVCOL_SPC_BT2020_CL => ColorMatrix::Bt2020,
-                ffi::AVCOL_SPC_UNSPECIFIED if frame.height >= HD_HEIGHT => ColorMatrix::Bt709,
-                _ => ColorMatrix::Bt601,
-            },
+            matrix: source::matrix(frame),
             full_range: frame.color_range == ffi::AVCOL_RANGE_JPEG,
+            hdr: source::hdr_curve(frame),
+            quarter_turns: self.quarter_turns,
         }
     }
 }
@@ -51,6 +47,7 @@ pub(super) struct VideoReader {
     decoder: AVCodecContext,
     base: ffi::AVRational,
     start: f64,
+    quarter_turns: u8,
     upload: Upload,
     ended: bool,
 }
@@ -82,9 +79,17 @@ impl VideoReader {
             .position(source::is_video)
             .ok_or(PlayerError::NoVideo)?;
         source::keep_streams(&mut input, |stream| stream == index);
-        let (decoder, base) = decoder(&input, index, on_gpu.then_some(device))?;
+        let on = if on_gpu {
+            DecodeOn::Device(device, EXTRA_SURFACES)
+        } else {
+            DecodeOn::Processor(c"auto")
+        };
+        let stream = &input.streams()[index];
+        let base = stream.time_base;
+        let decoder = decoder(&stream.codecpar(), base, on)?;
         let mut reader = Self {
             start: source::start(&input),
+            quarter_turns: source::quarter_turns(&input.streams()[index]),
             input,
             index,
             decoder,
@@ -110,7 +115,12 @@ impl VideoReader {
         } else {
             1.0
         };
-        codecpar.width.max(1) as f32 * pixel / codecpar.height.max(1) as f32
+        let aspect = codecpar.width.max(1) as f32 * pixel / codecpar.height.max(1) as f32;
+        if self.quarter_turns.is_multiple_of(2) {
+            aspect
+        } else {
+            1.0 / aspect
+        }
     }
 
     pub fn ended(&self) -> bool {
@@ -131,7 +141,11 @@ impl VideoReader {
                 Ok(frame) => {
                     let time = source::seconds(frame.best_effort_timestamp, self.base) - self.start;
                     let frame = self.upload.upload(frame)?;
-                    return Ok(Some(VideoFrame { frame, time }));
+                    return Ok(Some(VideoFrame {
+                        frame,
+                        quarter_turns: self.quarter_turns,
+                        time,
+                    }));
                 }
                 Err(RsmpegError::DecoderDrainError) => {}
                 Err(RsmpegError::DecoderFlushedError) => {
@@ -152,37 +166,6 @@ impl VideoReader {
             }
         }
     }
-}
-
-fn decoder(
-    input: &AVFormatContextInput,
-    index: usize,
-    device: Option<&AVHWDeviceContext>,
-) -> Result<(AVCodecContext, ffi::AVRational), PlayerError> {
-    let stream = &input.streams()[index];
-    let codecpar = stream.codecpar();
-    let codec = if device.is_some() {
-        gpu::hardware_decoder(
-            codecpar.codec_id,
-            ffi::AV_PIX_FMT_D3D11,
-            ffi::AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX,
-        )
-        .and_then(AVCodec::find_decoder_by_name)
-    } else {
-        AVCodec::find_decoder(codecpar.codec_id)
-    }
-    .ok_or(PlayerError::Missing("decoder"))?;
-    let mut decoder = AVCodecContext::new(&codec);
-    decoder.apply_codecpar(&codecpar)?;
-    decoder.set_pkt_timebase(stream.time_base);
-    let mut threads = c"auto";
-    if let Some(device) = device {
-        decoder.set_hw_device_ctx(device.clone());
-        unsafe { (*decoder.as_mut_ptr()).extra_hw_frames = EXTRA_SURFACES };
-        threads = c"1";
-    }
-    open_with(&mut decoder, &[(c"threads", threads)])?;
-    Ok((decoder, stream.time_base))
 }
 
 /// Puts pictures that were decoded on the processor in graphics memory, so all look the same
@@ -248,6 +231,7 @@ impl Upload {
             let raw = uploaded.as_mut_ptr();
             (*raw).colorspace = frame.colorspace;
             (*raw).color_range = frame.color_range;
+            (*raw).color_trc = frame.color_trc;
         }
         Ok(uploaded)
     }

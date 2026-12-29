@@ -72,7 +72,7 @@ pub struct ReplayBuffer<C> {
     audio: Vec<Track<AudioData>>,
 }
 
-impl<C: Clone> ReplayBuffer<C> {
+impl<C: Clone + PartialEq> ReplayBuffer<C> {
     pub fn new(window: Duration, audio_tracks: usize) -> Self {
         let mut buffer = Self {
             window,
@@ -92,16 +92,27 @@ impl<C: Clone> ReplayBuffer<C> {
         self.trim();
     }
 
-    pub fn set_audio_tracks(&mut self, count: usize) {
+    pub(crate) fn set_audio_tracks(&mut self, count: usize) {
         self.audio.resize_with(count, Track::audio);
     }
 
+    /// Goes on with the recording when `config` is still the same, and starts over otherwise.
     pub fn start_segment(&mut self, config: C) {
+        if let Some(segment) = self.segment.as_mut().filter(|s| s.config == config) {
+            segment.waiting_for_keyframe = true;
+            return;
+        }
         self.segment = Some(Segment {
             config,
             video: Track::video(),
             waiting_for_keyframe: true,
         });
+    }
+
+    pub fn clear_audio(&mut self, track: usize) {
+        if let Some(audio) = self.audio.get_mut(track) {
+            audio.clear();
+        }
     }
 
     pub fn clear(&mut self) {
@@ -113,6 +124,10 @@ impl<C: Clone> ReplayBuffer<C> {
         let segment = self.segment.as_mut().ok_or(PushError::NoSegment)?;
         if segment.waiting_for_keyframe && !packet.keyframe {
             return Ok(());
+        }
+        let oldest = packet.dts.saturating_sub(self.window);
+        if segment.waiting_for_keyframe && segment.video.last().is_some_and(|p| p.end() <= oldest) {
+            segment.video.clear();
         }
         let keyframe = packet.keyframe;
         if let Err(e) = segment.video.push(packet) {
@@ -178,10 +193,14 @@ impl<C: Clone> ReplayBuffer<C> {
             .iter()
             .filter_map(|t| t.last().map(|p| p.dts))
             .max();
-        let Some(newest) = video_newest.max(audio_newest) else {
-            return;
-        };
-        let cutoff = newest.saturating_sub(self.window);
+        if let Some(newest) = video_newest.max(audio_newest) {
+            self.trim_at(newest);
+        }
+    }
+
+    /// Drops what is too old at `now`, also while nothing new comes in.
+    pub fn trim_at(&mut self, now: Timestamp) {
+        let cutoff = now.saturating_sub(self.window);
 
         if let Some(segment) = self.segment.as_mut() {
             let video = &mut segment.video;

@@ -72,8 +72,8 @@ impl AudioSource for WasapiAudio {
         sink: Box<dyn AudioSink>,
     ) -> Result<(), Self::Error> {
         self.make_room()?;
-        self.stream = Some(Stream::spawn(move |stop, started| {
-            program::run(sound, sink, stop, started);
+        self.stream = Some(Stream::spawn(move |stop| {
+            program::run(sound, sink, stop);
         })?);
         Ok(())
     }

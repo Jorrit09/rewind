@@ -26,6 +26,18 @@ const FALLBACK: &str = "Clip";
 pub const NO_GAME_FOLDER: &str = "Desktop";
 const MAX_PREFIX_CHARS: usize = 80;
 
+/// How often a name that is taken gets another number.
+pub const MAX_NAME_NUMBER: u32 = 999;
+
+/// The name to try the `number`th time: the first is the name itself.
+pub fn numbered(name: &str, number: u32) -> String {
+    if number == 1 {
+        name.to_owned()
+    } else {
+        format!("{name} ({number})")
+    }
+}
+
 pub fn clip_stem(prefix: &str, time: LocalTime) -> String {
     stamped(&safe_name(prefix), time)
 }

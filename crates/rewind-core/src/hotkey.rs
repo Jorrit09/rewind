@@ -75,7 +75,7 @@ impl Key {
             .chain(SYMBOLS.chars().map(Key::Symbol))
     }
 
-    pub fn usable_alone(self) -> bool {
+    pub(crate) fn usable_alone(self) -> bool {
         matches!(
             self,
             Key::Function(_)
@@ -90,7 +90,7 @@ impl Key {
         )
     }
 
-    pub fn is_valid(self) -> bool {
+    pub(crate) fn is_valid(self) -> bool {
         match self {
             Key::Letter(c) => c.is_ascii_uppercase(),
             Key::Digit(d) | Key::Numpad(d) => d <= 9,

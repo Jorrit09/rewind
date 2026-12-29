@@ -1,5 +1,18 @@
-import { Theme } from "../theme.slint";
-import { Glass } from "glass.slint";
+import { Theme, Easing } from "../theme.slint";
+import { Solid } from "glass.slint";
+
+// Runs from 0 to 1 while something opens, and back while it closes.
+export component Presence {
+    in property <bool> shown;
+    out property <float> value: root.shown ? 1 : 0;
+    // It is there until its closing animation is done.
+    out property <bool> drawn: root.shown || root.value > 0;
+
+    animate value {
+        duration: root.shown ? Theme.popover-duration : Theme.popover-close-duration;
+        easing: Easing.popover;
+    }
+}
 
 // Something that slides a little way out of a button while it fades in. Covers the
 // window, so a click anywhere else closes it.
@@ -9,8 +22,6 @@ export component Popover inherits Rectangle {
     in property <bool> at-left;
     // Prefers the place above the button.
     in property <bool> upward;
-    // For a place where what is behind it would make its text hard to read.
-    in property <bool> solid;
     in property <length> opener-height;
     in property <length> gap;
     in property <length> surface-width;
@@ -37,13 +48,11 @@ export component Popover inherits Rectangle {
         scroll-event(event) => { accept }
     }
 
-    surface := Glass {
+    surface := Solid {
         x: clamp(root.at-left ? root.anchor.x : root.anchor.x - self.width, Theme.space-8, root.width - self.width - Theme.space-8);
         y: root.go-up ? max(Theme.space-8, root.above) + root.slide : root.below - root.slide;
         width: root.surface-width;
         height: root.surface-height;
-        background: root.solid ? Theme.list : Theme.glass;
-        backdrop-blur: root.solid ? 0px : Theme.glass-blur;
         opacity: root.presence;
 
         TouchArea { }

@@ -1,8 +1,10 @@
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 
+use rewind_core::place::rename_new;
+use rewind_core::unfinished::{replaced_clip, replaced_path};
 use windows::Win32::Foundation::{ERROR_SHARING_VIOLATION, ERROR_UNABLE_TO_REMOVE_REPLACED};
 use windows::Win32::Storage::FileSystem::{REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW};
 use windows::core::HSTRING;
@@ -17,6 +19,8 @@ pub enum ReplaceError {
 
 /// Puts `replacement` in place of `original` under the original's name, keeping its creation
 /// and modification time. Fails with [`ReplaceError::InUse`] while any program has it open.
+/// The original stays next to it as [`replaced_path`] until the new file is there, so a crash
+/// never leaves nothing; [`finish_replacing`] cleans up after one.
 pub fn replace_file(original: &Path, replacement: &Path) -> Result<(), ReplaceError> {
     let modified = {
         let exclusive = OpenOptions::new()
@@ -26,15 +30,16 @@ pub fn replace_file(original: &Path, replacement: &Path) -> Result<(), ReplaceEr
             .map_err(in_use)?;
         exclusive.metadata()?.modified()?
     };
-    File::options()
-        .write(true)
-        .open(replacement)?
-        .set_modified(modified)?;
-    unsafe {
+    let new = File::options().write(true).open(replacement)?;
+    new.set_modified(modified)?;
+    new.sync_all()?;
+    drop(new);
+    let backup = replaced_path(original);
+    let replaced = unsafe {
         ReplaceFileW(
             &HSTRING::from(original),
             &HSTRING::from(replacement),
-            None,
+            &HSTRING::from(backup.as_path()),
             REPLACEFILE_IGNORE_MERGE_ERRORS,
             None,
             None,
@@ -49,11 +54,35 @@ pub fn replace_file(original: &Path, replacement: &Path) -> Result<(), ReplaceEr
         } else {
             ReplaceError::Io(io::Error::other(error))
         }
-    })
+    });
+    if let Err(error) = finish_replacing(&backup) {
+        tracing::warn!(file = %backup.display(), "the original clip stays: {error}");
+    }
+    replaced
+}
+
+/// Puts the original at `backup` back when nothing took its place, and removes it otherwise.
+pub fn finish_replacing(backup: &Path) -> io::Result<()> {
+    let Some(clip) = replaced_clip(backup) else {
+        return Ok(());
+    };
+    if !backup.try_exists()? {
+        return Ok(());
+    }
+    if clip.try_exists()? {
+        fs::remove_file(backup)
+    } else {
+        rename_new(backup, &clip)
+    }
+}
+
+/// Another program, or another part of Rewind, has the file open.
+pub fn is_in_use(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32)
 }
 
 fn in_use(error: io::Error) -> ReplaceError {
-    if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32) {
+    if is_in_use(&error) {
         ReplaceError::InUse
     } else {
         ReplaceError::Io(error)
@@ -62,7 +91,6 @@ fn in_use(error: io::Error) -> ReplaceError {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::time::{Duration, SystemTime};
 
     use super::*;
@@ -87,7 +115,7 @@ mod tests {
         replace_file(&original, &replacement).unwrap();
 
         assert_eq!(fs::read(&original).unwrap(), b"small");
-        assert!(!replacement.exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
         let metadata = fs::metadata(&original).unwrap();
         assert_eq!(metadata.created().unwrap(), created);
         let drift = metadata
@@ -113,6 +141,24 @@ mod tests {
         drop(player);
         assert_eq!(fs::read(&original).unwrap(), b"original");
         replace_file(&original, &replacement).unwrap();
+    }
+
+    #[test]
+    fn a_crash_while_replacing_never_loses_the_clip() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("clip.mp4");
+        let backup = replaced_path(&clip);
+        fs::write(&backup, b"original").unwrap();
+        finish_replacing(&backup).unwrap();
+        assert_eq!(fs::read(&clip).unwrap(), b"original");
+        assert!(!backup.exists());
+
+        fs::write(&backup, b"original").unwrap();
+        fs::write(&clip, b"small").unwrap();
+        finish_replacing(&backup).unwrap();
+        assert_eq!(fs::read(&clip).unwrap(), b"small");
+        assert!(!backup.exists());
+        finish_replacing(&backup).unwrap();
     }
 
     #[test]

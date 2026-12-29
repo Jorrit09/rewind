@@ -2,15 +2,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::ffi::CString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rewind_core::audio::AudioFormat;
+use rewind_core::banner::SaveFailure;
 use rewind_core::buffer::{AudioPacket, Clip, VideoPacket};
 use rewind_core::time::Timestamp;
-use rewind_media::{VideoCodec, VideoFormat, write_mp4};
+use rewind_media::{SaveRequest, VideoCodec, VideoFormat, save_now, write_mp4};
 use rsmpeg::avcodec::{AVCodec, AVCodecContext};
 use rsmpeg::avformat::AVFormatContextInput;
 use rsmpeg::error::RsmpegError;
@@ -186,4 +187,52 @@ fn a_clip_shorter_than_the_window_starts_at_its_first_frame() {
     assert_eq!(clip.start(), clip.first_frame());
     let missing = Duration::from_secs(SECONDS).abs_diff(clip.duration());
     assert!(missing < Duration::from_millis(1), "{missing:?}");
+}
+
+fn save_request(clips: &Path, rescue_dirs: Vec<PathBuf>, source: &Path) -> SaveRequest {
+    let (config, video) = source_clip(source);
+    SaveRequest {
+        clip: Clip {
+            config,
+            video,
+            audio: Vec::new(),
+            window: Duration::from_secs(45),
+        },
+        audio_format: AudioFormat::STANDARD,
+        dir: clips.join("Game"),
+        rescue_dirs,
+        stem: "clip".to_owned(),
+    }
+}
+
+#[test]
+fn a_clip_goes_to_the_first_rescue_folder_that_works() {
+    let dir = TempDir::new().unwrap();
+    // A file in the place of a folder is as unusable as a drive that is gone.
+    let (clips, blocked) = (dir.path().join("clips"), dir.path().join("blocked"));
+    std::fs::write(&clips, b"").unwrap();
+    std::fs::write(&blocked, b"").unwrap();
+    let rescue = dir.path().join("rescue");
+    let request = save_request(&clips, vec![blocked, rescue.clone()], dir.path());
+    let saved = save_now(&request).unwrap();
+    assert_eq!(saved.path, rescue.join("clip.mp4"));
+    assert_eq!(saved.rescued, Some(SaveFailure::Other));
+    assert!(first_frame_and_count(&saved.path).1 > 0);
+}
+
+#[test]
+fn a_folder_that_comes_back_quickly_still_gets_the_clip() {
+    let dir = TempDir::new().unwrap();
+    let clips = dir.path().join("clips");
+    std::fs::write(&clips, b"").unwrap();
+    let request = save_request(&clips, vec![dir.path().join("rescue")], dir.path());
+    let blocked = clips.clone();
+    let back = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::remove_file(blocked).unwrap();
+    });
+    let saved = save_now(&request).unwrap();
+    back.join().unwrap();
+    assert_eq!(saved.path, clips.join("Game").join("clip.mp4"));
+    assert_eq!(saved.rescued, None);
 }
