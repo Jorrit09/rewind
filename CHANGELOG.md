@@ -2,6 +2,12 @@
 
 All notable changes to Rewind are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.9.1
+
+- **Choose where your clips go** The first start now asks for your clips folder, and shows how many clips it found there.
+- **Pause without leaving full screen** Only a quick double click opens or closes full screen. Pausing and playing again keeps it open.
+- **No mouse over your clip** The mouse pointer now disappears in full screen when you leave it still.
+
 ## 0.9.0
 
 - **Your clips are safer** Favorites stay when a drive is missing for a moment. A clip that cannot be saved in your folder goes to another one, and moves back later.

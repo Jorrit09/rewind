@@ -5,9 +5,11 @@ import { PressArea } from "press-area.slint";
 export component RoundButton inherits Rectangle {
     in property <image> icon;
     in property <string> label;
+    in property <MouseCursor> cursor;
     out property <bool> hovered: area.has-hover;
     out property <bool> focused: area.focused;
     callback clicked();
+    callback moved();
 
     width: Theme.round-button-size;
     height: Theme.round-button-size;
@@ -27,6 +29,9 @@ export component RoundButton inherits Rectangle {
 
     area := PressArea {
         radius: root.border-radius;
+        mouse-cursor: root.cursor;
+        changed mouse-x => { root.moved(); }
+        changed mouse-y => { root.moved(); }
         clicked => { root.clicked(); }
     }
 }

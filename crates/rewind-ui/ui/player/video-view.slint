@@ -14,10 +14,10 @@ export component VideoView inherits Rectangle {
     in property <bool> arrows-outside;
     // There can be two of these; only the one in view says how large the video shows.
     in property <bool> in-view: true;
-    out property <length> mouse-x: area.mouse-x;
-    out property <length> mouse-y: area.mouse-y;
     out property <length> video-width: video.width;
     callback open-in-folder();
+    // The mouse, on the picture or an arrow.
+    callback moved();
 
     property <bool> wide: root.width / root.height < Playback.aspect;
 
@@ -36,12 +36,26 @@ export component VideoView inherits Rectangle {
     area := PressArea {
         tab-stop: false;
         mouse-cursor: root.cursor;
+        changed mouse-x => { root.moved(); }
+        changed mouse-y => { root.moved(); }
         clicked => {
             if !Playback.failed {
                 Playback.toggle();
             }
+            if second-click.running {
+                second-click.running = false;
+                Playback.set-full-screen(!Playback.full-screen);
+            } else {
+                second-click.running = true;
+            }
         }
-        double-clicked => { Playback.set-full-screen(!Playback.full-screen); }
+    }
+
+    // Shorter than a double click in Windows, so pausing and playing again keeps the full screen.
+    second-click := Timer {
+        interval: Theme.double-click-time;
+        running: false;
+        triggered => { self.running = false; }
     }
 
     video := Rectangle {
@@ -107,6 +121,8 @@ export component VideoView inherits Rectangle {
         animate opacity { duration: Theme.hover-duration; }
         icon: @image-url("../icons/chevron-left.svg");
         label: @tr("Previous clip");
+        cursor: root.cursor;
+        moved => { root.moved(); }
         clicked => { Playback.open-other(false); }
     }
     next := RoundButton {
@@ -116,6 +132,8 @@ export component VideoView inherits Rectangle {
         animate opacity { duration: Theme.hover-duration; }
         icon: @image-url("../icons/chevron-right.svg");
         label: @tr("Next clip");
+        cursor: root.cursor;
+        moved => { root.moved(); }
         clicked => { Playback.open-other(true); }
     }
 }

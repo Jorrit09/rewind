@@ -335,6 +335,8 @@ export component App inherits Window {
         width: root.width;
         height: root.height;
         opacity: Math.pow(clamp(2 * root.onboarding-presence - 1, 0, 1), 2);
+        clips: root.all-clips;
+        drive-free: root.storage-free;
         started => { root.settings-opened(); }
         finished => {
             root.onboarding-shown = false;

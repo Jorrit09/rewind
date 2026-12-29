@@ -1,7 +1,8 @@
 import { Theme } from "../theme.slint";
 import { Layer } from "../components/layer.slint";
 import { NumberField } from "../components/number-field.slint";
-import { Preferences, HotkeyProblem } from "../settings/preferences.slint";
+import { TextButton } from "../components/text-button.slint";
+import { Preferences, HotkeyProblem, FolderState } from "../settings/preferences.slint";
 import { Opener } from "../components/drop-list.slint";
 import { OpenList } from "../settings/open-list.slint";
 import { Lists } from "../settings/lists.slint";
@@ -9,15 +10,18 @@ import { Card } from "../settings/card.slint";
 import { SettingRow } from "../settings/setting-row.slint";
 import { HotkeyKeys, HotkeyText } from "../settings/hotkey-keys.slint";
 import { LengthChoices } from "../settings/length-choices.slint";
+import { FolderText } from "../settings/clips.slint";
 import { MicrophoneControl } from "../settings/microphone.slint";
 import { GraphicsCard, GraphicsNeeds } from "../components/graphics-card.slint";
 import { Step } from "step.slint";
 
 enum Page { welcome, key, clips, unsupported }
 
-// The first start: what Rewind does, the hotkey, and what a clip holds. A PC that cannot
+// The first start: what Rewind does, the hotkey, and the clips. A PC that cannot
 // record only gets to see why.
 export component Onboarding inherits Rectangle {
+    in property <int> clips;
+    in property <string> drive-free;
     callback started();
     callback finished();
 
@@ -25,6 +29,9 @@ export component Onboarding inherits Rectangle {
     property <bool> typing-length;
     property <OpenList> open-list;
     property <bool> has-hotkey: Preferences.hotkey.length > 0;
+    property <FolderState> folder-state: Preferences.folder-state;
+    property <string> clips-found: root.clips > 0 ? @tr(" · {n} clip found" | " · {n} clips found" % root.clips) : "";
+    property <string> room: root.drive-free != "" ? @tr(" · {} free", root.drive-free) : "";
 
     // An open list has the focus itself.
     function take-focus() {
@@ -64,6 +71,12 @@ export component Onboarding inherits Rectangle {
         }
     }
     changed open-list => { root.take-focus(); }
+    // Clips from before stay where they are; Settings can move them.
+    changed folder-state => {
+        if root.folder-state == FolderState.asking {
+            Preferences.leave-clips();
+        }
+    }
 
     // Keeps the app underneath out of reach.
     TouchArea {
@@ -140,7 +153,7 @@ export component Onboarding inherits Rectangle {
             width: root.width;
             height: root.height;
             current: root.page == Page.clips;
-            title: @tr("What goes in a clip?");
+            title: @tr("How do you want your clips?");
             text: @tr("You can change this later in Settings.");
             choices-below: true;
             next-text: @tr("Open Rewind");
@@ -176,14 +189,24 @@ export component Onboarding inherits Rectangle {
                     }
                     SettingRow {
                         title: @tr("Your voice");
-                        description: @tr("Record your microphone too");
-                        last: true;
+                        description: @tr("Record your microphone");
 
                         MicrophoneControl {
                             list-open: root.open-list == OpenList.microphones;
                             open-list(opener) => {
                                 lists.show(OpenList.microphones, opener);
                             }
+                        }
+                    }
+                    SettingRow {
+                        title: @tr("Clips folder");
+                        description: FolderText.problem != "" ? FolderText.problem : Preferences.folder + root.clips-found + root.room;
+                        problem: FolderText.problem != "";
+                        last: true;
+
+                        TextButton {
+                            text: @tr("Change");
+                            clicked => { Preferences.pick-folder(); }
                         }
                     }
                 }

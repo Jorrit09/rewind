@@ -16,10 +16,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTMAXBUTTON,
-    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, SIZE_MAXIMIZED, SIZE_RESTORED,
-    SM_CXPADDEDBORDER, SM_CXSIZEFRAME, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-    WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SETTINGCHANGE, WM_SIZE,
+    GetClientRect, GetCursorPos, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT,
+    HTLEFT, HTMAXBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, SIZE_MAXIMIZED,
+    SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SETTINGCHANGE, WM_SIZE,
+    WindowFromPoint,
 };
 use windows::core::{BOOL, w};
 
@@ -111,6 +112,18 @@ impl WindowFrame {
     /// A window that fills the screen has no caption and no edges.
     pub fn set_full_screen(&self, full_screen: bool) {
         unsafe { (*self.state).full_screen = full_screen };
+    }
+
+    /// Where the mouse is in the window, in pixels; `None` while it is on something else.
+    pub fn pointer(&self) -> Option<(i32, i32)> {
+        let mut point = POINT::default();
+        unsafe { GetCursorPos(&mut point) }.ok()?;
+        if unsafe { WindowFromPoint(point) } != self.hwnd {
+            return None;
+        }
+        unsafe { ScreenToClient(self.hwnd, &mut point) }
+            .as_bool()
+            .then_some((point.x, point.y))
     }
 }
 
